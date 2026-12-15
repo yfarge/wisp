@@ -4,7 +4,7 @@ import (
 	"reflect"
 	"testing"
 
-	"wisp/lib/domain-orchestration/view"
+	"wisp/lib/wire"
 )
 
 func TestCompleteOffersCommandsThenNames(t *testing.T) {
@@ -49,13 +49,13 @@ func TestCompleteOffersCommandsThenNames(t *testing.T) {
 // Tab offers each task with a worktree, each of its worktrees as
 // <task>/<repo>, and a record from the old layout by its old name.
 func TestCompletionNamesAreTasksAndTheirWorktrees(t *testing.T) {
-	items := []view.Item{
+	items := []wire.Task{
 		*taskItem(),
-		{Name: "backend/bench", Repos: []view.RepoRow{{Repo: "backend", Address: "backend/bench", OldLayout: true}}},
+		{Name: "backend/bench", Repos: []wire.TaskRepo{{Repo: "backend", Address: "backend/bench", OldLayout: true}}},
 		{Name: "empty"}, // no worktree: no row in list or the picker either
 	}
 	got := namesOf(items)
-	want := []string{"ENG-1", "ENG-1/backend", "ENG-1/frontend", "backend/bench"}
+	want := []string{"backend/bench", "feat-x", "feat-x/backend", "feat-x/frontend"}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("names %q, want %q", got, want)
 	}

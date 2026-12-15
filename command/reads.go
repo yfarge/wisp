@@ -6,7 +6,6 @@ import (
 
 	"wisp/lib/client"
 	"wisp/lib/common/errs"
-	"wisp/lib/domain-orchestration/view"
 	"wisp/lib/wire"
 )
 
@@ -21,20 +20,11 @@ func daemon(ctx context.Context) (*client.Client, error) {
 	return r.Daemon(ctx)
 }
 
-// items is every task's Item, read through c within budget (0: no cap).
-func items(ctx context.Context, c *client.Client, budget time.Duration) ([]view.Item, error) {
+// items is every task, read through c within budget (0: no cap).
+func items(ctx context.Context, c *client.Client, budget time.Duration) ([]wire.Task, error) {
 	got, err := c.Tasks(ctx, budget)
 	if err != nil {
 		return nil, client.FromWire(err)
 	}
-	return itemsOf(got), nil
-}
-
-// itemsOf is the Items of GET /v1/tasks's reply.
-func itemsOf(got wire.Tasks) []view.Item {
-	out := make([]view.Item, len(got.Tasks))
-	for i, t := range got.Tasks {
-		out[i] = itemOf(t)
-	}
-	return out
+	return got.Tasks, nil
 }

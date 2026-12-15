@@ -13,7 +13,7 @@ import (
 
 	"wisp/lib/client"
 	"wisp/lib/common/errs"
-	"wisp/lib/domain-orchestration/view"
+	"wisp/lib/wire"
 )
 
 // listTask is a task as wisp list shows it, and wisp list --json prints it.
@@ -27,7 +27,7 @@ type listTask struct {
 	Live     bool       `json:"live"` // its tmux session is running
 	Dormant  bool       `json:"dormant"`
 	old      bool       // from the old layout
-	gone     bool       // a worktree's folder is gone (view.Item.Gone)
+	gone     bool       // a worktree's folder is gone (wire.Task.Gone)
 	run      string     // its unfinished run's "<workflow> <state>", "" for none (Decision 28)
 }
 
@@ -73,10 +73,10 @@ func RunList(args []string) error {
 	return nil
 }
 
-// listRows is list's table and JSON rows from Items: tasks with worktrees,
+// listRows is list's table and JSON rows from the tasks: those with worktrees,
 // or with none left but an unfinished run, archived ones only with all,
 // sorted by name.
-func listRows(items []view.Item, all bool) []listTask {
+func listRows(items []wire.Task, all bool) []listTask {
 	out := []listTask{}
 	for _, it := range items {
 		if (len(it.Repos) == 0 && it.Run.State == "") || (it.Archived && !all) {

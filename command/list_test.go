@@ -15,8 +15,8 @@ import (
 	"wisp/lib/client"
 	"wisp/lib/common/errs"
 	"wisp/lib/domain-orchestration/addtest"
-	"wisp/lib/domain-orchestration/view"
 	"wisp/lib/gateway/sqlite"
+	"wisp/lib/wire"
 	"wisp/log"
 )
 
@@ -68,15 +68,15 @@ func TestAWorktreeDeletedByHandShowsAsGone(t *testing.T) {
 // out: list doesn't work it out again from the repos.
 func TestListSaysGoneWhenTheItemIs(t *testing.T) {
 	var out bytes.Buffer
-	printTable(&out, listRows([]view.Item{{Name: "g", Gone: true, Repos: []view.RepoRow{{Repo: "r", Path: "/w/r"}}}}, false))
+	printTable(&out, listRows([]wire.Task{{Name: "g", Gone: true, Repos: []wire.TaskRepo{{Repo: "r", Path: "/w/r"}}}}, false))
 	if !strings.Contains(out.String(), "worktree gone") {
 		t.Errorf("the table doesn't say the worktree is gone:\n%s", out.String())
 	}
 }
 
 func TestListMarksStateAndHidesArchived(t *testing.T) {
-	r := []view.RepoRow{{Repo: "r", Path: "/w/r"}}
-	items := []view.Item{
+	r := []wire.TaskRepo{{Repo: "r", Path: "/w/r"}}
+	items := []wire.Task{
 		{Name: "live", Repos: r, Live: true},
 		{Name: "quiet", Repos: r},
 		{Name: "old", Repos: r, Dormant: true},
@@ -104,11 +104,11 @@ func TestListMarksStateAndHidesArchived(t *testing.T) {
 // its workflow and where it stands, after the task's own state. list
 // --json keeps its shape.
 func TestListStateNamesARun(t *testing.T) {
-	r := []view.RepoRow{{Repo: "backend", Path: "/w/backend"}}
-	items := []view.Item{
-		{Name: "W", Repos: r, Run: view.RunRow{Workflow: "remove", State: "parked", Activity: "trash:backend"}},
-		{Name: "V", Repos: r, Live: true, Run: view.RunRow{Workflow: "add", State: "interrupted", Activity: "checkout:backend"}},
-		{Name: "O", Repos: r, OldLayout: true, Run: view.RunRow{Workflow: "migrate", State: "running", Activity: "move:backend"}},
+	r := []wire.TaskRepo{{Repo: "backend", Path: "/w/backend"}}
+	items := []wire.Task{
+		{Name: "W", Repos: r, Run: wire.TaskRun{Workflow: "remove", State: "parked", Activity: "trash:backend"}},
+		{Name: "V", Repos: r, Live: true, Run: wire.TaskRun{Workflow: "add", State: "interrupted", Activity: "checkout:backend"}},
+		{Name: "O", Repos: r, OldLayout: true, Run: wire.TaskRun{Workflow: "migrate", State: "running", Activity: "move:backend"}},
 		{Name: "Q", Repos: r},
 	}
 	var out bytes.Buffer
@@ -140,10 +140,10 @@ func TestListStateNamesARun(t *testing.T) {
 // The rows are sorted by name, skip tasks with no worktree, and take the
 // folder from the first repo's path when the task has none.
 func TestListSkipsTasksWithNoWorktree(t *testing.T) {
-	items := []view.Item{
-		{Name: "b", Folder: "/t/b", Repos: []view.RepoRow{{Repo: "r", Path: "/t/b/r"}}},
+	items := []wire.Task{
+		{Name: "b", Folder: "/t/b", Repos: []wire.TaskRepo{{Repo: "r", Path: "/t/b/r"}}},
 		{Name: "empty", Folder: "/t/empty"},
-		{Name: "a", Repos: []view.RepoRow{{Repo: "r", Path: "/w/a/r"}, {Repo: "s", Path: "/w/a/s"}}, OldLayout: true},
+		{Name: "a", Repos: []wire.TaskRepo{{Repo: "r", Path: "/w/a/r"}, {Repo: "s", Path: "/w/a/s"}}, OldLayout: true},
 	}
 	rows := listRows(items, true)
 	if len(rows) != 2 || rows[0].Name != "a" || rows[1].Name != "b" {
@@ -165,9 +165,9 @@ func TestListSkipsTasksWithNoWorktree(t *testing.T) {
 // its row, so wisp list shows the run waiting on it. Its folder is "-"
 // when the task has none.
 func TestListKeepsATaskWithNoWorktreeButARun(t *testing.T) {
-	items := []view.Item{
-		{Name: "half", Folder: "/t/half", Run: view.RunRow{Workflow: "add", State: "interrupted", Activity: "checkout:backend"}},
-		{Name: "gone", Run: view.RunRow{Workflow: "remove", State: "parked", Activity: "forget"}},
+	items := []wire.Task{
+		{Name: "half", Folder: "/t/half", Run: wire.TaskRun{Workflow: "add", State: "interrupted", Activity: "checkout:backend"}},
+		{Name: "gone", Run: wire.TaskRun{Workflow: "remove", State: "parked", Activity: "forget"}},
 		{Name: "empty", Folder: "/t/empty"},
 	}
 	rows := listRows(items, false)
@@ -193,9 +193,9 @@ func TestListKeepsATaskWithNoWorktreeButARun(t *testing.T) {
 }
 
 func TestListShowsTheFirstAgentsTitleWhenThereIsNoOutcome(t *testing.T) {
-	r := []view.RepoRow{{Repo: "r", Path: "/w/r"}}
+	r := []wire.TaskRepo{{Repo: "r", Path: "/w/r"}}
 	var out bytes.Buffer
-	printTable(&out, listRows([]view.Item{
+	printTable(&out, listRows([]wire.Task{
 		{Name: "titled", Repos: r, Line: "Fix the flaky login test", LineIsTitle: true},
 		{Name: "outcome", Repos: r, Outcome: "Ship it", Line: "Ship it"},
 	}, false))
@@ -206,7 +206,7 @@ func TestListShowsTheFirstAgentsTitleWhenThereIsNoOutcome(t *testing.T) {
 }
 
 func TestListJSONKeepsOnlyTheStoredOutcome(t *testing.T) {
-	rows := listRows([]view.Item{{Name: "x", Repos: []view.RepoRow{{Repo: "r", Path: "/w/r"}}, Line: "from an agent", LineIsTitle: true}}, false)
+	rows := listRows([]wire.Task{{Name: "x", Repos: []wire.TaskRepo{{Repo: "r", Path: "/w/r"}}, Line: "from an agent", LineIsTitle: true}}, false)
 	b, _ := json.Marshal(rows[0])
 	if strings.Contains(string(b), "from an agent") || !strings.Contains(string(b), `"about":""`) {
 		t.Errorf("json = %s", b)
@@ -285,7 +285,7 @@ func TestListAndInfoLogATmuxErrorWhenVerboseAndThePickerDoesNot(t *testing.T) {
 
 func TestNoUserFacingTextSaysWorkspace(t *testing.T) {
 	var b strings.Builder
-	printTable(&b, listRows([]view.Item{{Name: "ENG-1", Repos: []view.RepoRow{{Repo: "backend", Path: "/w/backend"}}}}, false))
+	printTable(&b, listRows([]wire.Task{{Name: "ENG-1", Repos: []wire.TaskRepo{{Repo: "backend", Path: "/w/backend"}}}}, false))
 	printTable(&b, nil)
 	if strings.Contains(strings.ToLower(b.String()), "workspace") {
 		t.Errorf("wisp list says workspace:\n%s", b.String())

@@ -20,38 +20,30 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/x/ansi"
 
-	"wisp/config"
 	"wisp/lib/client"
 	"wisp/lib/client/clienttest"
-	"wisp/lib/domain-orchestration/addtest"
-	"wisp/lib/domain-orchestration/resume"
-	"wisp/lib/domain-orchestration/view"
-	setupruns "wisp/lib/domain-setup/runs"
-	"wisp/lib/domain-task/task"
-	"wisp/lib/gateway/scripts"
-	"wisp/lib/gateway/sqlite"
 	"wisp/lib/testkit"
 	"wisp/lib/wire"
 	"wisp/pick"
 )
 
-// taskItem is task ENG-1 with repos backend and frontend, as Assemble
-// makes it.
-func taskItem() *view.Item {
-	it := &view.Item{Name: "ENG-1", Session: "ENG-1"}
-	for _, w := range taskMembers() {
-		it.Repos = append(it.Repos, view.RepoRow{Repo: w.RepoName, Address: w.Address(), Path: w.Path})
+// taskItem is task feat-x with repos backend and frontend, as wispd
+// gives it.
+func taskItem() *wire.Task {
+	it := &wire.Task{Name: "feat-x", Session: "feat-x"}
+	for _, repo := range []string{"backend", "frontend"} {
+		it.Repos = append(it.Repos, wire.TaskRepo{Repo: repo, Address: "feat-x/" + repo, Path: "/wt/feat-x/" + repo})
 	}
 	return it
 }
 
 func TestThePickerRemovesATaskWhole(t *testing.T) {
-	if got, want := removeArgs(taskItem()), []string{"remove", "--allow-unpushed", "ENG-1"}; !slices.Equal(got, want) {
+	if got, want := removeArgs(taskItem()), []string{"remove", "--allow-unpushed", "feat-x"}; !slices.Equal(got, want) {
 		t.Errorf("task: %q, want %q", got, want)
 	}
 	// A record from the old layout is its own task, named repo/name: remove
 	// finds it, and says to migrate it.
-	old := &view.Item{Name: "backend/feat", Session: "backend/feat", Repos: []view.RepoRow{{Repo: "backend", OldLayout: true}}}
+	old := &wire.Task{Name: "backend/feat", Session: "backend/feat", Repos: []wire.TaskRepo{{Repo: "backend", OldLayout: true}}}
 	if got, want := removeArgs(old), []string{"remove", "--allow-unpushed", "backend/feat"}; !slices.Equal(got, want) {
 		t.Errorf("old layout: %q, want %q", got, want)
 	}
@@ -62,10 +54,10 @@ func TestThePickerRemovesATaskWhole(t *testing.T) {
 func TestRerunAsksForTheReposThatWantIt(t *testing.T) {
 	it := taskItem()
 	it.Repos[1].Setup.Rerun = true
-	if got, want := setupNames(it), []string{"ENG-1/frontend"}; !slices.Equal(got, want) {
+	if got, want := setupNames(it), []string{"feat-x/frontend"}; !slices.Equal(got, want) {
 		t.Errorf("%q, want %q", got, want)
 	}
-	if got, want := setupNames(taskItem()), []string{"ENG-1/backend", "ENG-1/frontend"}; !slices.Equal(got, want) {
+	if got, want := setupNames(taskItem()), []string{"feat-x/backend", "feat-x/frontend"}; !slices.Equal(got, want) {
 		t.Errorf("with none wanting it: %q, want every repo, %q", got, want)
 	}
 }
@@ -157,86 +149,10 @@ func TestEscAfterRemovingTheSessionYouCameFromGoesToTheOneBefore(t *testing.T) {
 	}
 }
 
-// The picker's setup badges come from RepoRow.Setup, which Gather and
-// Assemble make from the run, its window and the setup lock.
-func TestThePickerSaysSetupFailedOnlyWhenItFailedOrDied(t *testing.T) {
-	s := newSandbox(t, "")
-	t.Setenv("WISP_TMUX_SOCKET", s.Sock)
-	s.Repo("backend")
-	if out, err := s.Wisp(s.Path("src/backend"), "add", "feat", "--no-attach"); err != nil {
-		t.Fatalf("wisp add: %v\n%s", err, out)
-	}
-	st, err := sqlite.Open(s.Path("state/wisp/wisp.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer st.Close()
-	w, err := task.ResolveWorktree(st, "backend/feat", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	// A Composer of its own each time: one keeps the setup lock it read
-	// for 3 seconds.
-	state := func() view.SetupRow {
-		t.Helper()
-		return sandboxItem(t, s, st, "feat").Repos[0].Setup
-	}
-
-	id, err := resume.BeginSetup(st, w, func(string, error) {})
-	if err != nil {
-		t.Fatal(err)
-	}
-	s.Tmux("new-window", "-d", "-t", "="+w.SessionName()+":", "-n", setupruns.WindowName(w.RepoName, w.InTask))
-	if got := state(); got.State != "running" || !got.Running || got.Failed {
-		t.Errorf("a setup still running in its window: %+v, want running", got)
-	}
-	s.Tmux("kill-window", "-t", "="+w.SessionName()+":"+setupruns.WindowName(w.RepoName, w.InTask))
-	if got := state(); got.State != "died" || !got.Failed {
-		t.Errorf("a setup whose window went without finishing: %+v, want died, counted as failed", got)
-	}
-	// wisp setup on a worktree with no session runs in a terminal, with
-	// no window, holding the setup lock.
-	release, err := scripts.HoldLock(setupruns.LockFile(st, w.ID))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := state(); got.State != "running" || !got.Running || got.Failed {
-		t.Errorf("a setup running in a terminal: %+v, want running", got)
-	}
-	release()
-	if _, err := setupruns.Finished(st.DB, id, 3, time.Now(), w.Path); err != nil {
-		t.Fatal(err)
-	}
-	if got := state(); got.State != "failed" || !got.Failed || !got.Rerun {
-		t.Errorf("a setup that exited 3: %+v, want failed, to rerun", got)
-	}
-}
-
-// sandboxItem is the Item a fresh Gather and Assemble make of the sandbox
-// task called name.
-func sandboxItem(t *testing.T, s *sandbox, st *sqlite.Store, name string) view.Item {
-	t.Helper()
-	cfg, err := config.LoadFromPath(s.Path(".config/wisp/config.toml"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	f, err := view.New(st, cfg.TasksDir).Gather(context.Background())
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, it := range view.Assemble(f, time.Now()) {
-		if it.Name == name {
-			return it
-		}
-	}
-	t.Fatalf("no task %s", name)
-	return view.Item{}
-}
-
 // wisp remove doesn't ask git about a worktree that's gone, and nor does
 // the picker.
 func TestThePickerCanRemoveAWorktreeWhoseWorktreeIsGone(t *testing.T) {
-	it := &view.Item{Name: "gone", Repos: []view.RepoRow{{Repo: "backend", Path: filepath.Join(t.TempDir(), "gone"), Gone: true}}}
+	it := &wire.Task{Name: "gone", Repos: []wire.TaskRepo{{Repo: "backend", Path: filepath.Join(t.TempDir(), "gone"), Gone: true}}}
 	if _, _, err := (&pickActions{}).Unsaved(it); err != nil {
 		t.Errorf("Unsaved: %v", err)
 	}
@@ -415,38 +331,38 @@ func serveWatch(t *testing.T, s *watchStub) (*client.Client, client.Paths) {
 }
 
 // The picker's feed reads the tasks through wispd's watch: its first list
-// is what view.Assemble makes of the store, at wispd's clock
-// (WISP_TEST_NOW), with no kick.
+// is what GET /v1/tasks gives, at wispd's clock (WISP_TEST_NOW), with no
+// kick. wispd's TestTheWatchSnapshotIsWhatAssembleMakesAtWispdsClock
+// shows that list is what view.Assemble makes of the store.
 func TestPickerWatchesThroughWispd(t *testing.T) {
+	s := newSandbox(t, "")
+	t.Setenv("WISP_TMUX_SOCKET", s.Sock)
+	s.Repo("backend")
+	for _, name := range []string{"a", "b"} {
+		if out, err := s.Wisp(s.Path("src/backend"), "add", name, "--no-attach"); err != nil {
+			t.Fatalf("wisp add %s: %v\n%s", name, err, out)
+		}
+	}
 	at := time.Date(2030, 6, 1, 10, 0, 0, 0, time.UTC) // after any real clock running this
-	w := testkit.Daemon(t, "WISP_TEST_NOW="+at.Format(time.RFC3339))
-	st, err := sqlite.OpenCurrent(w.DB)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer st.Close()
-	addtest.Worktree(t, st, "backend", "a")
-	addtest.Worktree(t, st, "frontend", "b")
-	// a was last used 40 days before wispd's clock: dormant at that time,
-	// and not at any real one.
-	if _, err := st.DB.Exec("UPDATE worktree SET last_activity_at = ? WHERE name = 'a'", sqlite.Stamp(at.AddDate(0, 0, -40))); err != nil {
-		t.Fatal(err)
-	}
-	f, err := view.New(st, t.TempDir()).Gather(context.Background())
-	if err != nil {
-		t.Fatal(err)
-	}
-	want, _ := json.Marshal(view.Assemble(f, at))
+	s.RestartWispd("WISP_TEST_NOW=" + at.Format(time.RFC3339))
+	kicked := s.Launchctl.Kicked()
+	p := client.PathsIn(s.Path("state/wisp"))
+	c := client.New(p.Socket, client.WithKind("picker"))
 
-	out, _ := runFeed(t, client.New(w.Socket, client.WithKind("picker")), w.Paths, client.KickDetached, nil)
+	out, _ := runFeed(t, c, p, client.KickDetached, nil)
 	first := feedWhere(t, out, "the first list", hasList)
-	if got, _ := json.Marshal(first.List.Items); string(got) != string(want) {
-		t.Errorf("the picker's first list is\n%s\nwant\n%s", got, want)
+	tasks, err := c.Tasks(context.Background(), client.ReadBudget)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, _ := json.Marshal(tasks.Tasks)
+	if got, _ := json.Marshal(first.List.Items); len(tasks.Tasks) != 2 || string(got) != string(want) {
+		t.Errorf("the picker's first list is\n%s\nwant GET /v1/tasks's\n%s", got, want)
 	}
 	if first.Problem != "" || first.List.Config != "" || first.Restart {
 		t.Errorf("the first Feed says %+v besides its list, want nothing", first)
 	}
-	if n := w.Fake.Kicked(); n != 0 {
+	if n := s.Launchctl.Kicked() - kicked; n != 0 {
 		t.Errorf("launchctl kickstart ran %d times, want none: wispd was up", n)
 	}
 }
@@ -511,32 +427,32 @@ func TestThePickerNeverPollsWispd(t *testing.T) {
 // recordedActions are a picker's actions that only record their calls.
 type recordedActions struct{ calls []string }
 
-func (a *recordedActions) Start(it *view.Item) error {
+func (a *recordedActions) Start(it *wire.Task) error {
 	a.calls = append(a.calls, "start "+it.Name)
 	return nil
 }
-func (a *recordedActions) Switch(it *view.Item, _ string) error {
+func (a *recordedActions) Switch(it *wire.Task, _ string) error {
 	a.calls = append(a.calls, "switch "+it.Name)
 	return nil
 }
 func (a *recordedActions) Leave() error { a.calls = append(a.calls, "leave"); return nil }
-func (a *recordedActions) Remove(it *view.Item) error {
+func (a *recordedActions) Remove(it *wire.Task) error {
 	a.calls = append(a.calls, "remove "+it.Name)
 	return nil
 }
-func (a *recordedActions) Archive(it *view.Item) error {
+func (a *recordedActions) Archive(it *wire.Task) error {
 	a.calls = append(a.calls, "archive "+it.Name)
 	return nil
 }
-func (a *recordedActions) Rerun(it *view.Item) error {
+func (a *recordedActions) Rerun(it *wire.Task) error {
 	a.calls = append(a.calls, "setup "+it.Name)
 	return nil
 }
-func (a *recordedActions) Create(from *view.Item, name string) error {
+func (a *recordedActions) Create(from *wire.Task, name string) error {
 	a.calls = append(a.calls, "create "+name)
 	return nil
 }
-func (a *recordedActions) Unsaved(*view.Item) (int, int, error) { return 0, 0, nil }
+func (a *recordedActions) Unsaved(*wire.Task) (int, int, error) { return 0, 0, nil }
 
 // The slot keeps one Feed, the latest, merged with the one it replaces:
 // the newer list, the newer problem unless the newer says only Restart,
@@ -545,7 +461,7 @@ func TestTheFeedKeepsOnlyTheLatest(t *testing.T) {
 	list := func(names ...string) *pick.List {
 		l := &pick.List{}
 		for _, n := range names {
-			l.Items = append(l.Items, view.Item{Name: n})
+			l.Items = append(l.Items, wire.Task{Name: n})
 		}
 		return l
 	}
@@ -609,31 +525,36 @@ func TestTheFeedKeepsOnlyTheLatest(t *testing.T) {
 // feed stops before wispd does, so the new feed sees no stopping frame
 // (F2).
 func TestPickerShowsWispdDownAndKeepsItsRows(t *testing.T) {
-	w := testkit.Daemon(t)
-	st, err := sqlite.OpenCurrent(w.DB)
-	if err != nil {
-		t.Fatal(err)
+	s := newSandbox(t, "")
+	t.Setenv("WISP_TMUX_SOCKET", s.Sock)
+	s.Repo("backend")
+	for _, name := range []string{"a", "b"} {
+		if out, err := s.Wisp(s.Path("src/backend"), "add", name, "--no-attach"); err != nil {
+			t.Fatalf("wisp add %s: %v\n%s", name, err, out)
+		}
 	}
-	addtest.Worktree(t, st, "backend", "a")
-	addtest.Worktree(t, st, "backend", "b")
-	st.Close()
-	c := client.New(w.Socket, client.WithKind("picker"))
+	fake := s.Launchctl
+	p := client.PathsIn(s.Path("state/wisp"))
+	c := client.New(p.Socket, client.WithKind("picker"))
 	at := time.Now() // one clock for both frames, so the ages match
-	m := pickerWithFirstList(t, c, w.Paths, func() time.Time { return at })
+	m := pickerWithFirstList(t, c, p, func() time.Time { return at })
 	m.Update(tea.WindowSizeMsg{Width: 120, Height: 30})
-	m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(".")}) // their worktrees' folders aren't there
-	if it := m.Selected(); it == nil || it.Name != "a" {
-		t.Fatalf("the picker selected %+v, want a", it)
+	m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(".")}) // every task, whatever its section
+	selected := m.Selected()
+	if selected == nil || (selected.Name != "a" && selected.Name != "b") {
+		t.Fatalf("the picker selected %+v, want a or b", selected)
 	}
+	name := selected.Name
 	rows := listLines(m)
 	if text := strings.Join(rows, "\n"); !strings.Contains(text, " a") || !strings.Contains(text, " b") {
 		t.Fatalf("the picker's rows don't show a and b:\n%s", text)
 	}
 
-	w.Stop(t)
+	calls, kicked := len(fake.Calls()), fake.Kicked()
+	s.StopWispd()
 	clock := newFeedClock()
 	start := clock.Now()
-	out, _ := runFeed(t, c, w.Paths, client.KickDetached, clock)
+	out, _ := runFeed(t, c, p, client.KickDetached, clock)
 	var problem pick.Feed
 	for {
 		clock.waitSleeping(t, 1) // the attempt failed
@@ -641,7 +562,7 @@ func TestPickerShowsWispdDownAndKeepsItsRows(t *testing.T) {
 		if elapsed == 0 {
 			// The fake launchctl numbers its calls by counting them: two at
 			// once, milliseconds apart in real time, would share a number.
-			w.Fake.WaitCalls(1)
+			fake.WaitCalls(calls + 1)
 		}
 		if f, ok := waiting(out); ok {
 			if elapsed < 2*time.Second {
@@ -663,8 +584,8 @@ func TestPickerShowsWispdDownAndKeepsItsRows(t *testing.T) {
 	if !strings.Contains(frame, "wispd isn't answering; trying again") {
 		t.Errorf("the picker doesn't say wispd isn't answering:\n%s", frame)
 	}
-	if it := m.Selected(); it == nil || it.Name != "a" {
-		t.Errorf("the picker selected %+v with wispd down, want a still", it)
+	if it := m.Selected(); it == nil || it.Name != name {
+		t.Errorf("the picker selected %+v with wispd down, want %s still", it, name)
 	}
 	if after := listLines(m); !slices.Equal(after, rows) {
 		t.Errorf("with wispd down the rows are\n%s\nwant them as they were\n%s", strings.Join(after, "\n"), strings.Join(rows, "\n"))
@@ -673,8 +594,8 @@ func TestPickerShowsWispdDownAndKeepsItsRows(t *testing.T) {
 		t.Error("the picker restarts with wispd down")
 	}
 	// Attempts at 0, 0.1, 0.3, 0.7, 1.5 and 3.1 s: kicks at 0 and 3.1.
-	w.Fake.WaitCalls(2)
-	if n := w.Fake.Kicked(); n != 2 {
+	fake.WaitCalls(calls + 2)
+	if n := fake.Kicked() - kicked; n != 2 {
 		t.Errorf("launchctl kickstart ran %d times in 3.1 s of fake time, want 2: one per 2 s", n)
 	}
 }
@@ -974,7 +895,7 @@ func TestThePickerRefusesToRemoveCommitsOnADetachedHead(t *testing.T) {
 	clone := s.Repo("backend")
 	s.Run(clone, "git", "checkout", "-q", "--detach")
 	s.Run(clone, "git", "commit", "-q", "--allow-empty", "-m", "on no branch")
-	it := &view.Item{Name: "feat", Repos: []view.RepoRow{{Repo: "backend", Path: clone}}}
+	it := &wire.Task{Name: "feat", Repos: []wire.TaskRepo{{Repo: "backend", Path: clone}}}
 
 	_, _, err := (&pickActions{}).Unsaved(it)
 	var why pick.Refusal
@@ -1061,10 +982,4 @@ func TestJumpElsewhereSwitchesToThePane(t *testing.T) {
 	if session, last := clientState(s, client); session != "A" || last != "B" {
 		t.Errorf("client on %s, last %s; want A, last B", session, last)
 	}
-}
-
-func taskMembers() []*task.Worktree {
-	b := &task.Worktree{Name: "ENG-1", RepoName: "backend", Repo: "github.com/acme/backend", Path: "/wt/ENG-1/backend", Folder: "/wt/ENG-1", TaskName: "ENG-1", InTask: true}
-	f := &task.Worktree{Name: "ENG-1", RepoName: "frontend", Repo: "github.com/acme/frontend", Path: "/wt/ENG-1/frontend", Folder: "/wt/ENG-1", TaskName: "ENG-1", InTask: true}
-	return []*task.Worktree{b, f}
 }

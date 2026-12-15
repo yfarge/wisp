@@ -8,10 +8,9 @@ import (
 
 	"wisp/lib/domain-orchestration/addtest"
 	"wisp/lib/domain-orchestration/resume"
-	"wisp/lib/domain-orchestration/view"
 	"wisp/lib/domain-setup/ports"
-	setupruns "wisp/lib/domain-setup/runs"
 	"wisp/lib/gateway/sqlite"
+	"wisp/lib/wire"
 )
 
 // wisp info says what the picker says of a setup: one that died with tmux
@@ -20,16 +19,16 @@ func TestInfoSaysWhereSetupStands(t *testing.T) {
 	started := time.Date(2026, 12, 1, 10, 3, 1, 0, time.Local)
 	ended := started.Add(90 * time.Second)
 	cases := []struct {
-		row  view.SetupRow
+		row  wire.TaskSetup
 		want string
 	}{
-		{view.SetupRow{State: setupruns.NotRun.String()}, "never run by wisp"},
-		{view.SetupRow{State: setupruns.Running.String(), Running: true, StartedAt: started}, "running since Dec 1 10:03:01"},
-		{view.SetupRow{State: setupruns.Died.String(), Failed: true, StartedAt: started}, "ended without finishing (started Dec 1 10:03:01)"},
-		{view.SetupRow{State: setupruns.Failed.String(), Failed: true, StartedAt: started, FinishedAt: ended, ExitCode: 3}, "failed (exit 3) after 1m30s, Dec 1 10:04"},
-		{view.SetupRow{State: setupruns.Succeeded.String(), StartedAt: started, FinishedAt: ended}, "ok in 1m30s, Dec 1 10:04"},
-		{view.SetupRow{State: setupruns.Succeeded.String(), Stale: true, StartedAt: started, FinishedAt: ended}, "ok in 1m30s, Dec 1 10:04; stale (a lockfile changed since)"},
-		{view.SetupRow{State: setupruns.Running.String(), Running: true, Stale: true, StartedAt: started}, "running since Dec 1 10:03:01; stale (a lockfile changed since)"},
+		{wire.TaskSetup{State: wire.SetupNotRun}, "never run by wisp"},
+		{wire.TaskSetup{State: wire.SetupRunning, Running: true, StartedAt: started}, "running since Dec 1 10:03:01"},
+		{wire.TaskSetup{State: wire.SetupDied, Failed: true, StartedAt: started}, "ended without finishing (started Dec 1 10:03:01)"},
+		{wire.TaskSetup{State: wire.SetupFailed, Failed: true, StartedAt: started, FinishedAt: ended, ExitCode: 3}, "failed (exit 3) after 1m30s, Dec 1 10:04"},
+		{wire.TaskSetup{State: wire.SetupSucceeded, StartedAt: started, FinishedAt: ended}, "ok in 1m30s, Dec 1 10:04"},
+		{wire.TaskSetup{State: wire.SetupSucceeded, Stale: true, StartedAt: started, FinishedAt: ended}, "ok in 1m30s, Dec 1 10:04; stale (a lockfile changed since)"},
+		{wire.TaskSetup{State: wire.SetupRunning, Running: true, Stale: true, StartedAt: started}, "running since Dec 1 10:03:01; stale (a lockfile changed since)"},
 	}
 	for _, c := range cases {
 		if got := setupLine(c.row); got != c.want {
@@ -77,15 +76,15 @@ func TestATaskWhoseSetupNeverRanHasNoNumber(t *testing.T) {
 // worktree's, not the task's.
 func TestInfoOfOneWorktreeShowsOnlyIt(t *testing.T) {
 	created := time.Date(2026, 11, 1, 10, 0, 0, 0, time.Local)
-	it := view.Item{
+	it := wire.Task{
 		ID: "t1", Name: "P", Session: "P", Folder: "/w/P", Outcome: "ship it",
 		Number: 3, PortFirst: 20030, PortLast: 20039, OldLayout: true, Live: true,
-		Windows: []view.WindowRow{{Index: 0, Name: "backend:terminal"}, {Index: 1, Name: "frontend:terminal"}},
-		Repos: []view.RepoRow{
-			{ID: "w1", Repo: "backend", RepoURL: "/o/backend", Address: "P/backend", Path: "/old/backend", Branch: "P", Created: created, OldLayout: true, Setup: view.SetupRow{State: "not run"}},
-			{ID: "w2", Repo: "frontend", RepoURL: "/o/frontend", Address: "P/frontend", Path: "/w/P/frontend", Branch: "P", Created: created, Setup: view.SetupRow{State: "not run"}},
+		Windows: []wire.TaskWindow{{Index: 0, Name: "backend:terminal"}, {Index: 1, Name: "frontend:terminal"}},
+		Repos: []wire.TaskRepo{
+			{ID: "w1", Repo: "backend", RepoURL: "/o/backend", Address: "P/backend", Path: "/old/backend", Branch: "P", Created: created, OldLayout: true, Setup: wire.TaskSetup{State: "not run"}},
+			{ID: "w2", Repo: "frontend", RepoURL: "/o/frontend", Address: "P/frontend", Path: "/w/P/frontend", Branch: "P", Created: created, Setup: wire.TaskSetup{State: "not run"}},
 		},
-		Agents: []view.AgentRow{{TmuxPane: "%91", Harness: "claude", Status: "needs_you", Reason: "approval", Title: "fix the parser"}},
+		Agents: []wire.TaskAgent{{TmuxPane: "%91", Harness: "claude", Status: "needs_you", Reason: "approval", Glyph: "!", Said: "needs you (approval)", Title: "fix the parser"}},
 	}
 	var b strings.Builder
 	printInfo(&b, it, "w2")
@@ -122,22 +121,22 @@ agent      claude needs you (approval) in %91: fix the parser
 // and the command that shows it. It sits after the task's state, and a
 // task with no run has none.
 func TestInfoRunRow(t *testing.T) {
-	it := view.Item{ID: "t1", Name: "W", Session: "W", Folder: "/w/W", Archived: true,
-		Repos: []view.RepoRow{{ID: "w1", Repo: "backend", Setup: view.SetupRow{State: "not run"}}}}
+	it := wire.Task{ID: "t1", Name: "W", Session: "W", Folder: "/w/W", Archived: true,
+		Repos: []wire.TaskRepo{{ID: "w1", Repo: "backend", Setup: wire.TaskSetup{State: "not run"}}}}
 	cases := map[string]struct {
-		run  view.RunRow
+		run  wire.TaskRun
 		want string // the rows from number to session
 	}{
 		"no run": {want: "number     none yet (given at first setup)\nstate      archived\nsession    W (not running)\n"},
 		"parked": {
-			run: view.RunRow{DisplayID: "ab12cd34", Workflow: "remove", State: "parked", Activity: "trash:backend",
+			run: wire.TaskRun{DisplayID: "ab12cd34", Workflow: "remove", State: "parked", Activity: "trash:backend",
 				Reason: "conflict: backend has changes you haven't pushed"},
 			want: "number     none yet (given at first setup)\nstate      archived\n" +
 				"run        remove parked at trash:backend: conflict: backend has changes you haven't pushed; wisp workflow show ab12cd34\n" +
 				"session    W (not running)\n",
 		},
 		"interrupted": {
-			run:  view.RunRow{DisplayID: "ef56ab78", Workflow: "add", State: "interrupted", Activity: "checkout:backend"},
+			run:  wire.TaskRun{DisplayID: "ef56ab78", Workflow: "add", State: "interrupted", Activity: "checkout:backend"},
 			want: "number     none yet (given at first setup)\nstate      archived\nrun        add interrupted at checkout:backend; wisp workflow show ef56ab78\nsession    W (not running)\n",
 		},
 	}
@@ -155,7 +154,7 @@ func TestInfoRunRow(t *testing.T) {
 
 // info's run row keeps to one line: a reason's line breaks are spaces.
 func TestRunLineIsOneLine(t *testing.T) {
-	got := runLine(view.RunRow{DisplayID: "ab12cd34", Workflow: "remove", State: "parked", Activity: "trash:backend",
+	got := runLine(wire.TaskRun{DisplayID: "ab12cd34", Workflow: "remove", State: "parked", Activity: "trash:backend",
 		Reason: "conflict:\nbackend has\tchanges"})
 	if want := "remove parked at trash:backend: conflict: backend has changes; wisp workflow show ab12cd34"; got != want {
 		t.Errorf("runLine = %q, want %q", got, want)

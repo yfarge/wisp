@@ -12,8 +12,8 @@ import (
 	"wisp/lib/client"
 	"wisp/lib/common/errs"
 	"wisp/lib/common/shellquote"
-	"wisp/lib/domain-orchestration/view"
 	"wisp/lib/gateway/process"
+	"wisp/lib/wire"
 )
 
 // completeCommands are the commands Tab offers; internal ones are left out.
@@ -170,7 +170,7 @@ func namesFrom(c *client.Client, p client.Paths, kick func() error) []string {
 
 // namesOf are the names of the items with a worktree, and each worktree's
 // address.
-func namesOf(items []view.Item) []string {
+func namesOf(items []wire.Task) []string {
 	seen := map[string]bool{}
 	for _, it := range items {
 		if len(it.Repos) == 0 {

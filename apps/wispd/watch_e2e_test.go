@@ -5,15 +5,18 @@ import (
 	"context"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
 
+	"wisp/apps/wispd/internal/api"
 	"wisp/lib/client"
 	"wisp/lib/client/clienttest"
 	"wisp/lib/client/spool"
+	"wisp/lib/domain-orchestration/view"
 	"wisp/lib/domain-platform-events/consumer"
 	eventlog "wisp/lib/domain-platform-events/log"
 	"wisp/lib/domain-task/task"
@@ -111,6 +114,55 @@ func TestTheWatchSnapshotIsWhatTasksReads(t *testing.T) {
 	want, _ := json.Marshal(tasks.Tasks)
 	if len(tasks.Tasks) != 2 || !bytes.Equal(got, want) {
 		t.Errorf("the snapshot's tasks\n%s\nGET /v1/tasks\n%s", got, want)
+	}
+}
+
+// The watch's snapshot is what view.Assemble makes of the store at
+// wispd's clock: a task last used 40 days before that clock is dormant
+// there, and at no real one.
+func TestTheWatchSnapshotIsWhatAssembleMakesAtWispdsClock(t *testing.T) {
+	p := clienttest.Paths(t)
+	opts := options(t, p)
+	at := time.Date(2030, 6, 1, 10, 0, 0, 0, time.UTC) // after any real clock running this
+	opts.Now = func() time.Time { return at }
+	tasksDir := filepath.Join(opts.Home, "tasks")
+	writeConfig(t, opts.ConfigPath, fmt.Sprintf("tasks_dir = %q\n", tasksDir))
+	if err := os.MkdirAll(p.Dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	st, err := sqlite.Open(p.DB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	for _, name := range []string{"feat-x", "feat-y"} {
+		if err := addTask(p, opts.Home, name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := st.DB.Exec("UPDATE worktree SET last_activity_at = ? WHERE name = 'feat-x'", sqlite.Stamp(at.AddDate(0, 0, -40))); err != nil {
+		t.Fatal(err)
+	}
+	start(t, opts)
+
+	snap := snapshotOf(t, clienttest.WatchFrames(t, p.Socket, "b-test"))
+	f, err := view.New(st, tasksDir).Gather(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []wire.Task{}
+	for _, it := range view.Assemble(f, at) {
+		want = append(want, api.TaskOf(it))
+	}
+	got, _ := json.Marshal(snap.Tasks)
+	wantJSON, _ := json.Marshal(want)
+	if len(want) != 2 || !bytes.Equal(got, wantJSON) {
+		t.Errorf("the snapshot's tasks\n%s\nview.Assemble at wispd's clock\n%s", got, wantJSON)
+	}
+	for _, task := range snap.Tasks {
+		if task.Name == "feat-x" && !task.Dormant {
+			t.Errorf("feat-x isn't dormant at wispd's clock: %+v", task)
+		}
 	}
 }
 

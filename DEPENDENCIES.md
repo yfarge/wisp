@@ -36,7 +36,6 @@ graph TD
   command --> domain-repo
   command --> domain-session
   command --> domain-setup
-  command --> domain-status
   command --> domain-task
   command --> domain-worktree
   command --> gateway/claude
@@ -134,8 +133,7 @@ graph TD
   main --> command
   main --> common/*
   main --> log
-  pick --> domain-orchestration
-  pick --> domain-status
+  pick --> wire
   skill
   taskhook --> gateway/claude
   testkit --> client

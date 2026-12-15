@@ -7,15 +7,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/BurntSushi/toml"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/muesli/termenv"
 
 	"wisp/lib/client"
-	"wisp/lib/domain-orchestration/view"
-	"wisp/lib/domain-worktree/worktree"
-	"wisp/lib/gateway/sqlite"
 	"wisp/lib/testkit"
 )
 
@@ -42,31 +38,6 @@ func pickerFrames(t *testing.T, s *sandbox, fixNow time.Time, label string) []st
 	lipgloss.SetColorProfile(termenv.Ascii)
 	t.Cleanup(func() { lipgloss.SetColorProfile(profile) })
 
-	// No age may come from created_at, which is fixed: it would grow by a
-	// day each day. An Item's since comes from it only when it has no
-	// agent, and none of its worktrees has activity or a commit. The test
-	// reads the store itself to check; the picker doesn't.
-	st, err := sqlite.OpenCurrent(s.Path("state/wisp/wisp.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	f, err := view.New(st, tasksDirOf(t, s)).Gather(context.Background())
-	st.Close()
-	if err != nil {
-		t.Fatal(err)
-	}
-	items := view.Assemble(f, fixNow)
-	for _, it := range items {
-		known := len(it.Agents) > 0
-		for _, r := range it.Repos {
-			id := worktree.ID(r.ID)
-			known = known || !f.Worktrees[id].LastActivity.IsZero() || !f.LastCommit[id].IsZero()
-		}
-		if len(it.Repos) > 0 && !known {
-			t.Fatalf("%s's age comes from its created_at", it.Name)
-		}
-	}
-
 	s.RestartWispd("WISP_TEST_NOW=" + fixNow.Format(time.RFC3339))
 	r, err := client.DefaultReach()
 	if err != nil {
@@ -76,6 +47,28 @@ func pickerFrames(t *testing.T, s *sandbox, fixNow time.Time, label string) []st
 	if err != nil {
 		t.Fatal(err)
 	}
+	// No age may come from created_at, which is fixed: it would grow by a
+	// day each day. A task's since is its newest worktree's created_at
+	// only when it has no agent, and none of its worktrees has activity or
+	// a commit. The test reads the tasks itself to check; the picker
+	// doesn't.
+	tasks, err := c.Tasks(context.Background(), client.ReadBudget)
+	if err != nil {
+		t.Fatal(err)
+	}
+	items := tasks.Tasks
+	for _, it := range items {
+		var created time.Time
+		for _, r := range it.Repos {
+			if r.Created.After(created) {
+				created = r.Created
+			}
+		}
+		if len(it.Repos) > 0 && len(it.Agents) == 0 && it.Since.Equal(created) {
+			t.Fatalf("%s's age comes from its created_at", it.Name)
+		}
+	}
+
 	m := pickerWithFirstList(t, c, r.Paths, func() time.Time { return fixNow })
 	m.Update(tea.WindowSizeMsg{Width: pickerWidth, Height: pickerHeight})
 	var frames []string
@@ -103,18 +96,6 @@ func pickerFrames(t *testing.T, s *sandbox, fixNow time.Time, label string) []st
 		frame(m.Selected().Name+" selected", fmt.Sprintf(". down×%d", downs))
 	}
 	return frames
-}
-
-// tasksDirOf is the tasks folder the sandbox's config.toml names.
-func tasksDirOf(t *testing.T, s *sandbox) string {
-	t.Helper()
-	var c struct {
-		TasksDir string `toml:"tasks_dir"`
-	}
-	if _, err := toml.DecodeFile(s.Path(".config/wisp/config.toml"), &c); err != nil {
-		t.Fatal(err)
-	}
-	return c.TasksDir
 }
 
 func TestPickerMatchesTheGoldenFile(t *testing.T) {

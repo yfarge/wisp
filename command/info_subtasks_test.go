@@ -9,8 +9,8 @@ import (
 
 	"wisp/lib/common/errs"
 	"wisp/lib/domain-orchestration/addtest"
-	"wisp/lib/domain-orchestration/view"
 	"wisp/lib/gateway/sqlite"
+	"wisp/lib/wire"
 )
 
 // infoKeys is each row's key in wisp info's output, in order: the first
@@ -48,7 +48,7 @@ func rowsKeyed(out, k string) []string {
 }
 
 // infoOf is what printInfo writes for it, the whole task.
-func infoOf(it view.Item) string {
+func infoOf(it wire.Task) string {
 	var b strings.Builder
 	printInfo(&b, it, "")
 	return b.String()
@@ -62,11 +62,11 @@ func infoOf(it view.Item) string {
 // file's info P and info Q, and TestInfoShowsTheMarkBeforeParentAndSubTasks,
 // run them end to end.
 func TestInfoListsParentAndSubTasks(t *testing.T) {
-	out := infoOf(view.Item{Name: "C", ParentID: "p1", Parent: "P", SubTasks: []string{"D"}})
+	out := infoOf(wire.Task{Name: "C", ParentID: "p1", Parent: "P", SubTasks: []string{"D"}})
 	if !reflect.DeepEqual(rowsKeyed(out, "parent"), []string{"P"}) || !reflect.DeepEqual(rowsKeyed(out, "sub task"), []string{"D"}) {
 		t.Errorf("wisp info C:\n%s\nwant one parent row, P, and one sub task row, D", out)
 	}
-	out = infoOf(view.Item{Name: "P", SubTasks: []string{"C", "E"}})
+	out = infoOf(wire.Task{Name: "P", SubTasks: []string{"C", "E"}})
 	if got := rowsKeyed(out, "sub task"); !reflect.DeepEqual(got, []string{"C", "E"}) {
 		t.Errorf("wisp info P's sub tasks = %q, want C then E:\n%s", got, out)
 	}
@@ -78,10 +78,10 @@ func TestInfoListsParentAndSubTasks(t *testing.T) {
 // A task with no parent and no sub tasks shows the rows it always did.
 // The golden file's info S runs such a task end to end.
 func TestInfoOfAPlainTaskHasNoParentOrSubTaskRows(t *testing.T) {
-	out := infoOf(view.Item{
+	out := infoOf(wire.Task{
 		Name: "U", Session: "U", Folder: "/w/U", SubTasks: []string{}, Live: true,
-		Windows: []view.WindowRow{{Index: 0, Name: "backend:terminal"}},
-		Repos:   []view.RepoRow{{Repo: "backend", Path: "/w/U/backend", Branch: "U", Setup: view.SetupRow{State: "not run"}}},
+		Windows: []wire.TaskWindow{{Index: 0, Name: "backend:terminal"}},
+		Repos:   []wire.TaskRepo{{Repo: "backend", Path: "/w/U/backend", Branch: "U", Setup: wire.TaskSetup{State: "not run"}}},
 	})
 	want := []string{"task", "folder", "number", "session", "windows", "repo", "path", "branch", "created", "setup"}
 	if got := infoKeys(out); !reflect.DeepEqual(got, want) {
@@ -94,7 +94,7 @@ func TestInfoOfAPlainTaskHasNoParentOrSubTaskRows(t *testing.T) {
 // clears the link (TestRemovingAParentLeavesItsSubTasks), and Assemble
 // ignores a parent id that names no task (TestSubTasksAreDirectAndNamed).
 func TestInfoOfASubTaskWhoseParentWasRemoved(t *testing.T) {
-	out := infoOf(view.Item{Name: "C", ParentID: "gone"})
+	out := infoOf(wire.Task{Name: "C", ParentID: "gone"})
 	if got := rowsKeyed(out, "parent"); got != nil || strings.Contains(out, "wisp:") {
 		t.Errorf("wisp info C after removing P:\n%s\nwant no parent row and no warning", out)
 	}
@@ -107,10 +107,10 @@ func TestInfoOfASubTaskWhoseParentWasRemoved(t *testing.T) {
 // TestInfoShowsTheMarkBeforeParentAndSubTasks archives a sub task end to
 // end.
 func TestInfoNamesAnArchivedParentAndSubTask(t *testing.T) {
-	if out := infoOf(view.Item{Name: "C", ParentID: "p1", Parent: "P"}); !hasRow(out, "parent", "P") {
+	if out := infoOf(wire.Task{Name: "C", ParentID: "p1", Parent: "P"}); !hasRow(out, "parent", "P") {
 		t.Errorf("wisp info C with P archived:\n%s\nwant a parent P row", out)
 	}
-	if out := infoOf(view.Item{Name: "P", Archived: true, SubTasks: []string{"C"}}); !hasRow(out, "sub task", "C") || !hasRow(out, "state", "archived") {
+	if out := infoOf(wire.Task{Name: "P", Archived: true, SubTasks: []string{"C"}}); !hasRow(out, "sub task", "C") || !hasRow(out, "state", "archived") {
 		t.Errorf("wisp info P, archived:\n%s\nwant a sub task C row and state archived", out)
 	}
 }

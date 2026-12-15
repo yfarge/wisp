@@ -13,8 +13,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/x/ansi"
 
-	"wisp/lib/domain-orchestration/view"
-	"wisp/lib/domain-status/status"
+	"wisp/lib/wire"
 )
 
 type fakeActions struct {
@@ -25,29 +24,29 @@ type fakeActions struct {
 	leaveErr error
 }
 
-func (f *fakeActions) Switch(it *view.Item, pane string) error {
+func (f *fakeActions) Switch(it *wire.Task, pane string) error {
 	f.calls = append(f.calls, "switch "+it.Session+" "+pane)
 	return nil
 }
-func (f *fakeActions) Start(it *view.Item) error {
+func (f *fakeActions) Start(it *wire.Task) error {
 	f.calls = append(f.calls, "start "+it.Name)
 	return nil
 }
 func (f *fakeActions) Leave() error { f.calls = append(f.calls, "leave"); return f.leaveErr }
-func (f *fakeActions) Remove(it *view.Item) error {
+func (f *fakeActions) Remove(it *wire.Task) error {
 	f.calls = append(f.calls, "remove "+it.Name)
 	return nil
 }
-func (f *fakeActions) Rerun(it *view.Item) error {
+func (f *fakeActions) Rerun(it *wire.Task) error {
 	f.calls = append(f.calls, "setup "+it.Name)
 	return nil
 }
-func (f *fakeActions) Archive(it *view.Item) error {
+func (f *fakeActions) Archive(it *wire.Task) error {
 	f.calls = append(f.calls, "archive "+it.Name)
 	return nil
 }
-func (f *fakeActions) Unsaved(*view.Item) (int, int, error) { return f.dirty, f.unpushed, f.checkErr }
-func (f *fakeActions) Create(from *view.Item, name string) error {
+func (f *fakeActions) Unsaved(*wire.Task) (int, int, error) { return f.dirty, f.unpushed, f.checkErr }
+func (f *fakeActions) Create(from *wire.Task, name string) error {
 	f.calls = append(f.calls, "create "+name+" from "+from.Name)
 	return nil
 }
@@ -56,33 +55,38 @@ var now = time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
 
 // item is a task with one repo, as Assemble makes it, whose id is
 // qid::task:<name>. A name repo/branch names its repo and branch.
-func item(name string, live bool, agents ...view.AgentRow) view.Item {
+func item(name string, live bool, agents ...wire.TaskAgent) wire.Task {
 	repo, branch, _ := strings.Cut(name, "/")
-	it := view.Item{ID: "qid::task:" + name, Name: name, Session: name, Live: live, Agents: agents,
-		Repos: []view.RepoRow{{Repo: repo, Name: branch, Branch: branch, Created: now.Add(-48 * time.Hour)}}}
+	it := wire.Task{ID: "qid::task:" + name, Name: name, Session: name, Live: live, Agents: agents,
+		Repos: []wire.TaskRepo{{Repo: repo, Name: branch, Branch: branch, Created: now.Add(-48 * time.Hour)}}}
 	settle(&it)
 	return it
 }
 
 // settle sets what Assemble derives from the rest of an Item, by the
-// owners' rules: a stopped task has no agents; agents come most urgent
-// first; then its attention, urgency, since and line.
-func settle(it *view.Item) {
+// owners' rules, spelled out here: a stopped task has no agents; each
+// agent's glyph and words; agents come most urgent first; then its
+// attention, urgency, since and line.
+func settle(it *wire.Task) {
 	if !it.Live {
 		it.Agents = nil
 	}
+	for i := range it.Agents {
+		a := &it.Agents[i]
+		a.Glyph, a.Said = glyphOf(a.Status, a.Reason), saidOf(a.Status, a.Reason)
+	}
 	sort.SliceStable(it.Agents, func(i, j int) bool {
 		a, b := it.Agents[i], it.Agents[j]
-		return status.Before(status.Status(a.Status), a.Since, status.Status(b.Status), b.Since)
+		return before(a.Status, a.Since, b.Status, b.Since)
 	})
 	it.Attention = ""
 	if it.Live && !it.Archived {
-		it.Attention = string(status.Idle)
+		it.Attention = wire.StatusIdle
 		if len(it.Agents) > 0 {
 			it.Attention = it.Agents[0].Status
 		}
 	}
-	it.Urgency = status.Rank(status.Status(it.Attention))
+	it.Urgency = rank[it.Attention]
 	it.Since = time.Time{}
 	for _, r := range it.Repos {
 		if r.Created.After(it.Since) {
@@ -98,16 +102,66 @@ func settle(it *view.Item) {
 	}
 }
 
+// rank is each attention's urgency, the most urgent 0; none is 4.
+var rank = map[string]int{wire.StatusNeedsYou: 0, wire.StatusDone: 1, wire.StatusWorking: 2, wire.StatusIdle: 3, wire.StatusNone: 4}
+
+// before reports whether status a, since aSince, comes before b: the more
+// urgent first; for two of the same, the longest waiting first for needs
+// you, the most recent first otherwise.
+func before(a string, aSince time.Time, b string, bSince time.Time) bool {
+	if rank[a] != rank[b] {
+		return rank[a] < rank[b]
+	}
+	if a == wire.StatusNeedsYou {
+		return aSince.Before(bSince)
+	}
+	return aSince.After(bSince)
+}
+
+// glyphOf is an agent's glyph: ! approval, ? question, ✗ another need,
+// ✓ done, ● working, nothing for idle and none.
+func glyphOf(s, reason string) string {
+	switch s {
+	case wire.StatusNeedsYou:
+		switch reason {
+		case wire.ReasonApproval:
+			return "!"
+		case wire.ReasonQuestion:
+			return "?"
+		}
+		return "✗"
+	case wire.StatusDone:
+		return "✓"
+	case wire.StatusWorking:
+		return "●"
+	}
+	return ""
+}
+
+// saidOf is an agent's status in words, as info prints it.
+func saidOf(s, reason string) string {
+	switch s {
+	case wire.StatusNone:
+		return "no status"
+	case wire.StatusNeedsYou:
+		if reason != "" {
+			return "needs you (" + reason + ")"
+		}
+		return "needs you"
+	}
+	return strings.ReplaceAll(s, "_", " ")
+}
+
 // sorted puts items in Assemble's order (Decision 6): archived last, then
-// by attention and since as status.Before orders them, then by name.
-func sorted(items []view.Item) []view.Item {
+// by attention and since as before orders them, then by name.
+func sorted(items []wire.Task) []wire.Task {
 	sort.SliceStable(items, func(i, j int) bool {
 		a, b := items[i], items[j]
 		if a.Archived != b.Archived {
 			return !a.Archived
 		}
 		if a.Urgency != b.Urgency || !a.Since.Equal(b.Since) {
-			return status.Before(status.Status(a.Attention), a.Since, status.Status(b.Attention), b.Since)
+			return before(a.Attention, a.Since, b.Attention, b.Since)
 		}
 		return a.Name < b.Name
 	})
@@ -115,7 +169,7 @@ func sorted(items []view.Item) []view.Item {
 }
 
 // named is the item called name in items.
-func named(t *testing.T, items []view.Item, name string) *view.Item {
+func named(t *testing.T, items []wire.Task, name string) *wire.Task {
 	t.Helper()
 	for i := range items {
 		if items[i].Name == name {
@@ -126,22 +180,22 @@ func named(t *testing.T, items []view.Item, name string) *view.Item {
 	return nil
 }
 
-func agent(window string, s status.Status, ago time.Duration) view.AgentRow {
-	return view.AgentRow{Pane: "p-" + window, TmuxPane: "%" + window, Window: window, Status: string(s), Since: now.Add(-ago), Title: "title " + window}
+func agent(window string, s string, ago time.Duration) wire.TaskAgent {
+	return wire.TaskAgent{Pane: "p-" + window, TmuxPane: "%" + window, Window: window, Status: s, Glyph: glyphOf(s, ""), Said: saidOf(s, ""), Since: now.Add(-ago), Title: "title " + window}
 }
 
-func sample() []view.Item {
-	return sorted([]view.Item{
-		item("backend/idle-one", true, agent("1", status.Idle, 3*time.Hour)),
-		item("backend/waiting", true, agent("2", status.NeedsYou, 10*time.Minute), agent("3", status.Working, time.Minute)),
-		item("frontend/busy", true, agent("4", status.Working, 2*time.Minute)),
-		item("frontend/old-wait", true, agent("5", status.NeedsYou, time.Hour)),
+func sample() []wire.Task {
+	return sorted([]wire.Task{
+		item("backend/idle-one", true, agent("1", wire.StatusIdle, 3*time.Hour)),
+		item("backend/waiting", true, agent("2", wire.StatusNeedsYou, 10*time.Minute), agent("3", wire.StatusWorking, time.Minute)),
+		item("frontend/busy", true, agent("4", wire.StatusWorking, 2*time.Minute)),
+		item("frontend/old-wait", true, agent("5", wire.StatusNeedsYou, time.Hour)),
 		item("backend/no-session", false),
-		item("data/finished", true, agent("6", status.Done, 5*time.Minute)),
+		item("data/finished", true, agent("6", wire.StatusDone, 5*time.Minute)),
 	})
 }
 
-func newModel(t *testing.T, items []view.Item) (*Model, *fakeActions) {
+func newModel(t *testing.T, items []wire.Task) (*Model, *fakeActions) {
 	t.Helper()
 	acts := &fakeActions{}
 	m := New(Options{Actions: acts, Now: func() time.Time { return now }})
@@ -253,7 +307,7 @@ func TestCursorFollowsTheWorktreeWhenRowsReorder(t *testing.T) {
 	}
 	items := sample()
 	finished := named(t, items, "data/finished")
-	finished.Agents[0].Status = string(status.Working)
+	finished.Agents[0].Status = wire.StatusWorking
 	settle(finished)
 	m.SetItems(sorted(items))
 	if got := m.Selected().Name; got != "data/finished" {
@@ -273,12 +327,12 @@ func TestNextWaitingGoesToTheLongestWait(t *testing.T) {
 // done, the longest done first: by urgency, then the oldest since. Once
 // you've dealt with one (here, it's working again), n goes to the next.
 func TestNextWaitingTakesTheLongestWaiting(t *testing.T) {
-	items := sorted([]view.Item{
-		item("newer-wait", true, agent("1", status.NeedsYou, 10*time.Minute)),
-		item("older-wait", true, agent("2", status.NeedsYou, time.Hour)),
-		item("newer-done", true, agent("3", status.Done, 5*time.Minute)),
-		item("older-done", true, agent("4", status.Done, 2*time.Hour)),
-		item("busy", true, agent("5", status.Working, 3*time.Hour)),
+	items := sorted([]wire.Task{
+		item("newer-wait", true, agent("1", wire.StatusNeedsYou, 10*time.Minute)),
+		item("older-wait", true, agent("2", wire.StatusNeedsYou, time.Hour)),
+		item("newer-done", true, agent("3", wire.StatusDone, 5*time.Minute)),
+		item("older-done", true, agent("4", wire.StatusDone, 2*time.Hour)),
+		item("busy", true, agent("5", wire.StatusWorking, 3*time.Hour)),
 	})
 	m, _ := newModel(t, items)
 	press(m, "G")
@@ -288,7 +342,7 @@ func TestNextWaitingTakesTheLongestWaiting(t *testing.T) {
 			t.Fatalf("n went to %q, want %q", got, want)
 		}
 		dealt := named(t, items, want)
-		dealt.Agents[0].Status = string(status.Working)
+		dealt.Agents[0].Status = wire.StatusWorking
 		settle(dealt)
 		m.SetItems(sorted(items))
 	}
@@ -373,7 +427,7 @@ func bottomLine(m *Model) string {
 
 func TestBottomLineShowsTheKeysForWhereTheFocusIs(t *testing.T) {
 	items := sample()
-	named(t, items, "frontend/old-wait").Repos[0].Setup = view.SetupRow{State: "succeeded", Stale: true, Rerun: true}
+	named(t, items, "frontend/old-wait").Repos[0].Setup = wire.TaskSetup{State: "succeeded", Stale: true, Rerun: true}
 	m, _ := newModel(t, items)
 	line := bottomLine(m)
 	for _, want := range []string{"enter switch", "s rerun setup", "→ agents", "n next waiting", "/ filter", "? keys", "esc back"} {
@@ -463,7 +517,8 @@ func TestDetailShowsTheAgentsWithRecapOrLastExchange(t *testing.T) {
 	w := items[1] // backend/waiting
 	w.Agents[0].Recap, w.Agents[0].RecapAt = "Moved the webhooks.", now.Add(-time.Minute)
 	w.Agents[1].LastPrompt, w.Agents[1].LastReply = "why?", "because."
-	w.Agents[0].Reason = status.ReasonApproval
+	w.Agents[0].Reason = wire.ReasonApproval
+	settle(&items[1])
 	m, _ := newModel(t, items)
 	press(m, "j")
 	view := ansi.Strip(m.View())
@@ -573,12 +628,12 @@ func lineWith(lines []string, prefix string) string {
 // others.
 func TestEachRepoOfATaskShowsItsOwnSetup(t *testing.T) {
 	tk := item("ENG-1", true)
-	tk.Repos = []view.RepoRow{
-		{Repo: "backend", Branch: "ENG-1", Setup: view.SetupRow{State: "failed", Failed: true, Rerun: true}},
-		{Repo: "frontend", Branch: "ENG-1", Setup: view.SetupRow{State: "succeeded"}},
-		{Repo: "data", Branch: "ENG-1", Setup: view.SetupRow{State: "running", Running: true}},
+	tk.Repos = []wire.TaskRepo{
+		{Repo: "backend", Branch: "ENG-1", Setup: wire.TaskSetup{State: "failed", Failed: true, Rerun: true}},
+		{Repo: "frontend", Branch: "ENG-1", Setup: wire.TaskSetup{State: "succeeded"}},
+		{Repo: "data", Branch: "ENG-1", Setup: wire.TaskSetup{State: "running", Running: true}},
 	}
-	m, _ := newModel(t, []view.Item{tk})
+	m, _ := newModel(t, []wire.Task{tk})
 	lines := detailLines(m)
 	if l := lineWith(lines, "backend"); !strings.Contains(l, "setup failed") {
 		t.Errorf("backend line %q lacks its failed setup", l)
@@ -600,7 +655,7 @@ func TestEnterStartsASessionThenSwitchesUnlessYouMovedOn(t *testing.T) {
 	newServing := func() (*Model, *fakeActions) {
 		acts := &fakeActions{}
 		m := New(Options{Serve: true, Actions: acts, Now: func() time.Time { return now }})
-		m.SetItems([]view.Item{item("backend/live", true), item("backend/stopped", false)})
+		m.SetItems([]wire.Task{item("backend/live", true), item("backend/stopped", false)})
 		m.Update(tea.WindowSizeMsg{Width: 120, Height: 30})
 		press(m, ".", "j") // backend/stopped
 		return m, acts
@@ -646,7 +701,7 @@ func TestAWorktreeWhoseWorktreeIsGoneIsntOfferedToStart(t *testing.T) {
 	gone := item("backend/gone", false)
 	gone.Archived, gone.Gone, gone.Repos[0].Gone = true, true, true
 	settle(&gone)
-	m, acts := newModel(t, []view.Item{gone})
+	m, acts := newModel(t, []wire.Task{gone})
 	press(m, ".")
 	if l := lineWith(detailLines(m), "backend "); !strings.Contains(l, "worktree gone") {
 		t.Errorf("repo line %q doesn't say the worktree is gone", l)
@@ -741,8 +796,8 @@ func TestARestartFromTheFeedWaitsForActionsInFlight(t *testing.T) {
 // start the worktree, whose session runs setup in its window.
 func TestRerunSetupNeedsARunningSession(t *testing.T) {
 	it := item("backend/no-session", false)
-	it.Repos[0].Setup = view.SetupRow{State: "failed", Failed: true, Rerun: true}
-	m, acts := newModel(t, []view.Item{it})
+	it.Repos[0].Setup = wire.TaskSetup{State: "failed", Failed: true, Rerun: true}
+	m, acts := newModel(t, []wire.Task{it})
 	press(m, ".")
 	if strings.Contains(bottomLine(m), "s rerun setup") {
 		t.Errorf("bottom line %q offers s with no session", bottomLine(m))
@@ -760,9 +815,9 @@ func TestRerunSetupNeedsARunningSession(t *testing.T) {
 // (Decision 13): not for one that went stale while its setup runs, which
 // s wouldn't rerun.
 func TestRerunSetupIsOfferedOnlyWhenARepoWantsIt(t *testing.T) {
-	it := item("backend/feat", true, agent("1", status.Working, time.Minute))
-	it.Repos[0].Setup = view.SetupRow{State: "running", Running: true, Stale: true}
-	m, _ := newModel(t, []view.Item{it})
+	it := item("backend/feat", true, agent("1", wire.StatusWorking, time.Minute))
+	it.Repos[0].Setup = wire.TaskSetup{State: "running", Running: true, Stale: true}
+	m, _ := newModel(t, []wire.Task{it})
 	if strings.Contains(bottomLine(m), "s rerun setup") {
 		t.Errorf("bottom line %q offers s while setup runs", bottomLine(m))
 	}
@@ -770,8 +825,8 @@ func TestRerunSetupIsOfferedOnlyWhenARepoWantsIt(t *testing.T) {
 		t.Errorf("repo line %q doesn't say setup is running", l)
 	}
 
-	it.Repos[0].Setup = view.SetupRow{State: "succeeded", Stale: true, Rerun: true}
-	m, _ = newModel(t, []view.Item{it})
+	it.Repos[0].Setup = wire.TaskSetup{State: "succeeded", Stale: true, Rerun: true}
+	m, _ = newModel(t, []wire.Task{it})
 	if !strings.Contains(bottomLine(m), "s rerun setup") {
 		t.Errorf("bottom line %q doesn't offer s for stale setup", bottomLine(m))
 	}
@@ -807,7 +862,7 @@ func TestOpeningThePickerSelectsWhereYouCameFrom(t *testing.T) {
 
 // subTask makes a running task for the sub task tests: id is its task id and
 // its name, parent its parent's id.
-func subTask(id, parent string, agents ...view.AgentRow) view.Item {
+func subTask(id, parent string, agents ...wire.TaskAgent) wire.Task {
 	it := item(id, true, agents...)
 	it.ID, it.ParentID = id, parent
 	return it
@@ -835,13 +890,13 @@ func rowsText(rows []row) []string {
 
 // subTasks is P, idle, with sub tasks C, which needs you, and E, done; D,
 // working, is C's sub task. U needs you and has no parent.
-func subTasks() []view.Item {
-	return sorted([]view.Item{
+func subTasks() []wire.Task {
+	return sorted([]wire.Task{
 		subTask("P", ""),
-		subTask("C", "P", agent("c", status.NeedsYou, 2*time.Hour)),
-		subTask("D", "C", agent("d", status.Working, time.Minute)),
-		subTask("E", "P", agent("e", status.Done, time.Minute)),
-		subTask("U", "", agent("u", status.NeedsYou, 3*time.Hour)),
+		subTask("C", "P", agent("c", wire.StatusNeedsYou, 2*time.Hour)),
+		subTask("D", "C", agent("d", wire.StatusWorking, time.Minute)),
+		subTask("E", "P", agent("e", wire.StatusDone, time.Minute)),
+		subTask("U", "", agent("u", wire.StatusNeedsYou, 3*time.Hour)),
 	})
 }
 
@@ -860,8 +915,8 @@ func TestASubTaskSitsInItsOwnSectionAndNamesItsLiveParent(t *testing.T) {
 // DONE counts only the sub task.
 func TestAParentAndItsSubTaskSitInTheirOwnSections(t *testing.T) {
 	p := subTask("P", "")
-	c := subTask("C", "P", agent("c", status.Done, time.Minute))
-	m, _ := newModel(t, sorted([]view.Item{p, c}))
+	c := subTask("C", "P", agent("c", wire.StatusDone, time.Minute))
+	m, _ := newModel(t, sorted([]wire.Task{p, c}))
 	want := []string{"# DONE · 1", "C ↳ P", "# IDLE · 1", "P"}
 	if got := rowsText(m.rows()); !reflect.DeepEqual(got, want) {
 		t.Errorf("rows = %q\nwant %q", got, want)
@@ -913,15 +968,15 @@ func TestASubTaskWhoseParentIsFilteredOutNamesNoParent(t *testing.T) {
 
 // rowsWithoutParents is what rows() gives from sorted items when no task
 // has a parent: a header where the section changes, then each item.
-func rowsWithoutParents(sorted []view.Item, showAll bool) []string {
-	sectionOf := func(it view.Item) (string, string) {
+func rowsWithoutParents(sorted []wire.Task, showAll bool) []string {
+	sectionOf := func(it wire.Task) (string, string) {
 		switch {
 		case it.Archived:
 			return "archived", "ARCHIVED"
 		case it.Attention == "":
 			return "none", "NO SESSION"
 		}
-		return it.Attention, sectionNames[status.Status(it.Attention)]
+		return it.Attention, sectionNames[it.Attention]
 	}
 	count := map[string]int{}
 	hidden := 0
@@ -976,22 +1031,22 @@ func TestRowsWithNoParentsKeepSortsOrder(t *testing.T) {
 // Parent links that loop still list each task once, in Assemble's order,
 // each naming its parent. A task that is its own parent names none.
 func TestRowsPlaceEachItemOfACycleOnce(t *testing.T) {
-	working := func(id, parent string, ago time.Duration) view.Item {
-		return subTask(id, parent, agent(strings.ToLower(id), status.Working, ago))
+	working := func(id, parent string, ago time.Duration) wire.Task {
+		return subTask(id, parent, agent(strings.ToLower(id), wire.StatusWorking, ago))
 	}
 	for _, c := range []struct {
 		name  string
-		items []view.Item
+		items []wire.Task
 		want  []string
 	}{
-		{"two", []view.Item{working("A", "B", time.Minute), working("B", "A", 2*time.Minute)},
+		{"two", []wire.Task{working("A", "B", time.Minute), working("B", "A", 2*time.Minute)},
 			[]string{"# WORKING · 2", "A ↳ B", "B ↳ A"}},
-		{"three", []view.Item{working("A", "B", time.Minute), working("B", "C", 2*time.Minute), working("C", "A", 3*time.Minute)},
+		{"three", []wire.Task{working("A", "B", time.Minute), working("B", "C", 2*time.Minute), working("C", "A", 3*time.Minute)},
 			[]string{"# WORKING · 3", "A ↳ B", "B ↳ C", "C ↳ A"}},
-		{"three with a tail", []view.Item{working("A", "B", time.Minute), working("B", "C", 2*time.Minute),
+		{"three with a tail", []wire.Task{working("A", "B", time.Minute), working("B", "C", 2*time.Minute),
 			working("C", "A", 3*time.Minute), working("D", "A", 4*time.Minute)},
 			[]string{"# WORKING · 4", "A ↳ B", "B ↳ C", "C ↳ A", "D ↳ A"}},
-		{"its own parent", []view.Item{working("S", "S", time.Minute), working("T", "S", 2*time.Minute)},
+		{"its own parent", []wire.Task{working("S", "S", time.Minute), working("T", "S", 2*time.Minute)},
 			[]string{"# WORKING · 2", "S", "T ↳ S"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -1034,7 +1089,7 @@ func rowNames(m *Model) []string {
 
 // A task with no worktree has no row, as in wisp list (Decision 6).
 func TestATaskWithNoWorktreeHasNoRow(t *testing.T) {
-	bare := view.Item{Name: "bare", Session: "bare", Live: true}
+	bare := wire.Task{Name: "bare", Session: "bare", Live: true}
 	settle(&bare)
 	m, _ := newModel(t, append(sample(), bare))
 	m.showAll = true
@@ -1054,12 +1109,12 @@ func TestATaskWithNoWorktreeHasNoRow(t *testing.T) {
 func TestATaskWithARunIsNeverHidden(t *testing.T) {
 	items := sample()
 	parked := item("backend/parked", false)
-	parked.Run = view.RunRow{ID: "qid::run:1", DisplayID: "ab12cd34", Workflow: "remove", State: "parked", Activity: "trash:backend"}
+	parked.Run = wire.TaskRun{ID: "qid::run:1", DisplayID: "ab12cd34", Workflow: "remove", State: "parked", Activity: "trash:backend"}
 	moving := item("tools/moving", false)
-	moving.Run = view.RunRow{ID: "qid::run:3", DisplayID: "ij90kl12", Workflow: "migrate", State: "running", Activity: "move"}
+	moving.Run = wire.TaskRun{ID: "qid::run:3", DisplayID: "ij90kl12", Workflow: "migrate", State: "running", Activity: "move"}
 	archived := item("data/archiving", false)
 	archived.Archived = true
-	archived.Run = view.RunRow{ID: "qid::run:2", DisplayID: "ef56gh78", Workflow: "archive", State: "interrupted", Activity: "stop"}
+	archived.Run = wire.TaskRun{ID: "qid::run:2", DisplayID: "ef56gh78", Workflow: "archive", State: "interrupted", Activity: "stop"}
 	settle(&archived)
 	items = sorted(append(items, parked, moving, archived))
 	m, _ := newModel(t, items)
@@ -1107,7 +1162,7 @@ func TestAFeedReplacesTheRowsAndKeepsTheSelection(t *testing.T) {
 	}
 	items := sample()
 	busy := named(t, items, "frontend/busy")
-	busy.Agents[0].Status = string(status.NeedsYou)
+	busy.Agents[0].Status = wire.StatusNeedsYou
 	settle(busy)
 	m.Update(Feed{List: &List{Items: sorted(items)}})
 	if got := m.Selected().Name; got != "frontend/busy" {
@@ -1224,7 +1279,7 @@ func TestOpeningThePickerBeforeItsRowArrivesSelectsItWhenItDoes(t *testing.T) {
 func TestTheTickRedrawsAges(t *testing.T) {
 	clock := now
 	m, _, _ := feedModel(t, Options{Now: func() time.Time { return clock }})
-	m.Update(Feed{List: &List{Items: []view.Item{item("backend/feat", true, agent("1", status.Working, 59*time.Second))}}})
+	m.Update(Feed{List: &List{Items: []wire.Task{item("backend/feat", true, agent("1", wire.StatusWorking, 59*time.Second))}}})
 	if row := rowWith(m, "backend/feat"); !strings.HasSuffix(row, " now") {
 		t.Fatalf("an agent 59 s old reads %q, want now", row)
 	}
