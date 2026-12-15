@@ -622,3 +622,11 @@ From `.superpowers/sdd/2026-12-15-wisp-stage-9-apps-plan/preflight.md`, read at 
 - F25: `LinkedSkills` carries its own `Warnings`, printed before that task's `linked` line, and a client error still warns `not linking the tasks' skills: <err>` — today's order.
 - F26: no new purge test or route; `TestAnAddFinishesThePurgeARemoveLeft`, in `e2e/`, pins Review Focus 5 — it already proves the chore runs `_purge`, empties the trash and logs.
 - F27: `status.Map(event, in)` keeps its signature, calls `claude.SignalOf` and switches on the signal — its callers and table test don't change.
+
+## Notes from building 9-1
+
+- `TestTheTestBuildAndTheBuiltWispdSeeNoSkew`, and the five `daemon_client_test.go` tests that use `testkit.DaemonState`, stay in `command` in 9-1: the first calls the unexported `reach.daemon`, and `client`'s tests can't import `testkit` (which imports `client`). Task 9.6 moves NoSkew to `e2e` once `reach` is exported, and gives `client` its own daemon-state helper.
+- Decision 10's two golden files hold the old file's case blocks, not its bytes in order: the runs cases were interleaved with the picker frames.
+- Decision 15: `title_test.go` went to `e2e` (it only runs the built wisp); 9.14 drops it from Decision 15's list.
+- `test-shard.sh` runs the slow packages with `-p 1`; each app move updates its `slow` list. testkit's health wait is 10 s, so a plain `go test ./...` that runs e2e and command at once doesn't flake on a loaded machine.
+- `testkit.Refused` copies `client.Refused`'s logic until 9.6, then calls it.

@@ -1,1 +1,2 @@
-command/testdata/reads.golden -whitespace
+e2e/testdata/reads.golden -whitespace
+command/testdata/picker.golden -whitespace

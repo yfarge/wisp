@@ -282,13 +282,15 @@ func Healthy(socket string) bool {
 	return client.New(socket).Up(context.Background(), client.ProbeBudget)
 }
 
-// WaitHealthy fails the test unless a daemon answers health within 2 s.
+// WaitHealthy fails the test unless a daemon answers health within 10 s.
 func WaitHealthy(t *testing.T, socket string) {
 	t.Helper()
-	deadline := time.Now().Add(2 * time.Second)
+	// 10 s, not 2: a plain go test ./... runs e2e and command at once, and
+	// a test wispd on a loaded machine can take over 2 s to start.
+	deadline := time.Now().Add(10 * time.Second)
 	for !Healthy(socket) {
 		if time.Now().After(deadline) {
-			t.Fatal("wispd didn't answer health within 2 s")
+			t.Fatal("wispd didn't answer health within 10 s")
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
