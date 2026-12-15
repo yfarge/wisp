@@ -4,6 +4,8 @@ import (
 	"crypto/subtle"
 	"fmt"
 	"io"
+
+	"wisp/lib/common/actor"
 )
 
 // TokenClaim is what a request's Wisp-Agent header says. Matches checks it
@@ -19,7 +21,7 @@ func ClaimOf(header string) TokenClaim {
 	if header == "" {
 		return TokenClaim{}
 	}
-	id, secret, ok := Parse(header)
+	id, secret, ok := actor.Parse(header)
 	if !ok {
 		return TokenClaim{Sent: true}
 	}
@@ -32,7 +34,7 @@ func (t TokenClaim) Matches(hash [32]byte) bool {
 	if !t.WellFormed {
 		return false
 	}
-	got := HashSecret(t.secret)
+	got := actor.HashSecret(t.secret)
 	return subtle.ConstantTimeCompare(got[:], hash[:]) == 1
 }
 

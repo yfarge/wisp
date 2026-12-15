@@ -14,7 +14,6 @@ import (
 	"wisp/lib/common/actor"
 	"wisp/lib/common/errs"
 	"wisp/lib/common/qid"
-	agentcaller "wisp/lib/domain-agent/caller"
 	"wisp/lib/domain-orchestration/addtest"
 	"wisp/lib/gateway/sqlite"
 	"wisp/lib/wire"
@@ -145,7 +144,7 @@ func TestPaneStatusOutsideAPaneIsNotFound(t *testing.T) {
 // writes nothing. The file is 0600, whoever made it.
 func TestWriteClaudeTokenKeepsOnlyATokenThatWorks(t *testing.T) {
 	issue := func() string {
-		tok, _, err := agentcaller.Issue(string(qid.NewOf[qid.Agent](time.Now())), rand.Reader)
+		tok, _, err := actor.Issue(string(qid.NewOf[qid.Agent](time.Now())), rand.Reader)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -275,7 +274,7 @@ func TestTokenForClaudeAsksOnlyWithoutATokenAndLogsNoConflict(t *testing.T) {
 // the token.
 func TestASymlinkedClaudeEnvFileIsLeftAlone(t *testing.T) {
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
-	tok, _, err := agentcaller.Issue(string(qid.NewOf[qid.Agent](time.Now())), rand.Reader)
+	tok, _, err := actor.Issue(string(qid.NewOf[qid.Agent](time.Now())), rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}

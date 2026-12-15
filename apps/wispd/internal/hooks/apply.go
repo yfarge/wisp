@@ -58,7 +58,7 @@ type Deps struct {
 // hash. Neither is stored or logged.
 type Request struct {
 	Claim agentcaller.TokenClaim
-	Held  []agentcaller.HeldToken
+	Held  []actor.HeldToken
 }
 
 // Apply applies a posted hook's envelope and gives the hook its answer,

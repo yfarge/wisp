@@ -19,7 +19,6 @@ import (
 	"wisp/lib/common/qid/qidtest"
 	"wisp/lib/common/stdio"
 	"wisp/lib/domain-agent/agent"
-	agentcaller "wisp/lib/domain-agent/caller"
 	"wisp/lib/domain-platform-workflow/activity"
 	"wisp/lib/domain-platform-workflow/run"
 	"wisp/lib/domain-session/pane"
@@ -225,7 +224,7 @@ func TestAnAgentActsOnItsOwnTasksRun(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		tok, hash, err := agentcaller.Issue(string(id), rand.Reader)
+		tok, hash, err := actor.Issue(string(id), rand.Reader)
 		if err == nil {
 			err = agent.SetTokenHash(st.DB, id, hash)
 		}
@@ -291,7 +290,7 @@ func agentOf(t *testing.T, st *sqlite.Store, name string, n uint64) func(d daemo
 	if err != nil {
 		t.Fatal(err)
 	}
-	tok, hash, err := agentcaller.Issue(string(id), rand.Reader)
+	tok, hash, err := actor.Issue(string(id), rand.Reader)
 	if err == nil {
 		err = agent.SetTokenHash(st.DB, id, hash)
 	}

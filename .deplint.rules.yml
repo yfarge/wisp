@@ -36,6 +36,8 @@ allow:
 
   gateway/*: [common/*]
   common/*: ['-']
+  # The agent token's text checks its agent id is an agent's qid.
+  common/actor: [common/qid]
   tools/deplint: ['-']
 
   # legacy: today's packages, as they are; each stage shortens this list

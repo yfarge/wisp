@@ -18,7 +18,6 @@ import (
 	"wisp/lib/common/actor"
 	"wisp/lib/common/errs"
 	"wisp/lib/common/shellquote"
-	agentcaller "wisp/lib/domain-agent/caller"
 	policycheck "wisp/lib/domain-platform-policy/check"
 	"wisp/lib/domain-status/status"
 	"wisp/lib/gateway/claude"
@@ -285,11 +284,11 @@ func (toks claudeTokens) header() string {
 	if len(toks) == 0 {
 		return ""
 	}
-	held := make([]agentcaller.HeldToken, len(toks))
+	held := make([]actor.HeldToken, len(toks))
 	for i, tok := range toks {
-		held[i], _ = agentcaller.HeldOf(tok) // one that isn't a token holds nothing
+		held[i], _ = actor.HeldOf(tok) // one that isn't a token holds nothing
 	}
-	return agentcaller.FormatHeld(held)
+	return actor.FormatHeld(held)
 }
 
 // holds is wispd's verdict on the tokens, as writeClaudeToken takes it: a
@@ -372,7 +371,7 @@ func writeClaudeToken(file string, holds func(tok string) bool, own func() (stri
 	if err != nil {
 		return err
 	}
-	if _, _, ok := agentcaller.Parse(tok); !ok {
+	if _, _, ok := actor.Parse(tok); !ok {
 		return errs.New(errs.Internal, "wispd's answer isn't an agent's token")
 	}
 	return appendLine(file, claudeTokenLine+tok+"\n")

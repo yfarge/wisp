@@ -11,7 +11,6 @@ import (
 	"wisp/lib/client/spool"
 	"wisp/lib/common/actor"
 	"wisp/lib/common/errs"
-	agentcaller "wisp/lib/domain-agent/caller"
 	"wisp/lib/gateway/process"
 	"wisp/lib/gateway/tmux"
 	"wisp/lib/wire"
@@ -112,7 +111,7 @@ func (r hookReach) newHookEnvelope(harness, event string, payload any, p tmux.Pa
 	}
 	env.Pane, env.TmuxSocket, env.WsPane, env.PPID = p.ID, p.Socket, p.WsPane, os.Getppid()
 	env.Cwd, _ = os.Getwd()
-	if id, _, ok := agentcaller.Parse(r.getenv(actor.EnvToken)); ok {
+	if id, _, ok := actor.Parse(r.getenv(actor.EnvToken)); ok {
 		env.Agent = id
 	}
 	return env, nil

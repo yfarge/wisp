@@ -530,7 +530,7 @@ func (s *sandbox) tokenIn(file, tmuxPane string) string {
 // that agent, in the pane's task. It gives tok.
 func (s *sandbox) paneToken(tok, tmuxPane string) string {
 	s.T.Helper()
-	id, _, ok := agentcaller.Parse(tok)
+	id, _, ok := actor.Parse(tok)
 	if !ok {
 		s.T.Fatalf("the command's WISP_AGENT is %q, want a token", tok)
 	}
@@ -620,7 +620,7 @@ func TestTheTokenStaysOutOfThePanesShell(t *testing.T) {
 	// its environment.
 	s.wrapped(pane, `printf %s "$WISP_AGENT" > `+shellquote.Quote(out)+` && cd `+shellquote.Quote(s.Path("src/backend"))+` && `+shellquote.Quote(s.Bin)+` add feat-sub --no-attach`)
 	tok := s.tokenIn(out, pane)
-	_, secret, _ := agentcaller.Parse(tok)
+	_, secret, _ := actor.Parse(tok)
 	if !s.HasSession("feat-sub") {
 		t.Fatal("the agent's add didn't run")
 	}
@@ -783,8 +783,8 @@ func TestSessionStartWritesTheTokenToClaudesEnvFile(t *testing.T) {
 	// holds a token already (409), so it gets no other: the parent check
 	// decides, and the agent's token stays as it was.
 	stale := s.Path("claude-env-stale.sh")
-	id, _, _ := agentcaller.Parse(tok)
-	forged, _, err := agentcaller.Issue(id, rand.Reader)
+	id, _, _ := actor.Parse(tok)
+	forged, _, err := actor.Issue(id, rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -806,7 +806,7 @@ func TestSessionStartWritesTheTokenToClaudesEnvFile(t *testing.T) {
 	}
 	s.paneToken(tok, pane)
 
-	_, secret, _ := agentcaller.Parse(tok)
+	_, secret, _ := actor.Parse(tok)
 	s.tokenStaysOut(pane, secret, "feat")
 }
 
@@ -866,8 +866,8 @@ func TestAResumedAgentGetsANewTokenAtSessionStart(t *testing.T) {
 		t.Fatalf("SessionStart of A's resume: %v\n%s", err, out)
 	}
 	tok := s.paneToken(oneToken(t, first), pane)
-	oldID, _, _ := agentcaller.Parse(old)
-	if id, _, _ := agentcaller.Parse(tok); id != oldID || tok == old {
+	oldID, _, _ := actor.Parse(old)
+	if id, _, _ := actor.Parse(tok); id != oldID || tok == old {
 		t.Errorf("the resume's token is for %s, want a new one for A's agent, %s", id, oldID)
 	}
 	for name, dead := range map[string]string{"A's old token": old, "B's token": b} {

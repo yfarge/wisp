@@ -14,6 +14,7 @@ import (
 
 	"wisp/apps/wispd/internal/caller"
 	"wisp/apps/wispd/internal/hooks"
+	"wisp/lib/common/actor"
 	agentcaller "wisp/lib/domain-agent/caller"
 	"wisp/lib/domain-status/status"
 	"wisp/lib/gateway/tmux"
@@ -111,15 +112,15 @@ func TestAHookIsAppliedWhenItsCallerHangsUp(t *testing.T) {
 func TestAHooksTokensNeverReachTheLog(t *testing.T) {
 	f := newEdgeFixture(t)
 	f.withHooks()
-	held, _ := agentcaller.HeldOf(f.token)
-	other, _, err := agentcaller.Issue(string(f.agent), rand.Reader)
+	held, _ := actor.HeldOf(f.token)
+	other, _, err := actor.Issue(string(f.agent), rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
-	otherHeld, _ := agentcaller.HeldOf(other)
+	otherHeld, _ := actor.HeldOf(other)
 	header := http.Header{}
 	header.Set(wire.HeaderAgent, f.token)
-	value := agentcaller.FormatHeld([]agentcaller.HeldToken{held, otherHeld})
+	value := actor.FormatHeld([]actor.HeldToken{held, otherHeld})
 	header.Set(wire.HeaderHeldTokens, value)
 	ev := caller.Evidence{Peer: caller.Peer{PID: 102}, TmuxSocket: tmuxSocket, Token: agentcaller.ClaimOf(f.token)}
 	for _, body := range []any{
@@ -133,8 +134,8 @@ func TestAHooksTokensNeverReachTheLog(t *testing.T) {
 	if logs == "" {
 		t.Fatal("nothing was logged: the test proves nothing")
 	}
-	_, secret, _ := agentcaller.Parse(f.token)
-	_, otherSecret, _ := agentcaller.Parse(other)
+	_, secret, _ := actor.Parse(f.token)
+	_, otherSecret, _ := actor.Parse(other)
 	for _, s := range []string{secret, otherSecret, value, fmt.Sprintf("%x", held.Hash), fmt.Sprintf("%x", otherHeld.Hash)} {
 		if strings.Contains(logs, s) {
 			t.Errorf("the log holds %q:\n%s", s, logs)

@@ -68,7 +68,7 @@ func newEdgeFixture(t *testing.T) *edgeFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	tok, hash, err := agentcaller.Issue(string(id), rand.Reader)
+	tok, hash, err := actor.Issue(string(id), rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -144,7 +144,7 @@ func TestEveryHandlerSeesTheEdgesActor(t *testing.T) {
 // on nothing.
 func TestAStolenAgentIDWithoutItsSecretHasNoScope(t *testing.T) {
 	f := newEdgeFixture(t)
-	stolen, _, err := agentcaller.Issue(string(f.agent), rand.Reader)
+	stolen, _, err := actor.Issue(string(f.agent), rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}

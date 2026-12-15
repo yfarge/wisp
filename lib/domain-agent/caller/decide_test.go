@@ -106,7 +106,7 @@ func notRead[T any](t *testing.T, what string) func() (T, error) {
 }
 
 func TestATokenThatMatchesNamesItsAgent(t *testing.T) {
-	tok, hash, err := caller.Issue(string(agentA), bytes.NewReader(bytes.Repeat([]byte{7}, caller.SecretBytes)))
+	tok, hash, err := actor.Issue(string(agentA), bytes.NewReader(bytes.Repeat([]byte{7}, actor.SecretBytes)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -124,19 +124,19 @@ func TestATokenThatMatchesNamesItsAgent(t *testing.T) {
 }
 
 func TestATokenThatDoesntMatchIsAnAgentWithNoTask(t *testing.T) {
-	_, hash, err := caller.Issue(string(agentA), bytes.NewReader(bytes.Repeat([]byte{7}, caller.SecretBytes)))
+	_, hash, err := actor.Issue(string(agentA), bytes.NewReader(bytes.Repeat([]byte{7}, actor.SecretBytes)))
 	if err != nil {
 		t.Fatal(err)
 	}
-	stolen, _, err := caller.Issue(string(agentA), bytes.NewReader(bytes.Repeat([]byte{8}, caller.SecretBytes)))
+	stolen, _, err := actor.Issue(string(agentA), bytes.NewReader(bytes.Repeat([]byte{8}, actor.SecretBytes)))
 	if err != nil {
 		t.Fatal(err)
 	}
-	noHash, _, err := caller.Issue(string(agentB), bytes.NewReader(bytes.Repeat([]byte{7}, caller.SecretBytes)))
+	noHash, _, err := actor.Issue(string(agentB), bytes.NewReader(bytes.Repeat([]byte{7}, actor.SecretBytes)))
 	if err != nil {
 		t.Fatal(err)
 	}
-	unknown, _, err := caller.Issue(string(qidtest.ID[qid.Agent](9)), bytes.NewReader(bytes.Repeat([]byte{7}, caller.SecretBytes)))
+	unknown, _, err := actor.Issue(string(qidtest.ID[qid.Agent](9)), bytes.NewReader(bytes.Repeat([]byte{7}, actor.SecretBytes)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -163,7 +163,7 @@ func TestATokenThatDoesntMatchIsAnAgentWithNoTask(t *testing.T) {
 // a lookup that answers with another agent's row, holding the hash, names
 // nobody.
 func TestATokenMatchesOnlyTheRowItNames(t *testing.T) {
-	tok, hash, err := caller.Issue(string(agentA), bytes.NewReader(bytes.Repeat([]byte{7}, caller.SecretBytes)))
+	tok, hash, err := actor.Issue(string(agentA), bytes.NewReader(bytes.Repeat([]byte{7}, actor.SecretBytes)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -330,7 +330,7 @@ func TestAPaneHintFromAnotherServerIsNone(t *testing.T) {
 // A lookup that fails still decides the kind, as restricted as it can be,
 // and says why.
 func TestALookupThatFailsIsAnError(t *testing.T) {
-	tok, hash, err := caller.Issue(string(agentA), bytes.NewReader(bytes.Repeat([]byte{7}, caller.SecretBytes)))
+	tok, hash, err := actor.Issue(string(agentA), bytes.NewReader(bytes.Repeat([]byte{7}, actor.SecretBytes)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -348,7 +348,7 @@ func TestALookupThatFailsIsAnError(t *testing.T) {
 // quit, or another agent took its pane, and what still holds the token
 // (a background shell it left) acts on nothing.
 func TestAnEndedAgentsTokenHasNoTask(t *testing.T) {
-	tok, hash, err := caller.Issue(string(agentA), bytes.NewReader(bytes.Repeat([]byte{7}, caller.SecretBytes)))
+	tok, hash, err := actor.Issue(string(agentA), bytes.NewReader(bytes.Repeat([]byte{7}, actor.SecretBytes)))
 	if err != nil {
 		t.Fatal(err)
 	}

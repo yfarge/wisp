@@ -51,6 +51,7 @@ graph TD
   command --> testkit
   command --> wire
   common/*
+  common/actor --> common/qid
   config --> domain-agent
   config --> domain-platform-config
   config --> domain-repo
