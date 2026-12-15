@@ -16,6 +16,10 @@ const (
 	// it (SIGTERM, then SIGKILL 2 s on, process.RunChild), so a purge
 	// stuck on a hung disk doesn't hold back the next.
 	PurgeLimit = time.Hour
+	// PurgeStopWait is how long wispd, as it stops, waits for the purge
+	// in flight: past RunChild's SIGKILL, 2 s after its SIGTERM, so a
+	// _purge that ignores SIGTERM is killed before wispd exits.
+	PurgeStopWait = 3 * time.Second
 )
 
 // Purge is the purge chore. It runs wisp _purge (trash.PurgeCommand), at
@@ -57,7 +61,8 @@ func (p *Purge) Run(ctx context.Context) error {
 	})
 }
 
-// Chore is the purge chore: at its start, every PurgeEvery, and poked.
+// Chore is the purge chore: at its start, every PurgeEvery, and poked;
+// wispd's stop waits PurgeStopWait for it.
 func (p *Purge) Chore() Chore {
-	return Chore{Name: "purge", Every: PurgeEvery, AtStart: true, Run: p.Run}
+	return Chore{Name: "purge", Every: PurgeEvery, AtStart: true, StopWait: PurgeStopWait, Run: p.Run}
 }

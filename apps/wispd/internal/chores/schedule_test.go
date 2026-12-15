@@ -143,3 +143,76 @@ func TestTheChoresStopWithTheirContext(t *testing.T) {
 		t.Error("Wait returned before the run ended")
 	}
 }
+
+// A run that never returns, as a status pass stuck on a hung tmux, holds
+// Wait for StopWait (2 s) at most once the context ends: then Wait logs
+// that it stops without the run, and returns.
+func TestWaitStopsWithoutARunThatNeverReturns(t *testing.T) {
+	if StopWait != 2*time.Second {
+		t.Errorf("StopWait = %v, want 2s", StopWait)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	f, l := newFakeTimers(t0), &logged{}
+	started, hung := make(chan struct{}), make(chan struct{})
+	t.Cleanup(func() { close(hung) }) // after Wait has returned
+	s := schedule(ctx, []Chore{{Name: "status", AtStart: true, Run: func(context.Context) error {
+		close(started)
+		<-hung // a hung tmux doesn't heed ctx
+		return nil
+	}}}, f, l.logf)
+	<-started
+	cancel()
+	waited := make(chan struct{})
+	go func() { s.Wait(); close(waited) }()
+	f.waitMade(t, 1) // the stop limit's timer
+	f.advance(StopWait - time.Millisecond)
+	select {
+	case <-waited:
+		t.Fatal("Wait returned before StopWait passed")
+	case <-time.After(50 * time.Millisecond):
+	}
+	f.advance(time.Millisecond)
+	select {
+	case <-waited:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Wait didn't return once StopWait passed")
+	}
+	want := []string{"status: the run in flight didn't return within 2s; stopping without it"}
+	if got := l.all(); fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Errorf("logged %q, want %q", got, want)
+	}
+}
+
+// A chore with a StopWait of its own is waited for that long instead.
+func TestAChoresOwnStopWaitReplacesTheScheduler(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	f, l := newFakeTimers(t0), &logged{}
+	started, hung := make(chan struct{}), make(chan struct{})
+	t.Cleanup(func() { close(hung) })
+	s := schedule(ctx, []Chore{{Name: "purge", AtStart: true, StopWait: 3 * time.Second, Run: func(context.Context) error {
+		close(started)
+		<-hung
+		return nil
+	}}}, f, l.logf)
+	<-started
+	cancel()
+	waited := make(chan struct{})
+	go func() { s.Wait(); close(waited) }()
+	f.waitMade(t, 1)
+	f.advance(StopWait)
+	select {
+	case <-waited:
+		t.Fatal("Wait returned at the scheduler's StopWait, want the chore's own")
+	case <-time.After(50 * time.Millisecond):
+	}
+	f.advance(time.Second)
+	select {
+	case <-waited:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Wait didn't return once the chore's StopWait passed")
+	}
+	want := []string{"purge: the run in flight didn't return within 3s; stopping without it"}
+	if got := l.all(); fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Errorf("logged %q, want %q", got, want)
+	}
+}

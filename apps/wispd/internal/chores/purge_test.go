@@ -103,6 +103,18 @@ func TestTrashIsPurgedAfterARemoveAndHourly(t *testing.T) {
 	}
 }
 
+// As wispd stops, the purge chore's run is waited for past RunChild's
+// SIGKILL, which comes 2 s after its SIGTERM, so a _purge that ignores
+// SIGTERM is killed before wispd exits, not left running.
+func TestWispdWaitsForThePurgePastItsKill(t *testing.T) {
+	if PurgeStopWait != 3*time.Second {
+		t.Errorf("PurgeStopWait = %v, want 3s", PurgeStopWait)
+	}
+	if c := (&Purge{}).Chore(); c.StopWait != PurgeStopWait {
+		t.Errorf("the purge chore's StopWait = %v, want PurgeStopWait", c.StopWait)
+	}
+}
+
 // A purge that runs past its limit (PurgeLimit, an hour) is stopped, so
 // one stuck on a hung disk doesn't hold back every later purge, and the
 // chore says so; the next purge starts afresh. One stopped as wispd stops

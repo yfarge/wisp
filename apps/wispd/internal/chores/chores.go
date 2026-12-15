@@ -17,7 +17,8 @@
 //     every 2 s;
 //   - logs (Logs) rotates wispd.log past 10 MB, at the start and daily.
 //
-// A chore's lasting error is logged once.
+// A chore's lasting error is logged once. As wispd stops, Wait waits for
+// each chore's run in flight 2 s at most (StopWait), the purge's 3 s.
 package chores
 
 import (
@@ -39,7 +40,16 @@ type Chore struct {
 	AtStart bool
 	After   time.Duration
 	Run     func(ctx context.Context) error
+	// StopWait is how long Wait, once Schedule's context ends, waits for
+	// the run in flight (0 means StopWait).
+	StopWait time.Duration
 }
+
+// StopWait is how long Wait, once Schedule's context ends, waits for a
+// chore's run in flight, as a hung tmux can hold a status pass for good.
+// It keeps wispd's stop well inside its server's 5 s grace, and launchd's
+// patience.
+const StopWait = 2 * time.Second
 
 // Scheduler runs the chores Schedule was given until its context ends.
 type Scheduler struct {
@@ -50,7 +60,8 @@ type Scheduler struct {
 // Schedule runs each chore on its own timer, one run at a time, logging
 // its errors once per new error, as "<name>: <error>", until ctx ends; now
 // tells the time a period counts from. Poke runs one soon (the purge after
-// a remove). Wait waits for the runs in hand to end.
+// a remove). Wait waits for the runs in hand to end, each for its
+// chore's StopWait at most.
 func Schedule(ctx context.Context, cs []Chore, now func() time.Time, logf func(string, ...any)) *Scheduler {
 	return schedule(ctx, cs, realTimers{now: now}, logf)
 }
@@ -61,9 +72,38 @@ func schedule(ctx context.Context, cs []Chore, clock timers, logf func(string, .
 	for _, c := range cs {
 		poke := make(chan struct{}, 1) // pokes while one waits are one
 		s.pokes[c.Name] = poke
-		s.wg.Go(func() { loop(ctx, c, poke, clock, o, logf) })
+		stopped := make(chan struct{})
+		go func() {
+			defer close(stopped)
+			loop(ctx, c, poke, clock, o, logf)
+		}()
+		s.wg.Go(func() { await(ctx, c, stopped, clock, logf) })
 	}
 	return s
+}
+
+// await returns once c's loop has stopped, or StopWait after ctx ends. A
+// run still going then, such as one stuck on a hung tmux, is left to
+// return on its own, and nobody waits for it.
+func await(ctx context.Context, c Chore, stopped <-chan struct{}, clock timers, logf func(string, ...any)) {
+	select {
+	case <-stopped:
+		return
+	case <-ctx.Done():
+	}
+	wait := c.StopWait
+	if wait <= 0 {
+		wait = StopWait
+	}
+	t := clock.NewTimer(wait)
+	defer t.Stop()
+	select {
+	case <-stopped:
+	case <-t.C():
+		if logf != nil {
+			logf("%s: the run in flight didn't return within %v; stopping without it", c.Name, wait)
+		}
+	}
 }
 
 // Poke asks for a run of the chore name soon; a chore it doesn't run, or
@@ -78,7 +118,9 @@ func (s *Scheduler) Poke(name string) {
 }
 
 // Wait waits for every chore to stop, once Schedule's context has ended:
-// a chore poked and still settling (After) runs once more first.
+// a chore poked and still settling (After) runs once more first. It waits
+// for each chore's StopWait at most, logging `<name>: the run in flight
+// didn't return within 2s; stopping without it` for one that didn't stop.
 func (s *Scheduler) Wait() { s.wg.Wait() }
 
 // loop runs c on its timer and its pokes until ctx ends.

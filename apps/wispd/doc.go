@@ -60,7 +60,11 @@
 // task watch (chores.Reload.Changed); and wispd.log's rotation at start
 // and daily, which copies a log past 10 MB to wispd.log.1 and truncates
 // it, so launchd's open file stays the log. A poke before the scheduler
-// starts, as a resumed remove makes, is kept for it. In a test build,
+// starts, as a resumed remove makes, is kept for it. As wispd stops, it
+// waits for each chore's run in flight 2 s at most (chores.StopWait; the
+// purge's 3 s, past its SIGKILL), as a hung tmux can hold a status pass
+// for good: then it logs `<chore>: the run in flight didn't return within
+// 2s; stopping without it` and goes on stopping. In a test build,
 // WISP_TEST_CHORES=manual turns the dispatcher's, the chores' and the
 // task watch's timers off (a poke still runs a chore, and still makes the
 // task watch read), unless WISP_TEST_WATCH_TASK_EVERY (a duration) sets
