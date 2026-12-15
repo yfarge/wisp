@@ -62,8 +62,10 @@ type Status struct {
 
 // Pass runs the chore once: the check, then the snapshots, then the
 // resume commands of agents that exited. Its tmux and ps calls end with
-// ctx: a pass cut short so finds tmux failing, and leaves the check and
-// the resume commands as they are.
+// ctx. Once ctx has ended, it runs neither the check nor the resume
+// commands, and logs nothing: their own reads would be cut short, and a
+// check run on them could store wrong statuses (a done pane you look at
+// as done, not idle).
 func (s *Status) Pass(ctx context.Context) {
 	logf := report.Logf(s.Logf)
 	t := s.with(ctx)
@@ -77,6 +79,9 @@ func (s *Status) Pass(ctx context.Context) {
 	// A pane whose tags can't be read would look gone, and its agent end:
 	// no check then.
 	panes, err := report.LivePanes(s.Store.DB, t.listPanes, t.setTag, logf)
+	if ctx.Err() != nil {
+		return // wispd stops
+	}
 	s.once.result(s.Logf, "listing the panes for the check", err)
 	if err == nil {
 		run := s.runCheck
@@ -96,6 +101,9 @@ func (s *Status) Pass(ctx context.Context) {
 		s.Capture(ctx, s.Store, procs)
 	}
 	panes, err = report.LivePanes(s.Store.DB, t.listPanes, t.setTag, logf)
+	if ctx.Err() != nil {
+		return // wispd stops
+	}
 	s.once.result(s.Logf, "listing the panes for the resume commands", err)
 	if err == nil {
 		live := map[string]tmux.Pane{}

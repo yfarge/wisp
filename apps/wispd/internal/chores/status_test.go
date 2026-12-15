@@ -180,3 +180,26 @@ func TestAStatusPassHandsItsContextToTmuxAndPs(t *testing.T) {
 		t.Errorf("%q ran without the pass's context", got)
 	}
 }
+
+// When wispd stops during a pass, once tmux has listed the panes, the pass
+// neither runs the check nor clears the resume commands: their own tmux and
+// ps reads would be cut short, and a check run on them could store a pane
+// in a focused session as done rather than idle.
+func TestAStatusPassCutShortRunsNoCheck(t *testing.T) {
+	f := newFixture(t)
+	c := newStatusChore(f)
+	ctx, cancel := context.WithCancel(context.Background())
+	c.ListPanes = func(context.Context) ([]tmux.Pane, error) {
+		cancel() // wispd stops just after the listing
+		return nil, nil
+	}
+	startTimes := 0
+	c.StartTimes = func(context.Context, []int) map[int]string { startTimes++; return nil }
+	c.Pass(ctx)
+	if len(c.checks) != 0 {
+		t.Errorf("%d checks after wispd stopped, want none", len(c.checks))
+	}
+	if startTimes != 0 {
+		t.Errorf("the resume commands were checked after wispd stopped (%d ps calls), want none", startTimes)
+	}
+}

@@ -727,7 +727,7 @@ func TestAFollowingComposerReadsItsTasksFolderAtEachGather(t *testing.T) {
 
 // Gather's tmux read takes its context: a hung tmux is killed once the
 // context ends, so the task watch's read returns, and the tmux doesn't
-// outlive wispd.
+// outlive wispd. The killed tmux isn't reported as tmux failing.
 func TestGatherKillsAHungTmuxWhenItsContextEnds(t *testing.T) {
 	g := newGatherFixture(t)
 	g.add(t, "a", "backend", false)
@@ -738,6 +738,8 @@ func TestGatherKillsAHungTmuxWhenItsContextEnds(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	var reported []error // read once Gather has returned
+	g.c.Report = func(err error) { reported = append(reported, err) }
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	done := make(chan error, 1)
@@ -758,5 +760,9 @@ func TestGatherKillsAHungTmuxWhenItsContextEnds(t *testing.T) {
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("Gather didn't return once its context ended")
+	}
+	// A request that went away, or wispd stopping, isn't tmux failing.
+	if len(reported) != 0 {
+		t.Errorf("Gather reported %v, want nothing for a tmux its context killed", reported)
 	}
 }

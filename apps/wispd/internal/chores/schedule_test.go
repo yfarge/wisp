@@ -145,11 +145,11 @@ func TestTheChoresStopWithTheirContext(t *testing.T) {
 }
 
 // A run that never returns, as a status pass stuck on a hung tmux, holds
-// Wait for StopWait (2 s) at most once the context ends: then Wait logs
+// Wait for its StopWait, 2 s by default, at most once the context ends: then Wait logs
 // that it stops without the run, and returns.
 func TestWaitStopsWithoutARunThatNeverReturns(t *testing.T) {
-	if StopWait != 2*time.Second {
-		t.Errorf("StopWait = %v, want 2s", StopWait)
+	if defaultStopWait != 2*time.Second {
+		t.Errorf("defaultStopWait = %v, want 2s", defaultStopWait)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	f, l := newFakeTimers(t0), &logged{}
@@ -165,7 +165,7 @@ func TestWaitStopsWithoutARunThatNeverReturns(t *testing.T) {
 	waited := make(chan struct{})
 	go func() { s.Wait(); close(waited) }()
 	f.waitMade(t, 1) // the stop limit's timer
-	f.advance(StopWait - time.Millisecond)
+	f.advance(defaultStopWait - time.Millisecond)
 	select {
 	case <-waited:
 		t.Fatal("Wait returned before StopWait passed")
@@ -199,7 +199,7 @@ func TestAChoresOwnStopWaitReplacesTheScheduler(t *testing.T) {
 	waited := make(chan struct{})
 	go func() { s.Wait(); close(waited) }()
 	f.waitMade(t, 1)
-	f.advance(StopWait)
+	f.advance(defaultStopWait)
 	select {
 	case <-waited:
 		t.Fatal("Wait returned at the scheduler's StopWait, want the chore's own")

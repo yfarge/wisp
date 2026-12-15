@@ -142,9 +142,10 @@ func (c *Composer) Gather(ctx context.Context) (Facts, error) {
 
 	running, err := session.RunningContext(ctx)
 	if err != nil {
-		// tmux failing reads as nothing running, as it does today.
+		// tmux failing reads as nothing running, as it does today. A tmux
+		// killed as ctx ended (wispd stopping, a request gone) didn't fail.
 		running = map[string][]session.RunningWindow{}
-		if c.Report != nil {
+		if c.Report != nil && ctx.Err() == nil {
 			c.Report(err)
 		}
 	}

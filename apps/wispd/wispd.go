@@ -517,11 +517,16 @@ func Run(ctx context.Context, opts Options) (err error) {
 		Watch:       hub,
 	})
 	statusPass, notifyPass := passes(opts, st, wake, chore, capturer)
-	capture := opts.Snapshot
-	if capture == nil {
-		capture = func() { procs, _ := snapshot.Procs(); capturer.Capture(st, procs) } // none when ps fails
+	// The snapshot chore's capture: its tmux and ps calls end with its
+	// context.
+	capture := func(ctx context.Context) {
+		procs, _ := snapshot.ProcsContext(ctx) // none when ps fails
+		capturer.CaptureContext(ctx, st, procs)
 	}
-	registerTestRoutes(srv, disp, statusPass, notifyPass, func(context.Context) { capture() },
+	if opts.Snapshot != nil {
+		capture = func(context.Context) { opts.Snapshot() }
+	}
+	registerTestRoutes(srv, disp, statusPass, notifyPass, capture,
 		func(ctx context.Context) { _ = reload.Run(ctx) })
 	serveCtx, stopServing := context.WithCancel(ctx)
 	defer stopServing()
@@ -592,7 +597,7 @@ func Run(ctx context.Context, opts Options) (err error) {
 // the daily backup, the snapshots (capture), the status history, the run
 // sweep, the config's reload and wispd.log's rotation.
 func wispdChores(opts Options, st *sqlite.Store, shared *compose.Shared, disp *consumer.Dispatcher,
-	status, notes func(context.Context), capture func(), reload *chores.Reload) []chores.Chore {
+	status, notes func(context.Context), capture func(context.Context), reload *chores.Reload) []chores.Chore {
 	pass := func(name string, every time.Duration, pass func(context.Context)) chores.Chore {
 		return chores.Chore{Name: name, Every: every, AtStart: true, Run: func(ctx context.Context) error { pass(ctx); return nil }}
 	}
