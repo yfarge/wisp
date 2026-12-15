@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"wisp/lib/gateway/sqlite"
 	"wisp/lib/wire"
 )
 
@@ -130,4 +131,46 @@ func TestAPruneAnswerThatFailsSaysItsLastLine(t *testing.T) {
 	if code != 0 || stderr != "" || !strings.Contains(last, "failpoint") || !strings.HasSuffix(stdout, want) {
 		t.Errorf("exit %d, stderr %q; want 0, nothing, and stdout ending %q:\n%s", code, stderr, want, stdout)
 	}
+}
+
+// archivedWhole checks that every worktree of the task called name is
+// archived (want) or none is.
+func (s *sandbox) archivedWhole(name string, want bool) {
+	s.T.Helper()
+	got := s.archivedByRepo(name)
+	if len(got) == 0 {
+		s.T.Fatalf("%s has no worktrees", name)
+	}
+	for repo, archived := range got {
+		if archived != want {
+			s.T.Errorf("%s/%s archived %v, want %v", name, repo, archived, want)
+		}
+	}
+}
+
+// archivedByRepo reads each worktree record of a task: repo → archived.
+func (s *sandbox) archivedByRepo(taskName string) map[string]bool {
+	s.T.Helper()
+	st, err := sqlite.Open(s.Path("state/wisp/wisp.db"))
+	if err != nil {
+		s.T.Fatal(err)
+	}
+	defer st.Close()
+	rows, err := st.DB.Query(`SELECT w.repo_name, w.archived FROM worktree w
+		JOIN task_member m ON m.worktree_id = w.id
+		WHERE m.task_id = (SELECT id FROM task WHERE name = ?)`, taskName)
+	if err != nil {
+		s.T.Fatal(err)
+	}
+	defer rows.Close()
+	out := map[string]bool{}
+	for rows.Next() {
+		var repo string
+		var archived bool
+		if err := rows.Scan(&repo, &archived); err != nil {
+			s.T.Fatal(err)
+		}
+		out[repo] = archived
+	}
+	return out
 }

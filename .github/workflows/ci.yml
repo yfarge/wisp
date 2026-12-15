@@ -60,8 +60,9 @@ jobs:
         run: find notifier -name '*.sh' -print0 | xargs -0 shellcheck -x -P SCRIPTDIR
 
   # The suite runs in four shards per OS. Shard 0 runs every package but
-  # command; shards 1 to 3 each run a third of command's tests, which take
-  # most of the time.
+  # the slow ones (test-shard.sh's slow list: command and e2e, which drive
+  # the built wisp); shards 1 to 3 each run a third of their tests, by name,
+  # which take most of the time.
   test-linux-shard:
     name: test-linux (shard ${{ matrix.shard }})
     runs-on: ubuntu-latest

@@ -29,7 +29,6 @@ graph TD
   command --> domain-agent
   command --> domain-orchestration
   command --> domain-platform-events
-  command --> domain-platform-notification
   command --> domain-platform-policy
   command --> domain-platform-workflow
   command --> domain-repo
@@ -41,7 +40,6 @@ graph TD
   command --> gateway/claude
   command --> gateway/git
   command --> gateway/launchd
-  command --> gateway/notify
   command --> gateway/process
   command --> gateway/scripts
   command --> gateway/sqlite

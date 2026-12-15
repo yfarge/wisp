@@ -20,12 +20,8 @@ import (
 
 // fakeTask, fakePane and fakeAgent make the ids that fixtures give rows and
 // tmux tags; each n is its own id.
-func fakeTask(n uint64) string  { return string(qidtest.ID[qid.Task](n)) }
-func fakePane(n uint64) string  { return string(qidtest.ID[qid.Pane](n)) }
-func fakeAgent(n uint64) string { return string(qidtest.ID[qid.Agent](n)) }
-
-// displayOf is a fake id's display id, for a row a test writes itself.
-func displayOf(id string) string { return qid.Qid(id).DisplayID() }
+func fakeTask(n uint64) string { return string(qidtest.ID[qid.Task](n)) }
+func fakePane(n uint64) string { return string(qidtest.ID[qid.Pane](n)) }
 
 // actingPID is the pane PID this test process runs under in fakeProcesses.
 const actingPID = 100

@@ -12,7 +12,7 @@ import (
 	"wisp/lib/common/actor"
 	"wisp/lib/common/errs"
 	claudeh "wisp/lib/domain-agent/harness/claude"
-	"wisp/lib/domain-orchestration/add/addtest"
+	"wisp/lib/domain-orchestration/addtest"
 	"wisp/lib/domain-task/task"
 	"wisp/lib/gateway/sqlite"
 	"wisp/lib/testkit"

@@ -166,14 +166,18 @@ Every step checks `task/resume` first, as the run's caller. Its pivot is its fir
 %%dep
 graph TD
   subgraph " "
+  add --> addtest
   add --> resume
+  addtest
   archive
+  migrate --> addtest
   migrate --> resume
   prune
+  remove --> addtest
   remove --> resume
-  rename
+  rename --> addtest
   restore --> resume
-  resume
+  resume --> addtest
   view
   end
 ```

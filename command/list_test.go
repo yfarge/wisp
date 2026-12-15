@@ -14,7 +14,7 @@ import (
 
 	"wisp/lib/client"
 	"wisp/lib/common/errs"
-	"wisp/lib/domain-orchestration/add/addtest"
+	"wisp/lib/domain-orchestration/addtest"
 	"wisp/lib/domain-orchestration/view"
 	"wisp/lib/gateway/sqlite"
 	"wisp/log"

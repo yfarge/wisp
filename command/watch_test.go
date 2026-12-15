@@ -3,10 +3,11 @@ package command
 import (
 	"path/filepath"
 	"testing"
+	"time"
 
 	"wisp/lib/client/clienttest"
 	"wisp/lib/common/actor"
-	"wisp/lib/domain-orchestration/add/addtest"
+	"wisp/lib/domain-orchestration/addtest"
 	"wisp/lib/domain-task/task"
 	"wisp/lib/gateway/sqlite"
 	"wisp/lib/testkit"
@@ -44,4 +45,36 @@ func TestAnOutcomeChangeReachesThePickerWithoutATimer(t *testing.T) {
 		len(f.Change.Gone) != 0 || len(f.Change.Order) != 2 {
 		t.Errorf("after wisp about, the next frame is %+v, want a change of a alone, with its outcome", f)
 	}
+}
+
+// nextWatchFrame is the next frame within 5 s, skipping heartbeats; ok is
+// false when the stream ended first.
+func nextWatchFrame(t *testing.T, fs <-chan wire.WatchFrame) (wire.WatchFrame, bool) {
+	t.Helper()
+	deadline := time.After(5 * time.Second)
+	for {
+		select {
+		case f, open := <-fs:
+			if !open {
+				return wire.WatchFrame{}, false
+			}
+			if f.Snapshot == nil && f.Change == nil && f.StartOver == "" && f.Stopping == "" {
+				continue // a heartbeat
+			}
+			return f, true
+		case <-deadline:
+			t.Fatal("no frame within 5 s")
+			return wire.WatchFrame{}, false
+		}
+	}
+}
+
+// firstSnapshot is the watch's snapshot, its first frame bar heartbeats.
+func firstSnapshot(t *testing.T, fs <-chan wire.WatchFrame) wire.WatchFrame {
+	t.Helper()
+	f, ok := nextWatchFrame(t, fs)
+	if !ok || f.Snapshot == nil {
+		t.Fatalf("the watch's first frame is %+v, want a snapshot", f)
+	}
+	return f
 }

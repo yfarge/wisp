@@ -3,7 +3,6 @@ package command
 import (
 	"crypto/rand"
 	"errors"
-	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -13,120 +12,11 @@ import (
 	"wisp/lib/common/actor"
 	"wisp/lib/common/errs"
 	"wisp/lib/common/qid"
-	"wisp/lib/domain-agent/agent"
 	agentcaller "wisp/lib/domain-agent/caller"
-	"wisp/lib/domain-agent/conversation"
-	"wisp/lib/domain-orchestration/add/addtest"
-	"wisp/lib/domain-orchestration/migrate"
-	"wisp/lib/domain-session/pane"
-	statusreport "wisp/lib/domain-status/report"
-	"wisp/lib/domain-task/task"
-	"wisp/lib/gateway/claude"
+	"wisp/lib/domain-orchestration/addtest"
 	"wisp/lib/gateway/sqlite"
 	"wisp/lib/wire"
 )
-
-// The 5-second check learns of a conversation it hasn't seen (an agent
-// started before install-hooks, after /clear): the old one's title goes.
-func TestTheCheckLearningAnotherConversationForgetsTheOldTitle(t *testing.T) {
-	st, err := sqlite.Open(filepath.Join(t.TempDir(), "wisp.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer st.Close()
-	w := &task.Worktree{Name: "feat", Repo: "r", RepoName: "backend", Path: t.TempDir()}
-	if err := migrate.SaveOldLayout(st)(w); err != nil {
-		t.Fatal(err)
-	}
-	if err := pane.Register(st, pane.Pane{ID: pane.ID(fakePane(1)), SessionID: w.TaskID.Qid()}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := agent.Start(st, pane.ID(fakePane(1)), w.TaskID.Qid(), "claude", agent.SourceStartup, "A"); err != nil {
-		t.Fatal(err)
-	}
-	if err := conversation.New(st, pane.ID(fakePane(1)), agent.Info{SessionID: "A", TranscriptPath: "/a.jsonl", Title: "Fix webhooks"}); err != nil {
-		t.Fatal(err)
-	}
-
-	noProc := func(int) ([]string, string) { return nil, "" }
-	statusreport.LearnAgent(st, pane.ID(fakePane(1)), w.TaskID.Qid(), claude.Agent{SessionID: "B", Cwd: w.Path}, t.TempDir(), time.Now(), noProc, nil)
-	if got, _ := agent.Get(st, pane.ID(fakePane(1))); got != (agent.Info{SessionID: "B"}) {
-		t.Errorf("agent = %+v, want only B's id", got)
-	}
-}
-
-// lastActivity reads each worktree's last_activity_at, by qualified name;
-// "" when none.
-func lastActivity(t *testing.T, st *sqlite.Store) map[string]string {
-	t.Helper()
-	all, err := task.List(st)
-	if err != nil {
-		t.Fatal(err)
-	}
-	out := map[string]string{}
-	for _, w := range all {
-		out[w.Qualified()] = ""
-		if !w.LastActivity.IsZero() {
-			out[w.Qualified()] = sqlite.Stamp(w.LastActivity)
-		}
-	}
-	return out
-}
-
-// touchTask records activity in a task's worktrees, in one transaction
-// (report.TouchTask), as wispd does for a hook or a pane seen.
-func touchTask(st *sqlite.Store, taskID task.ID, at time.Time) error {
-	tx, err := st.DB.Begin()
-	if err != nil {
-		return err
-	}
-	defer func() { _ = tx.Rollback() }() // a no-op once committed
-	if err := statusreport.TouchTask(tx, taskID, at); err != nil {
-		return err
-	}
-	return tx.Commit()
-}
-
-func TestTouchTaskTouchesOnlyItsMembers(t *testing.T) {
-	st := openTestStore(t)
-	a := addtest.Worktree(t, st, "backend", "ENG-1")
-	b := &task.Worktree{Name: "ENG-1", Repo: "github.com/acme/frontend", RepoName: "frontend", Path: filepath.Join(a.Folder, "frontend")}
-	if err := addtest.Record(st, b, a.Folder, actor.Actor{Kind: actor.User}, ""); err != nil {
-		t.Fatal(err)
-	}
-	addtest.Worktree(t, st, "backend", "ENG-2")
-	at := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
-
-	if err := touchTask(st, a.TaskID, at); err != nil {
-		t.Fatal(err)
-	}
-	if err := touchTask(st, a.TaskID, at.Add(-time.Hour)); err != nil { // an older report changes nothing
-		t.Fatal(err)
-	}
-	want := map[string]string{"backend/ENG-1": sqlite.Stamp(at), "frontend/ENG-1": sqlite.Stamp(at), "backend/ENG-2": ""}
-	if got := lastActivity(t, st); !maps.Equal(got, want) {
-		t.Errorf("last activity = %v, want %v", got, want)
-	}
-}
-
-// A pane's session id that names no task, as for a session wisp didn't
-// make, touches nothing and isn't an error.
-func TestTouchTaskWithNoMembersChangesNothing(t *testing.T) {
-	st := openTestStore(t)
-	w := addtest.Worktree(t, st, "backend", "ENG-1")
-	at := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
-	if err := touchTask(st, w.TaskID, at); err != nil {
-		t.Fatal(err)
-	}
-	before := lastActivity(t, st)
-
-	if err := touchTask(st, "no-such-session", at.Add(time.Hour)); err != nil {
-		t.Errorf("touchTask of an unknown session = %v, want nil", err)
-	}
-	if after := lastActivity(t, st); !maps.Equal(after, before) {
-		t.Errorf("last activity = %v, want it unchanged: %v", after, before)
-	}
-}
 
 // RunTmuxInit stops at the first step that fails, in order.
 func TestTmuxInitStopsAtTheFirstFailingStep(t *testing.T) {

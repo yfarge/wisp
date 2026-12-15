@@ -1,15 +1,17 @@
 package command
 
 import (
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
-	"wisp/lib/domain-orchestration/add/addtest"
+	"wisp/lib/domain-orchestration/addtest"
 	"wisp/lib/domain-orchestration/resume"
 	"wisp/lib/domain-orchestration/view"
 	"wisp/lib/domain-setup/ports"
 	setupruns "wisp/lib/domain-setup/runs"
+	"wisp/lib/gateway/sqlite"
 )
 
 // wisp info says what the picker says of a setup: one that died with tmux
@@ -158,4 +160,15 @@ func TestRunLineIsOneLine(t *testing.T) {
 	if want := "remove parked at trash:backend: conflict: backend has changes; wisp workflow show ab12cd34"; got != want {
 		t.Errorf("runLine = %q, want %q", got, want)
 	}
+}
+
+// openTestStore opens an empty database that closes with the test.
+func openTestStore(t *testing.T) *sqlite.Store {
+	t.Helper()
+	st, err := sqlite.Open(filepath.Join(t.TempDir(), "ws.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	return st
 }

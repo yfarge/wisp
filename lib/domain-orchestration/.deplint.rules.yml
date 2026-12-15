@@ -1,10 +1,13 @@
 allow:
-  add: [resume]
+  # addtest is for tests only: the workflows' tests record their tasks
+  # through it, as wisp add's records step does.
+  addtest: ['-']
+  add: [resume, addtest]
   archive: ['-']
-  remove: [resume]
-  rename: ['-']
+  remove: [resume, addtest]
+  rename: [addtest]
   restore: [resume]
-  resume: ['-']
-  migrate: [resume]
+  resume: [addtest]
+  migrate: [resume, addtest]
   prune: ['-']
   view: ['-']

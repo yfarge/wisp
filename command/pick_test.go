@@ -23,7 +23,7 @@ import (
 	"wisp/config"
 	"wisp/lib/client"
 	"wisp/lib/client/clienttest"
-	"wisp/lib/domain-orchestration/add/addtest"
+	"wisp/lib/domain-orchestration/addtest"
 	"wisp/lib/domain-orchestration/resume"
 	"wisp/lib/domain-orchestration/view"
 	setupruns "wisp/lib/domain-setup/runs"
@@ -185,11 +185,11 @@ func TestThePickerSaysSetupFailedOnlyWhenItFailedOrDied(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s.Tmux("new-window", "-d", "-t", "="+w.SessionName()+":", "-n", setupWindowName(w))
+	s.Tmux("new-window", "-d", "-t", "="+w.SessionName()+":", "-n", setupruns.WindowName(w.RepoName, w.InTask))
 	if got := state(); got.State != "running" || !got.Running || got.Failed {
 		t.Errorf("a setup still running in its window: %+v, want running", got)
 	}
-	s.Tmux("kill-window", "-t", "="+w.SessionName()+":"+setupWindowName(w))
+	s.Tmux("kill-window", "-t", "="+w.SessionName()+":"+setupruns.WindowName(w.RepoName, w.InTask))
 	if got := state(); got.State != "died" || !got.Failed {
 		t.Errorf("a setup whose window went without finishing: %+v, want died, counted as failed", got)
 	}
@@ -1060,4 +1060,10 @@ func TestJumpElsewhereSwitchesToThePane(t *testing.T) {
 	if session, last := clientState(s, client); session != "A" || last != "B" {
 		t.Errorf("client on %s, last %s; want A, last B", session, last)
 	}
+}
+
+func taskMembers() []*task.Worktree {
+	b := &task.Worktree{Name: "ENG-1", RepoName: "backend", Repo: "github.com/acme/backend", Path: "/wt/ENG-1/backend", Folder: "/wt/ENG-1", TaskName: "ENG-1", InTask: true}
+	f := &task.Worktree{Name: "ENG-1", RepoName: "frontend", Repo: "github.com/acme/frontend", Path: "/wt/ENG-1/frontend", Folder: "/wt/ENG-1", TaskName: "ENG-1", InTask: true}
+	return []*task.Worktree{b, f}
 }
