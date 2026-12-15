@@ -1,4 +1,4 @@
-package command
+package picker
 
 import (
 	"wisp/lib/client"

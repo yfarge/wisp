@@ -12,6 +12,7 @@ import (
 	"syscall"
 
 	"wisp/apps/cli"
+	"wisp/apps/picker"
 	"wisp/apps/wispd"
 	"wisp/command"
 	"wisp/lib/common/errs"
@@ -112,11 +113,11 @@ func run(args []string, stdout, stderr io.Writer) int {
 	case "status-line":
 		err = command.RunStatusLine(rest)
 	case "jump":
-		err = command.RunJump(rest)
+		err = picker.RunJump(rest)
 	case "explain":
 		err = command.RunExplain(rest)
 	case "tmux-init":
-		err = command.RunTmuxInit(rest)
+		err = picker.RunTmuxInit(rest)
 	case "install-hooks":
 		err = command.RunInstallHooks(rest)
 	case "prune":
@@ -134,7 +135,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	case "snapshot":
 		err = command.RunSnapshot(rest)
 	case "pick":
-		err = command.RunPick(rest)
+		err = picker.RunPick(rest)
 	case "info":
 		err = command.RunInfo(rest)
 	case "import":

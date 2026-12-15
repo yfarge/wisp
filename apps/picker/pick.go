@@ -1,4 +1,4 @@
-package command
+package picker
 
 import (
 	"context"
@@ -13,6 +13,7 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 
+	"wisp/apps/picker/pick"
 	"wisp/lib/client"
 	"wisp/lib/common/actor"
 	"wisp/lib/common/errs"
@@ -21,7 +22,6 @@ import (
 	"wisp/lib/gateway/process"
 	"wisp/lib/gateway/tmux"
 	"wisp/lib/wire"
-	"wisp/pick"
 )
 
 // pickSession is the hidden session the always-running picker lives in.

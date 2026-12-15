@@ -7,7 +7,9 @@ allow:
   apps/wispd: [domain-*, wire, client, gateway/*, common/*, config]
   apps/cli: [wire, client, common/*]
   apps/hooks: [wire, client, common/*]
-  apps/picker: [wire, client, common/*]
+  # The two domains only for their local checks (Decision 8); testkit for
+  # its tests only.
+  apps/picker: [wire, client, common/*, gateway/tmux, gateway/process, gateway/git, domain-agent, domain-platform-policy, testkit]
   wire: [common/*]
   client: [wire, common/*, gateway/launchd, gateway/process]
   # The tests' kit: the sandbox and the test wispd. Only test files import
@@ -41,11 +43,10 @@ allow:
   tools/deplint: ['-']
 
   # legacy: today's packages, as they are; each stage shortens this list
-  main: [command, log, apps/wispd, apps/cli, common/*]
-  command: [testkit, domain-agent, domain-orchestration, domain-session, domain-platform-events, domain-platform-policy, domain-platform-workflow, domain-repo, config, log, pick, domain-setup, skill, domain-task, taskhook, domain-worktree, gateway/claude, gateway/git, gateway/process, gateway/scripts, gateway/sqlite, gateway/tmux, gateway/launchd, wire, client, common/*]
+  main: [command, log, apps/wispd, apps/cli, apps/picker, common/*]
+  command: [testkit, domain-agent, domain-orchestration, domain-platform-events, domain-platform-policy, domain-platform-workflow, domain-repo, config, log, domain-setup, skill, domain-task, taskhook, domain-worktree, gateway/claude, gateway/git, gateway/process, gateway/scripts, gateway/sqlite, gateway/tmux, gateway/launchd, wire, client, common/*]
   config: [domain-agent, domain-platform-config, domain-repo, domain-session, domain-setup, domain-task, domain-worktree]
   log: ['-']
-  pick: [wire]
   skill: ['-']
   taskhook: [gateway/claude]
 

@@ -1,4 +1,4 @@
-package command
+package picker
 
 import (
 	"context"
@@ -20,12 +20,12 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/x/ansi"
 
+	"wisp/apps/picker/pick"
 	"wisp/lib/client"
 	"wisp/lib/client/clienttest"
 	"wisp/lib/common/errs"
 	"wisp/lib/testkit"
 	"wisp/lib/wire"
-	"wisp/pick"
 )
 
 // taskItem is task feat-x with repos backend and frontend, as wispd

@@ -9,8 +9,7 @@ import (
 
 // pick's tests build their items and ask tmux nothing. Should one ever
 // ask, it asks on a label where no server runs, so none reaches your
-// default server. They start no server, so they need no testenv home
-// (deplint keeps pick off common/testenv).
+// default server. They start no server, so they need no testenv home.
 func TestMain(m *testing.M) {
 	if err := os.Setenv("WISP_TMUX_SOCKET", fmt.Sprintf("wisp-no-server-%d", os.Getpid())); err != nil {
 		panic(err)
