@@ -12,6 +12,7 @@ import (
 	"syscall"
 
 	"wisp/apps/cli"
+	"wisp/apps/hooks"
 	"wisp/apps/picker"
 	"wisp/apps/wispd"
 	"wisp/command"
@@ -105,13 +106,13 @@ func run(args []string, stdout, stderr io.Writer) int {
 	case "_setup":
 		err = command.RunInternalSetup(rest)
 	case "pane":
-		err = command.RunPane(rest)
+		err = hooks.RunPane(rest)
 	case "hook":
-		return guardHook(func() error { return command.RunHook(rest) }, stderr)
+		return guardHook(func() error { return hooks.RunHook(rest) }, stderr)
 	case "_hook":
-		return command.RunHookRouter(rest)
+		return hooks.RunHookRouter(rest)
 	case "status-line":
-		err = command.RunStatusLine(rest)
+		err = hooks.RunStatusLine(rest)
 	case "jump":
 		err = picker.RunJump(rest)
 	case "explain":
@@ -133,7 +134,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	case "title":
 		err = command.RunTitle(rest)
 	case "snapshot":
-		err = command.RunSnapshot(rest)
+		err = hooks.RunSnapshot(rest)
 	case "pick":
 		err = picker.RunPick(rest)
 	case "info":

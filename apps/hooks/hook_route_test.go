@@ -1,4 +1,4 @@
-package command
+package hooks
 
 import (
 	"bytes"
@@ -17,8 +17,8 @@ import (
 	"testing"
 	"time"
 
+	"wisp/apps/hooks/taskhook"
 	"wisp/lib/wire"
-	"wisp/taskhook"
 )
 
 // These are the router's routing tests: each call is decided as wispd

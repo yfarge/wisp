@@ -93,6 +93,7 @@ var commandClass = map[string]string{
 var appSources = map[string]string{
 	"":        "*.go",
 	"picker.": filepath.Join("..", "apps", "picker", "*.go"),
+	"hooks.":  filepath.Join("..", "apps", "hooks", "*.go"),
 	"wispd.":  filepath.Join("..", "apps", "wispd", "*.go"),
 	"cli.":    filepath.Join("..", "apps", "cli", "*.go"),
 }

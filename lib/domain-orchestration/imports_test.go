@@ -61,7 +61,7 @@ func TestTheWorkflowsWispdRunsImportNoCommandAndNoRootConfig(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	banned := []string{"wisp/command", "wisp/config", "wisp/taskhook", "wisp"}
+	banned := []string{"wisp/command", "wisp/config", "wisp"}
 	for _, c := range []struct {
 		name   string
 		banned []string

@@ -1,4 +1,4 @@
-package command
+package hooks
 
 import (
 	"context"
@@ -11,12 +11,12 @@ import (
 	"strings"
 	"time"
 
+	"wisp/apps/hooks/taskhook"
 	"wisp/lib/client"
 	"wisp/lib/gateway/claude"
 	"wisp/lib/gateway/scripts"
 	"wisp/lib/gateway/tmux"
 	"wisp/lib/wire"
-	"wisp/taskhook"
 )
 
 // RunHookRouter handles `wisp _hook <PreToolUse|PostToolUse>`, the hook a

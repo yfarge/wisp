@@ -1,6 +1,6 @@
 //go:build !wisptest
 
-package command
+package hooks
 
 import (
 	"testing"

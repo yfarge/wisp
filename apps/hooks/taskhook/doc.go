@@ -5,8 +5,8 @@
 //
 // Which repos a call is about, their hooks and their permission rules are
 // decided by wispd (lib/domain-repo/permissions), which `wisp _hook` asks
-// with POST /v1/router. Run takes that answer (Answer, which the command
-// converts from wire.RouterAnswer), runs each repo's hooks in the repo's
+// with POST /v1/router. Run takes that answer (Answer, which the router in
+// apps/hooks converts from wire.RouterAnswer), runs each repo's hooks in the repo's
 // folder with Claude Code's timeouts, and combines their answers with the
 // rules' as the router always has: every block names its repo and hook,
 // and the reasons of several repos are joined.

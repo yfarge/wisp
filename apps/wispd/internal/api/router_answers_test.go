@@ -17,7 +17,7 @@ var updateRoutes = flag.Bool("update-routes", false, "decide each call in the ro
 
 // routerAnswers is the router's recorded answers: the calls its routing
 // tests route, and wispd's answer to each, which those tests run.
-var routerAnswers = filepath.Join("..", "..", "..", "..", "command", "testdata", "router-answers.json")
+var routerAnswers = filepath.Join("..", "..", "..", "hooks", "testdata", "router-answers.json")
 
 // recordedRoute is one call the router's routing tests route, and wispd's
 // answer: as the router's tests write it (hook_route_test.go).
