@@ -325,6 +325,34 @@ func TestACancelWhileWispdRestartsIsTheNextWispds(t *testing.T) {
 	}
 }
 
+// A Cancel that comes after wispd has sent its run the Release, as it
+// restarts, is stored for the next wispd, and the engine, releasing the
+// run, doesn't say it is cancelling it.
+func TestACancelAfterTheReleaseIsTheNextWispds(t *testing.T) {
+	gs := newGates("1:one")
+	g := newRig(t, testSteps(t, gs, nil))
+	id := g.start(begin(1))
+	ch := g.watch(id)
+	gs.at(t, "1:one")
+	released := make(chan struct{})
+	go func() {
+		g.r.ReleaseAll(context.Background())
+		close(released)
+	}()
+	g.releasing()
+	if _, err := g.r.Cancel(asUser(), id, runner.Command{}); err != nil {
+		t.Fatalf("Cancel after the Release = %v, want the run asked to cancel", err)
+	}
+	gs.open("1:one")
+	<-released
+	if us := all(t, ch); slices.Contains(lines(us), "err: wisp: cancelling: finishing one, then undoing") {
+		t.Errorf("lines = %q, want no cancelling line: the run is released", lines(us))
+	}
+	if got := g.get(id); !got.Cancel || got.State != run.Running {
+		t.Errorf("the run is %s, cancel %v; want it running, asked to cancel", got.State, got.Cancel)
+	}
+}
+
 // wispd cancels and abandons only runs of the workflows it runs: one of
 // another workflow, as a newer build's, is a conflict, and stays as it is.
 func TestCancelAndAbandonOfAWorkflowWispdDoesntRunAreConflicts(t *testing.T) {

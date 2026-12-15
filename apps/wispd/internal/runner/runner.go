@@ -107,11 +107,12 @@ type Runner struct {
 // execution is a run this wispd executes.
 type execution struct {
 	b    *broadcast
-	sig  chan run.Signal // the engine's: forward sends on it
+	sig  chan run.Signal // the engine's: signal and release put each in it, waiting
 	done chan struct{}   // closed once the execution has stopped
 
-	signals  chan run.Signal // Cancels, waiting for forward
-	released chan struct{}   // closed by release
+	sigMu    sync.Mutex    // held to put a signal in sig
+	sentRel  bool          // the Release is in sig; set under sigMu
+	released chan struct{} // closed by release
 	once     sync.Once
 
 	claimed   chan struct{} // closed at the execution's first commit: its claim
@@ -131,12 +132,13 @@ type execution struct {
 }
 
 // maxSignals is how many Cancels wait for the engine; more are dropped,
-// as the engine would make nothing more of them.
+// as the engine would make nothing more of them. sig holds one more, for
+// the Release.
 const maxSignals = 4
 
 func newExecution() *execution {
-	return &execution{b: newBroadcast(), sig: make(chan run.Signal), done: make(chan struct{}),
-		signals: make(chan run.Signal, maxSignals), released: make(chan struct{}), claimed: make(chan struct{}),
+	return &execution{b: newBroadcast(), sig: make(chan run.Signal, maxSignals+1), done: make(chan struct{}),
+		released: make(chan struct{}), claimed: make(chan struct{}),
 		waiting: make(chan struct{}), cancelled: make(chan struct{})}
 }
 
@@ -162,48 +164,37 @@ func (x *execution) waitClaim(ctx context.Context) bool {
 	}
 }
 
-// forward hands the signals to the engine until the execution stops:
-// each Cancel as it comes, and a Release, which no number of those can
-// crowd out, last.
-func (x *execution) forward() {
-	send := func(s run.Signal) bool {
-		select {
-		case x.sig <- s:
-			return true
-		case <-x.done:
-			return false
-		}
-	}
-	for {
-		select {
-		case s := <-x.signals:
-			if !send(s) {
-				return
-			}
-		case <-x.released:
-			send(run.Release)
-			return
-		case <-x.done:
-			return
-		}
-	}
-}
-
-// signal queues a Cancel for the engine (Runner.Cancel), dropping it
-// when maxSignals wait already; a Release is release's.
+// signal puts a Cancel in sig for the engine (Runner.Cancel), dropping it
+// when maxSignals wait already; a Release is release's. The Cancel is in
+// sig when signal returns, so the engine sees it at its next read of sig:
+// one sent while an activity runs is handled as of that activity, even
+// when the activity ends first. A Cancel after the Release is dropped
+// too: the engine releases the run, and the cancel request Runner.Cancel
+// stored is the next wispd's.
 func (x *execution) signal(s run.Signal) {
 	if s == run.Release {
 		x.release()
 		return
 	}
-	select {
-	case x.signals <- s:
-	default:
+	x.sigMu.Lock()
+	defer x.sigMu.Unlock()
+	if !x.sentRel && len(x.sig) < maxSignals {
+		x.sig <- s
 	}
 }
 
-// release asks the engine to release the run; asking again changes nothing.
-func (x *execution) release() { x.once.Do(func() { close(x.released) }) }
+// release asks the engine to release the run; asking again changes
+// nothing. No number of Cancels crowds the Release out: they leave room
+// in sig for it. It is the last signal sent (signal).
+func (x *execution) release() {
+	x.once.Do(func() {
+		close(x.released)
+		x.sigMu.Lock()
+		defer x.sigMu.Unlock()
+		x.sig <- run.Release
+		x.sentRel = true
+	})
+}
 
 // New is a runner over d.
 func New(d Deps) *Runner {
@@ -437,7 +428,6 @@ func (r *Runner) begin(e *run.Engine, w run.Workflow, x *execution, id run.ID, e
 			r.turns[w.Name] = make(chan struct{}, 1)
 		}
 	}
-	go x.forward()
 	go r.execute(e, w, x, id, env, do)
 }
 
