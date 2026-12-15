@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"wisp/lib/domain-agent/harness"
+	claudeh "wisp/lib/domain-agent/harness/claude"
 	addtask "wisp/lib/domain-orchestration/add"
 	pruneplan "wisp/lib/domain-orchestration/prune"
 	"wisp/lib/domain-orchestration/view"
@@ -22,6 +23,7 @@ import (
 // so a state added to a domain needs a line here too.
 func TestWireVocabularyMatchesTheDomains(t *testing.T) {
 	for _, c := range []struct{ name, wire, domain string }{
+		{"HarnessClaude", wire.HarnessClaude, claudeh.Adapter{}.Name()},
 		{"StatusNone", wire.StatusNone, string(panestatus.None)},
 		{"StatusWorking", wire.StatusWorking, string(panestatus.Working)},
 		{"StatusNeedsYou", wire.StatusNeedsYou, string(panestatus.NeedsYou)},

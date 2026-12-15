@@ -36,6 +36,10 @@ const (
 	SetupDied      = "died"
 )
 
+// HarnessClaude is the name of Claude Code's harness, as an agent start
+// and a hook envelope carry it (harness/claude's Adapter.Name).
+const HarnessClaude = "claude"
+
 // Where a workflow run is, as Run.State and TaskRun.State carry it
 // (run.State).
 const (

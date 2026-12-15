@@ -13,7 +13,6 @@ import (
 	"wisp/lib/common/actor"
 	"wisp/lib/common/errs"
 	"wisp/lib/common/shellquote"
-	claudeh "wisp/lib/domain-agent/harness/claude"
 	"wisp/lib/gateway/claude"
 	"wisp/lib/gateway/process"
 	"wisp/lib/wire"
@@ -100,7 +99,7 @@ func agentToken(ctx context.Context, name string, argv []string) (token, why str
 		return "", why
 	}
 	in := wire.AgentStart{Harness: name, Pane: pane}
-	if name == (claudeh.Adapter{}).Name() {
+	if name == wire.HarnessClaude {
 		in.Session = claude.ResumedSession(argv)
 	}
 	got, err := c.StartAgent(ctx, client.CommandBudget, in)
