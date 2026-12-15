@@ -11,6 +11,7 @@ import (
 	"strings"
 	"text/tabwriter"
 
+	"wisp/lib/client"
 	"wisp/lib/common/errs"
 	"wisp/lib/domain-orchestration/view"
 )
@@ -60,7 +61,7 @@ func RunList(args []string) error {
 	if _, err := loadConfig(); err != nil {
 		return err
 	}
-	its, err := items(ctx, c, readBudget)
+	its, err := items(ctx, c, client.ReadBudget)
 	if err != nil {
 		return err
 	}

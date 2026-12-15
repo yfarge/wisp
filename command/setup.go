@@ -71,7 +71,7 @@ func rerun(name string) error {
 		return err
 	}
 	var steps wire.SetupSteps
-	if err := c.Do(ctx, readBudget, http.MethodPost, wire.PathSetupTask, wire.SetupTask{TaskRef: wire.TaskRef{Ref: name}}, &steps); err != nil {
+	if err := c.Do(ctx, client.ReadBudget, http.MethodPost, wire.PathSetupTask, wire.SetupTask{TaskRef: wire.TaskRef{Ref: name}}, &steps); err != nil {
 		sayLines(err, nil)
 		return client.FromWire(err)
 	}
@@ -106,7 +106,7 @@ func setupHere(ctx context.Context, c *client.Client, h wire.SetupHere) error {
 	}
 	defer release()
 	var run wire.SetupRun
-	if err := c.Do(ctx, readBudget, http.MethodPost, wire.PathSetupTask,
+	if err := c.Do(ctx, client.ReadBudget, http.MethodPost, wire.PathSetupTask,
 		wire.SetupTask{TaskRef: wire.TaskRef{Ref: h.Address}, Here: true}, &run); err != nil {
 		sayLines(err, nil)
 		return client.FromWire(err)
@@ -141,7 +141,7 @@ func setupInWindow(ref, address string) error {
 		return errs.Quiet(errs.Internal)
 	}
 	var run wire.SetupRun
-	if err := c.Do(ctx, readBudget, http.MethodPost, wire.SetupAction(ref, wire.SetupStartedAction),
+	if err := c.Do(ctx, client.ReadBudget, http.MethodPost, wire.SetupAction(ref, wire.SetupStartedAction),
 		wire.SetupStarted{TaskRef: wire.TaskRef{Ref: address}, Pane: os.Getenv("TMUX_PANE")}, &run); err != nil {
 		sayLines(err, nil)
 		err = client.FromWire(err)
@@ -167,13 +167,13 @@ func setupInWindow(ref, address string) error {
 		}
 		fmt.Printf("\nlog: %s\n", run.Log)
 		if waitKey("r retry · q close") != 'r' {
-			if err := c.Do(ctx, readBudget, http.MethodPost, wire.SetupAction(run.ID, wire.SetupClosedAction), struct{}{}, &wire.Said{}); err != nil {
+			if err := c.Do(ctx, client.ReadBudget, http.MethodPost, wire.SetupAction(run.ID, wire.SetupClosedAction), struct{}{}, &wire.Said{}); err != nil {
 				logErr("clearing the setup window's status", client.FromWire(err))
 			}
 			return errs.Quiet(errs.Internal)
 		}
 		var next wire.SetupRun
-		if err := c.Do(ctx, readBudget, http.MethodPost, wire.SetupAction(run.ID, wire.SetupRetryAction), struct{}{}, &next); err != nil {
+		if err := c.Do(ctx, client.ReadBudget, http.MethodPost, wire.SetupAction(run.ID, wire.SetupRetryAction), struct{}{}, &next); err != nil {
 			sayLines(err, nil)
 			fmt.Fprintf(os.Stderr, "wisp: %v\n", client.FromWire(err))
 			waitKey("q close")
@@ -271,7 +271,7 @@ func waitForSetup(ref string) error {
 			}
 			c = next
 		}
-		s, err := c.SetupState(ctx, readBudget, ref)
+		s, err := c.SetupState(ctx, client.ReadBudget, ref)
 		if err != nil {
 			if client.Refused(err) {
 				return client.FromWire(err)

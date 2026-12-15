@@ -189,7 +189,7 @@ func migratePlan(ctx context.Context, c *client.Client, names []string) (wire.Mi
 		path += "?" + url.Values{"name": names}.Encode()
 	}
 	var plan wire.MigratePlan
-	err := c.Do(ctx, readBudget, http.MethodGet, path, nil, &plan)
+	err := c.Do(ctx, client.ReadBudget, http.MethodGet, path, nil, &plan)
 	sayLines(err, plan.Lines)
 	return plan, client.FromWire(err)
 }
@@ -214,7 +214,7 @@ func finishUndos(ctx context.Context, c *client.Client, sigs <-chan os.Signal, s
 		if stopped {
 			return nil
 		}
-		got, err := c.Run(ctx, readBudget, u.Run.ID)
+		got, err := c.Run(ctx, client.ReadBudget, u.Run.ID)
 		if err == nil && (got.State == wire.RunCancelled || got.State == wire.RunFailed) {
 			fmt.Fprintf(os.Stderr, "wisp: the %s of %s is undone; going on\n", got.Workflow, u.Task)
 			continue

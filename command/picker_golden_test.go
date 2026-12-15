@@ -4,14 +4,14 @@ import (
 	"context"
 	"flag"
 	"fmt"
-	"testing"
-	"time"
-
 	"github.com/BurntSushi/toml"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/muesli/termenv"
+	"testing"
+	"time"
 
+	"wisp/lib/client"
 	"wisp/lib/domain-orchestration/view"
 	"wisp/lib/domain-worktree/worktree"
 	"wisp/lib/gateway/sqlite"
@@ -67,15 +67,15 @@ func pickerFrames(t *testing.T, s *sandbox, fixNow time.Time, label string) []st
 	}
 
 	s.RestartWispd("WISP_TEST_NOW=" + fixNow.Format(time.RFC3339))
-	r, err := defaultReach()
+	r, err := client.DefaultReach()
 	if err != nil {
 		t.Fatal(err)
 	}
-	c, err := r.ensure(context.Background(), "picker")
+	c, err := r.Ensure(context.Background(), "picker")
 	if err != nil {
 		t.Fatal(err)
 	}
-	m := pickerWithFirstList(t, c, r.paths, func() time.Time { return fixNow })
+	m := pickerWithFirstList(t, c, r.Paths, func() time.Time { return fixNow })
 	m.Update(tea.WindowSizeMsg{Width: pickerWidth, Height: pickerHeight})
 	var frames []string
 	// A frame is a case whose command names the keys pressed so far, and

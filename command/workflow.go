@@ -66,7 +66,7 @@ func RunWorkflow(args []string) error {
 	}
 	switch sub {
 	case "list":
-		got, err := c.Runs(ctx, readBudget, all)
+		got, err := c.Runs(ctx, client.ReadBudget, all)
 		if err != nil {
 			return client.FromWire(err)
 		}
@@ -79,7 +79,7 @@ func RunWorkflow(args []string) error {
 		_, _, err := watchStates(ctx, c, rest[0], sigs, os.Stdout)
 		return err
 	}
-	r, err := c.Run(ctx, readBudget, rest[0])
+	r, err := c.Run(ctx, client.ReadBudget, rest[0])
 	if err != nil {
 		return client.FromWire(err)
 	}
@@ -124,7 +124,7 @@ func actInWispd(ctx context.Context, c *client.Client, sub string, r wire.Run, a
 	if stopped {
 		return err
 	}
-	got, rerr := c.Run(ctx, readBudget, r.ID)
+	got, rerr := c.Run(ctx, client.ReadBudget, r.ID)
 	switch {
 	case rerr == nil && got.State == wire.RunCancelled:
 	case err != nil:
@@ -170,7 +170,7 @@ func cancelOutcome(r wire.Run) error {
 
 // showAgain reads the run id names through wispd and shows it.
 func showAgain(ctx context.Context, c *client.Client, id string) error {
-	r, err := c.Run(ctx, readBudget, id)
+	r, err := c.Run(ctx, client.ReadBudget, id)
 	if err != nil {
 		return client.FromWire(err)
 	}

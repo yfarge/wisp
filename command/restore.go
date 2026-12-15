@@ -7,6 +7,7 @@ import (
 	"os"
 	"strconv"
 
+	"wisp/lib/client"
 	"wisp/lib/common/errs"
 	"wisp/lib/common/proc"
 	"wisp/lib/gateway/claude"
@@ -40,7 +41,7 @@ func RunSnapshot(args []string) error {
 }
 
 // askSnapshot posts the ask for the snapshots through r. A refusal is
-// logged; a miss kicks wispd (kickQuietly).
+// logged; a miss kicks wispd (client.KickQuietly).
 func askSnapshot(r hookReach) {
 	err := r.clientAs("hook").Do(context.Background(), r.budget, http.MethodPost, wire.PathSnapshot, wire.Snapshot{}, nil)
 	var refused *wire.Error
@@ -49,7 +50,7 @@ func askSnapshot(r hookReach) {
 	case errors.As(err, &refused):
 		logErr("wisp snapshot", err)
 	default:
-		kickQuietly(r.paths, r.kick, r.now())
+		client.KickQuietly(r.paths, r.kick, r.now())
 	}
 }
 

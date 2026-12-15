@@ -12,7 +12,6 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
-	"time"
 
 	"wisp/lib/client"
 	"wisp/lib/common/actor"
@@ -476,7 +475,7 @@ func appendLine(file, line string) error {
 // redraw (every 5 s). It prints the sessions waiting on you as wispd's
 // queue has them (GET /v1/queue), within client.RouterBudget. It only
 // reads: wispd's status chore keeps the statuses current. When wispd
-// doesn't answer it prints nothing, and kicks launchd (kickQuietly). It
+// doesn't answer it prints nothing, and kicks launchd (client.KickQuietly). It
 // never fails: tmux would draw the error in the bar.
 //
 // Agents may run it: it only reads.
@@ -485,22 +484,12 @@ func RunStatusLine(args []string) error {
 	if err != nil {
 		return nil
 	}
-	q, err := readQueue(p, client.RouterBudget)
+	q, err := p.ReadQueue(client.RouterBudget)
 	if err != nil {
 		return nil
 	}
 	fmt.Print(q.Line)
 	return nil
-}
-
-// readQueue reads wispd's queue within budget. On a miss (client.Missed)
-// it kicks launchd (kickQuietly), so wispd starts for the next read.
-func readQueue(p client.Paths, budget time.Duration) (wire.Queue, error) {
-	q, err := client.New(p.Socket, client.WithKind("cli")).Queue(context.Background(), budget)
-	if client.Missed(err) {
-		kickQuietly(p, detachedKick, time.Now())
-	}
-	return q, err
 }
 
 // RunJump is `wisp jump` (prefix + N): switch to the pane waiting longest,
@@ -517,7 +506,7 @@ func RunJump(args []string) error {
 	if err != nil {
 		return err
 	}
-	q, err := readQueue(p, client.CommandBudget)
+	q, err := p.ReadQueue(client.CommandBudget)
 	if client.Missed(err) {
 		return errs.New(errs.Internal, "wispd isn't answering")
 	}
@@ -545,7 +534,7 @@ func RunExplain(args []string) error {
 	if err != nil {
 		return err
 	}
-	got, err := c.Explain(ctx, readBudget, args[0])
+	got, err := c.Explain(ctx, client.ReadBudget, args[0])
 	sayLines(err, got.Lines)
 	if err != nil {
 		return client.FromWire(err)

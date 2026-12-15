@@ -12,6 +12,7 @@ import (
 	"syscall"
 
 	"wisp/config"
+	"wisp/lib/client"
 	"wisp/lib/common/errs"
 	"wisp/lib/common/shellquote"
 	policycheck "wisp/lib/domain-platform-policy/check"
@@ -44,11 +45,11 @@ const installHooksUsage = "usage: wisp install-hooks [--remove]"
 // status hooks to Claude Code's user settings, or takes them out. Without
 // --remove it also installs or updates wispd's launch agent.
 func RunInstallHooks(args []string) error {
-	return runInstallHooks(args, defaultReach)
+	return runInstallHooks(args, client.DefaultReach)
 }
 
 // runInstallHooks is RunInstallHooks reaching wispd as reachFn says.
-func runInstallHooks(args []string, reachFn func() (reach, error)) error {
+func runInstallHooks(args []string, reachFn func() (client.Reach, error)) error {
 	remove := false
 	for _, a := range args {
 		if a != "--remove" {

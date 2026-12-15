@@ -22,6 +22,8 @@ graph TD
   apps/wispd --> gateway/*
   apps/wispd --> wire
   client --> common/*
+  client --> gateway/launchd
+  client --> gateway/process
   client --> wire
   command --> client
   command --> common/*

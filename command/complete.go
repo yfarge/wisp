@@ -146,13 +146,13 @@ func parsePoint(s string, max int) (int, error) {
 // completionNames are every task's name and each worktree's <task>/<repo>,
 // a record from the old layout by its old name, read through wispd within
 // ProbeBudget. When wispd isn't running it offers none, and kicks launchd
-// without waiting (kickQuietly), so it answers the next Tab.
+// without waiting (client.KickQuietly), so it answers the next Tab.
 func completionNames() []string {
 	p, err := client.DefaultPaths()
 	if err != nil {
 		return nil
 	}
-	return namesFrom(client.New(p.Socket, client.WithKind("cli")), p, detachedKick)
+	return namesFrom(client.New(p.Socket, client.WithKind("cli")), p, client.KickDetached)
 }
 
 // namesFrom is completionNames through c, with p and kick for wispd's files
@@ -160,7 +160,7 @@ func completionNames() []string {
 func namesFrom(c *client.Client, p client.Paths, kick func() error) []string {
 	its, err := items(context.Background(), c, client.ProbeBudget)
 	if errors.Is(err, client.ErrDown) {
-		kickQuietly(p, kick, time.Now())
+		client.KickQuietly(p, kick, time.Now())
 	}
 	if err != nil {
 		return nil

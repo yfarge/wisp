@@ -53,12 +53,12 @@ func RunDaemon(args []string) error {
 }
 
 func daemonMain(ctx context.Context, args []string, stdout, stderr io.Writer) int {
-	return daemonMainWith(ctx, args, stdout, stderr, defaultReach, process.Self())
+	return daemonMainWith(ctx, args, stdout, stderr, client.DefaultReach, process.Self())
 }
 
 // daemonMainWith is daemonMain reaching wispd as reachFn says, with self
 // the wisp the plist runs.
-func daemonMainWith(ctx context.Context, args []string, stdout, stderr io.Writer, reachFn func() (reach, error), self string) int {
+func daemonMainWith(ctx context.Context, args []string, stdout, stderr io.Writer, reachFn func() (client.Reach, error), self string) int {
 	if len(args) == 0 {
 		fmt.Fprintln(stderr, daemonUsage)
 		return 1
@@ -132,7 +132,7 @@ func daemonEnv(getenv func(string) string) map[string]string {
 	return env
 }
 
-func daemonInstall(ctx context.Context, args []string, stdout, stderr io.Writer, reachFn func() (reach, error), self string) int {
+func daemonInstall(ctx context.Context, args []string, stdout, stderr io.Writer, reachFn func() (client.Reach, error), self string) int {
 	dryRun := false
 	for _, a := range args {
 		if a != "--dry-run" {
@@ -195,12 +195,12 @@ func daemonPlist(self string) (daemonSetup, []byte, error) {
 // one), and waits for a wispd of this build to answer. It says what happened;
 // on failure it has said why, and returns a quiet error. The callers check
 // whether an agent may do this.
-func installDaemon(ctx context.Context, r reach, stdout, stderr io.Writer) error {
+func installDaemon(ctx context.Context, r client.Reach, stdout, stderr io.Writer) error {
 	fail := func(format string, a ...any) error {
 		fmt.Fprintf(stderr, "wisp: "+format+"\n", a...)
 		return errs.Quiet(errs.Internal)
 	}
-	s, plist, err := daemonPlist(r.launch.Self)
+	s, plist, err := daemonPlist(r.Launcher.Self)
 	if err != nil {
 		return fail("%v", err)
 	}
@@ -216,14 +216,14 @@ func installDaemon(ctx context.Context, r reach, stdout, stderr io.Writer) error
 	}
 	fmt.Fprintf(stdout, "wisp: installed wispd's launch agent at %s\n", s.plist)
 
-	// The wisp launchd runs is the plist's program, r.launch.Self.
-	v, err := client.New(r.paths.Socket, client.WithKind("cli")).Ensure(ctx, r.launch, r.wait)
+	// The wisp launchd runs is the plist's program, r.Launcher.Self.
+	v, err := client.New(r.Paths.Socket, client.WithKind("cli")).Ensure(ctx, r.Launcher, r.Wait)
 	var stale *client.StaleError
 	switch {
 	case errors.As(err, &stale):
 		return fail("wispd answers, but can't serve this wisp: %v", stale)
 	case err != nil:
-		fmt.Fprintf(stderr, "wisp: wispd didn't answer within %s: %v\n", r.wait, err)
+		fmt.Fprintf(stderr, "wisp: wispd didn't answer within %s: %v\n", r.Wait, err)
 		printLogTail(stderr, s.paths.Log, installLogTail)
 		return errs.Quiet(errs.Internal)
 	}

@@ -13,9 +13,9 @@ import (
 // done and title) and answers wire.Said, and says the lines wispd
 // answered, each on its stream; a refusal says the lines its error
 // carries first (the config's warnings), then fails as wispd's error. It
-// waits readBudget for the answer.
+// waits client.ReadBudget for the answer.
 func askWispd(path string, in any) error {
-	return askWispdWithin(readBudget, path, in)
+	return askWispdWithin(client.ReadBudget, path, in)
 }
 
 // askWispdWithin is askWispd, waiting budget for the answer: wisp import's

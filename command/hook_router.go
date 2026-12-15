@@ -36,7 +36,7 @@ func RunHookRouter(args []string) int {
 	if err != nil {
 		// No state folder: wispd misses every call, and nothing spools.
 		logErr("finding wispd", err)
-		reach = hookReach{kick: detachedKick, budget: hookBudget(), now: time.Now, getenv: os.Getenv}
+		reach = hookReach{kick: client.KickDetached, budget: hookBudget(), now: time.Now, getenv: os.Getenv}
 	}
 	return hookRouter(args, os.Stdin, os.Stdout, os.Stderr,
 		hookRouterDeps{reach: reach, budget: routerBudget(), run: runRepoHook, pane: tmux.ReadPane})
@@ -214,7 +214,7 @@ func (d hookRouterDeps) missed(hookEvent string, input []byte, stdout io.Writer,
 		_, _ = io.WriteString(stdout, routerAsk)
 		logHook(fmt.Sprintf("%s: wispd didn't answer (%v); asked you", hookEvent, why), "")
 		if d.reach.paths.Spool != "" {
-			kickQuietly(d.reach.paths, d.reach.kick, d.reach.now())
+			client.KickQuietly(d.reach.paths, d.reach.kick, d.reach.now())
 		}
 		return
 	}

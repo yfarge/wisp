@@ -51,11 +51,11 @@ func RunPick(args []string) error {
 	if os.Getenv("TMUX") == "" && os.Getenv("WISP_TMUX_SOCKET") == "" {
 		return errs.New(errs.Usage, "wisp pick runs inside tmux (prefix + s once wisp tmux-init is in tmux.conf)")
 	}
-	r, err := defaultReach()
+	r, err := client.DefaultReach()
 	if err != nil {
 		return errs.New(errs.Internal, "%w", err)
 	}
-	c, err := r.ensure(context.Background(), "picker")
+	c, err := r.Ensure(context.Background(), "picker")
 	if err != nil {
 		return err
 	}
@@ -66,7 +66,7 @@ func RunPick(args []string) error {
 	fed := make(chan struct{})
 	go func() {
 		defer close(fed)
-		pickerFeed(ctx, c, r.paths, detachedKick, nil, out)
+		pickerFeed(ctx, c, r.Paths, client.KickDetached, nil, out)
 	}()
 	m, _ := newPicker(serve, time.Now, out)
 	_, err = tea.NewProgram(m, tea.WithAltScreen()).Run()
@@ -129,7 +129,7 @@ const (
 // A list goes out as it comes, with wispd's read error as its problem.
 // When the watch ends, the feed watches again: at once after a watch that
 // gave a list, else after 100 ms, doubling to 2 s. On ErrDown it kicks
-// launchd quietly (kickQuietly). For pickerGrace after a watch ends it
+// launchd quietly (client.KickQuietly). For pickerGrace after a watch ends it
 // says nothing; past that, until a list comes, its problem is that wispd
 // is restarting after a stopping frame (and ErrDown after one), that it
 // isn't answering after ErrDown, and wispd's error otherwise. A reply
@@ -183,7 +183,7 @@ func pickerFeed(ctx context.Context, c *client.Client, p client.Paths, kick func
 		case errors.As(err, &stopping):
 			stopped = true
 		case down:
-			kickQuietly(p, kick, now)
+			client.KickQuietly(p, kick, now)
 		default:
 			stopped = false
 		}

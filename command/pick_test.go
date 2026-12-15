@@ -351,7 +351,7 @@ func listLines(m *pick.Model) []string {
 // Its clock is now.
 func pickerWithFirstList(t *testing.T, c *client.Client, p client.Paths, now func() time.Time) *pick.Model {
 	t.Helper()
-	out, stop := runFeed(t, c, p, detachedKick, nil)
+	out, stop := runFeed(t, c, p, client.KickDetached, nil)
 	m, _ := newPicker(false, now, out)
 	f := feedWhere(t, out, "the first list", hasList)
 	stop()
@@ -438,7 +438,7 @@ func TestPickerWatchesThroughWispd(t *testing.T) {
 	}
 	want, _ := json.Marshal(view.Assemble(f, at))
 
-	out, _ := runFeed(t, client.New(w.Socket, client.WithKind("picker")), w.Paths, detachedKick, nil)
+	out, _ := runFeed(t, client.New(w.Socket, client.WithKind("picker")), w.Paths, client.KickDetached, nil)
 	first := feedWhere(t, out, "the first list", hasList)
 	if got, _ := json.Marshal(first.List.Items); string(got) != string(want) {
 		t.Errorf("the picker's first list is\n%s\nwant\n%s", got, want)
@@ -633,7 +633,7 @@ func TestPickerShowsWispdDownAndKeepsItsRows(t *testing.T) {
 	w.Stop(t)
 	clock := newFeedClock()
 	start := clock.Now()
-	out, _ := runFeed(t, c, w.Paths, detachedKick, clock)
+	out, _ := runFeed(t, c, w.Paths, client.KickDetached, clock)
 	var problem pick.Feed
 	for {
 		clock.waitSleeping(t, 1) // the attempt failed
@@ -709,7 +709,7 @@ func TestThePickerRidesAWispdRestart(t *testing.T) {
 	}
 
 	clock := newFeedClock()
-	out, _ := runFeed(t, c, p, detachedKick, clock)
+	out, _ := runFeed(t, c, p, client.KickDetached, clock)
 	m, _ := newPicker(false, time.Now, out)
 	m.Update(tea.WindowSizeMsg{Width: 120, Height: 30})
 	m.Update(feedWhere(t, out, "the first list", hasList))
@@ -926,7 +926,7 @@ func TestAStartOverReconnectsAtOnce(t *testing.T) {
 func TestABadConfigReachesThePicker(t *testing.T) {
 	home := t.TempDir()
 	w := testkit.DaemonIn(t, home)
-	out, _ := runFeed(t, client.New(w.Socket, client.WithKind("picker")), w.Paths, detachedKick, nil)
+	out, _ := runFeed(t, client.New(w.Socket, client.WithKind("picker")), w.Paths, client.KickDetached, nil)
 	if f := feedWhere(t, out, "the first list", hasList); f.List.Config != "" {
 		t.Fatalf("the first list's config error is %q, want none", f.List.Config)
 	}

@@ -100,7 +100,7 @@ func resumeTask(ctx context.Context, c *client.Client, in wire.ResumeTask, sigs 
 		if werr != nil {
 			return got, false, werr
 		}
-		x, err := c.Run(ctx, readBudget, started.ID)
+		x, err := c.Run(ctx, client.ReadBudget, started.ID)
 		if err != nil {
 			return got, false, client.FromWire(err)
 		}
@@ -121,7 +121,7 @@ func resumeTask(ctx context.Context, c *client.Client, in wire.ResumeTask, sigs 
 // ended it, cancelled or failed, saying so. A holder that parks again,
 // or ends any other way, is the resume's error, with its own reason.
 func goOnAfter(ctx context.Context, c *client.Client, started wire.Started, werr error) error {
-	x, err := c.Run(ctx, readBudget, started.ID)
+	x, err := c.Run(ctx, client.ReadBudget, started.ID)
 	switch {
 	case err != nil:
 		return client.FromWire(err)
@@ -159,7 +159,7 @@ func resumeAll(ctx context.Context, c *client.Client, sigs <-chan os.Signal, noA
 	}()
 
 	var plan wire.RestorePlan
-	err := c.Do(ctx, readBudget, http.MethodGet, wire.PathRestore, nil, &plan)
+	err := c.Do(ctx, client.ReadBudget, http.MethodGet, wire.PathRestore, nil, &plan)
 	sayLines(err, plan.Lines)
 	if err != nil {
 		return client.FromWire(err)

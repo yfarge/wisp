@@ -9,7 +9,7 @@ allow:
   apps/hooks: [wire, client, common/*]
   apps/picker: [wire, client, common/*]
   wire: [common/*]
-  client: [wire, common/*]
+  client: [wire, common/*, gateway/launchd, gateway/process]
   # The tests' kit: the sandbox and the test wispd. Only test files import
   # it (lint's "testkit is for tests"), so any unit's tests may.
   testkit: [client, wire, gateway/*, common/*]

@@ -1,4 +1,4 @@
-package command
+package client_test
 
 import (
 	"context"
@@ -19,7 +19,6 @@ import (
 	"wisp/lib/gateway/launchd"
 	"wisp/lib/gateway/launchd/launchdtest"
 	"wisp/lib/gateway/process"
-	"wisp/lib/testkit"
 	"wisp/lib/wire"
 )
 
@@ -46,19 +45,38 @@ func (k *kicks) count() int {
 // testSelf is the wisp these tests' commands are.
 const testSelf = "/opt/wisp/bin/wisp"
 
-// testReach is reach for a wispd in p, with kick and restart counted, and
+// testReach is Reach for a wispd in p, with kick and restart counted, and
 // launchd running testSelf.
-func testReach(p client.Paths, kick, restart *kicks) reach {
-	return reach{
-		paths: p,
-		launch: client.Launcher{
+func testReach(p client.Paths, kick, restart *kicks) client.Reach {
+	return client.Reach{
+		Paths: p,
+		Launcher: client.Launcher{
 			Kick:    kick.kick,
 			Restart: restart.kick,
 			Program: func() (string, error) { return testSelf, nil },
 			Self:    testSelf,
 		},
-		wait: 200 * time.Millisecond,
+		Wait: 200 * time.Millisecond,
 	}
+}
+
+// daemonState returns an XDG_STATE_HOME of the test's own and the paths
+// wispd keeps in it, as testkit.DaemonState does: client's tests can't
+// import testkit, which imports client. When t.TempDir() is too deep for
+// the socket path, it uses a short folder under /tmp, removed when the
+// test ends.
+func daemonState(t *testing.T) (state string, p client.Paths) {
+	t.Helper()
+	state = t.TempDir()
+	if p = client.PathsIn(filepath.Join(state, "wisp")); p.Check() == nil {
+		return state, p
+	}
+	dir, err := os.MkdirTemp("/tmp", "wd-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	return dir, client.PathsIn(filepath.Join(dir, "wisp"))
 }
 
 // oldWispd answers version with build old, and counts POST /v1/restart,
@@ -96,14 +114,25 @@ func (o *oldWispd) restarted() int {
 }
 
 // reachThroughFakeLaunchd is testReach, but what launchd runs comes from the
-// fake launchctl's print, as daemon reads it.
-func reachThroughFakeLaunchd(t *testing.T, p client.Paths, kick, restart *kicks, program string) (reach, *launchdtest.Fake) {
+// fake launchctl's print, as DefaultReach reads it.
+func reachThroughFakeLaunchd(t *testing.T, p client.Paths, kick, restart *kicks, program string) (client.Reach, *launchdtest.Fake) {
 	t.Helper()
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	f := launchdtest.NewFake(t)
 	f.Answer("print", loadedPrint(program, 99), 0)
+	def, err := client.DefaultReach()
+	if err != nil {
+		t.Fatal(err)
+	}
 	r := testReach(p, kick, restart)
-	r.launch.Program = launchdProgram(os.Getuid())
+	r.Launcher.Program = def.Launcher.Program
 	return r, f
+}
+
+// loadedPrint is launchctl print's output for a loaded agent running program.
+func loadedPrint(program string, pid int) string {
+	return fmt.Sprintf("gui/501/dev.wisp.daemon = {\n\tstate = running\n\tprogram = %s\n\tpid = %d\n\tlast exit code = (never exited)\n}\n", program, pid)
 }
 
 // A wispd of another build that launchd runs from another wisp would come
@@ -114,7 +143,7 @@ func TestDaemonOfAnotherBuildRunFromAnotherWispFailsAtOnce(t *testing.T) {
 	var kick, restart kicks
 	r, f := reachThroughFakeLaunchd(t, p, &kick, &restart, "/elsewhere/wisp")
 
-	_, err := r.daemon(context.Background())
+	_, err := r.Daemon(context.Background())
 	skew := &client.SkewError{ClientBuild: wire.ThisBuild(), DaemonBuild: "old", ClientAPI: wire.API, DaemonMinAPI: wire.MinAPI, DaemonAPI: wire.API}
 	want := skew.Summary() + "; " + client.SkewAdvice("/elsewhere/wisp", testSelf)
 	if errs.CodeOf(err) != errs.Internal || err == nil || err.Error() != want {
@@ -132,7 +161,7 @@ func TestDaemonOfAnotherBuildRunFromThisWispIsRestarted(t *testing.T) {
 	var kick, restart kicks
 	r, _ := reachThroughFakeLaunchd(t, p, &kick, &restart, testSelf)
 
-	if _, err := r.daemon(context.Background()); err != nil {
+	if _, err := r.Daemon(context.Background()); err != nil {
 		t.Fatalf("daemon = %v, want the restarted wispd", err)
 	}
 	if old.restarted() != 1 {
@@ -146,7 +175,7 @@ func TestDaemonStillOnAnotherBuildAfterTheRestartSaysSo(t *testing.T) {
 	old := &oldWispd{build: "old"}
 	p := clienttest.Stub(t, old)
 	var kick, restart kicks
-	_, err := testReach(p, &kick, &restart).daemon(context.Background())
+	_, err := testReach(p, &kick, &restart).Daemon(context.Background())
 	skew := &client.SkewError{ClientBuild: wire.ThisBuild(), DaemonBuild: "old", ClientAPI: wire.API, DaemonMinAPI: wire.MinAPI, DaemonAPI: wire.API}
 	want := skew.Summary() + "; " + client.SkewAdvice(testSelf, testSelf)
 	if errs.CodeOf(err) != errs.Internal || err == nil || err.Error() != want {
@@ -157,26 +186,8 @@ func TestDaemonStillOnAnotherBuildAfterTheRestartSaysSo(t *testing.T) {
 	}
 }
 
-// The test binary and the wisp it builds both report build devel (R1), so
-// a command run by a test finds the test's wispd already on its build.
-func TestTheTestBuildAndTheBuiltWispdSeeNoSkew(t *testing.T) {
-	testkit.Wisp(t) // before HOME moves: go build keeps its caches under HOME
-	home := t.TempDir()
-	state, p := testkit.DaemonState(t)
-	testkit.StartDaemon(t, testkit.WispdEnv(home, state))
-	testkit.WaitHealthy(t, p.Socket)
-
-	var kick, restart kicks
-	if _, err := testReach(p, &kick, &restart).daemon(context.Background()); err != nil {
-		t.Fatalf("daemon = %v, want the test's wispd", err)
-	}
-	if kick.count() != 0 || restart.count() != 0 {
-		t.Errorf("kicks %d, restarts %d; want none: the builds differ", kick.count(), restart.count())
-	}
-}
-
 func TestDaemonDownFailsWithTheLogTail(t *testing.T) {
-	_, p := testkit.DaemonState(t)
+	_, p := daemonState(t)
 	if err := os.MkdirAll(filepath.Dir(p.Log), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -189,7 +200,7 @@ func TestDaemonDownFailsWithTheLogTail(t *testing.T) {
 	}
 
 	var kick, restart kicks
-	_, err := testReach(p, &kick, &restart).daemon(context.Background())
+	_, err := testReach(p, &kick, &restart).Daemon(context.Background())
 	if errs.CodeOf(err) != errs.Internal || !errors.Is(err, client.ErrUnavailable) {
 		t.Fatalf("err = %v (code %q), want internal and unavailable", err, errs.CodeOf(err))
 	}
@@ -217,12 +228,16 @@ func TestDaemonDownFailsWithTheLogTail(t *testing.T) {
 
 func TestDaemonNotInstalledSaysInstallHooks(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
-	state, _ := testkit.DaemonState(t)
+	state, _ := daemonState(t)
 	t.Setenv("XDG_STATE_HOME", state)
 	f := launchdtest.NewFake(t)
 	f.Answer("kickstart", "Could not find service \"dev.wisp.daemon\" in domain for user gui: 501\n", 113)
 
-	_, err := daemon(context.Background())
+	r, err := client.DefaultReach()
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = r.Daemon(context.Background())
 	if errs.CodeOf(err) != errs.Internal || err.Error() != "wispd isn't installed: wisp install-hooks installs it" {
 		t.Fatalf("err = %q (code %q)", err, errs.CodeOf(err))
 	}
@@ -235,28 +250,26 @@ func TestDaemonNotInstalledSaysInstallHooks(t *testing.T) {
 }
 
 func TestDaemonWithoutLaunchctlSaysStartIt(t *testing.T) {
-	_, p := testkit.DaemonState(t)
+	_, p := daemonState(t)
 	var restart kicks
 	kick := kicks{err: launchd.ErrNoLaunchctl}
-	_, err := testReach(p, &kick, &restart).daemon(context.Background())
+	_, err := testReach(p, &kick, &restart).Daemon(context.Background())
 	if errs.CodeOf(err) != errs.Internal || err.Error() != "wispd isn't running: start it with wisp _daemon" {
 		t.Fatalf("err = %q (code %q)", err, errs.CodeOf(err))
 	}
 }
 
 func TestKickQuietlyKicksOncePerTwoSeconds(t *testing.T) {
-	t.Setenv("HOME", t.TempDir()) // a failure logs to hook.log, which must be the test's
-	state, p := testkit.DaemonState(t)
-	t.Setenv("XDG_STATE_HOME", state)
+	_, p := daemonState(t) // a failure logs to hook.log in p, the test's
 	var k kicks
 	t0 := time.Date(2026, 12, 12, 9, 0, 0, 0, time.UTC)
 	for _, at := range []time.Duration{0, 50 * time.Millisecond, 100 * time.Millisecond} {
-		kickQuietly(p, k.kick, t0.Add(at))
+		client.KickQuietly(p, k.kick, t0.Add(at))
 	}
 	if k.count() != 1 {
 		t.Fatalf("three calls in 100 ms kicked %d times, want 1", k.count())
 	}
-	kickQuietly(p, k.kick, t0.Add(2*time.Second))
+	client.KickQuietly(p, k.kick, t0.Add(2*time.Second))
 	if k.count() != 2 {
 		t.Fatalf("a call 2 s on kicked %d times in all, want 2", k.count())
 	}
@@ -266,12 +279,10 @@ func TestKickQuietlyKicksOncePerTwoSeconds(t *testing.T) {
 }
 
 func TestKickQuietlyLogsItsErrorToHookLog(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
-	state, p := testkit.DaemonState(t)
-	t.Setenv("XDG_STATE_HOME", state)
+	_, p := daemonState(t)
 	k := kicks{err: errors.New("launchctl broke")}
-	kickQuietly(p, k.kick, time.Now())
-	b, err := os.ReadFile(hookLog())
+	client.KickQuietly(p, k.kick, time.Now())
+	b, err := os.ReadFile(p.LogFile("hook.log"))
 	if err != nil || !strings.Contains(string(b), "launchctl broke") {
 		t.Fatalf("hook.log = %q (%v), want the kick's error", b, err)
 	}
@@ -279,7 +290,7 @@ func TestKickQuietlyLogsItsErrorToHookLog(t *testing.T) {
 
 func TestDetachedKickRunsLaunchctlKickstart(t *testing.T) {
 	f := launchdtest.NewFake(t)
-	if err := detachedKick(); err != nil {
+	if err := client.KickDetached(); err != nil {
 		t.Fatal(err)
 	}
 	f.WaitCalls(1)
@@ -296,10 +307,15 @@ func TestThisWispIsReadAtStartAndNotReplacedWhileItStays(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !selfReadAtStart || selfAtStart != id {
-		t.Errorf("selfAtStart = %+v (read %v), want %+v", selfAtStart, selfReadAtStart, id)
+	if atStart, read := client.SelfAtStart(); !read || atStart != id {
+		t.Errorf("selfAtStart = %+v (read %v), want %+v", atStart, read, id)
 	}
-	if selfReplaced() {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	r, err := client.DefaultReach()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.Launcher.Replaced() {
 		t.Error("selfReplaced with the executable as it started")
 	}
 }

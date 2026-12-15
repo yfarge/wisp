@@ -40,7 +40,7 @@ func RunInfo(args []string) error {
 	if len(args) == 1 {
 		name = args[0]
 	}
-	got, err := c.Task(ctx, readBudget, name)
+	got, err := c.Task(ctx, client.ReadBudget, name)
 	if err != nil {
 		return client.FromWire(err)
 	}

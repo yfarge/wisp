@@ -96,12 +96,12 @@ func thisBuild(pid int) wire.Version {
 	return wire.Version{Build: wire.ThisBuild(), API: wire.API, MinAPI: wire.MinAPI, PID: pid}
 }
 
-// reach is defaultReach with a wait of 200 ms, so a wispd that never answers
-// fails a test quickly.
-func (f *daemonFixture) reach() (reach, error) {
-	r, err := defaultReach()
-	r.launch.Self = f.self
-	r.wait = 200 * time.Millisecond
+// reach is client.DefaultReach with a wait of 200 ms, so a wispd that
+// never answers fails a test quickly.
+func (f *daemonFixture) reach() (client.Reach, error) {
+	r, err := client.DefaultReach()
+	r.Launcher.Self = f.self
+	r.Wait = 200 * time.Millisecond
 	return r, err
 }
 
