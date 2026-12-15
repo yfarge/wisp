@@ -17,6 +17,15 @@ import (
 
 const keepBackups = 7
 
+// backupTemp is the pattern of the file Backup writes its copy to, and
+// staleBackupTemp how old one is before a later Backup removes it: one
+// that old was left by a backup cut short (wispd stopped during VACUUM
+// INTO), not one another backup is still writing.
+const (
+	backupTemp      = ".wisp-backup-*.db"
+	staleBackupTemp = time.Hour
+)
+
 // BackupDir is the backups folder beside the database.
 func BackupDir(dbPath string) string { return filepath.Join(filepath.Dir(dbPath), "backups") }
 
@@ -27,11 +36,15 @@ func backupName(t time.Time) string { return "wisp-" + t.Format("2006-01-02") + 
 func beforeName(id int) string { return fmt.Sprintf("wisp-before-%d.db", id) }
 
 // Backup writes today's copy of the database with VACUUM INTO, unless one
-// exists already, and keeps only the newest seven. It returns the path it
-// wrote, or "" when today's backup was already there.
+// exists already, and keeps only the newest seven. It first removes the
+// temp files of backups cut short over an hour ago (removeStaleTemps). It
+// returns the path it wrote, or "" when today's backup was already there.
 func (s *Store) Backup(now time.Time) (string, error) {
 	dir := BackupDir(s.Path)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", err
+	}
+	if err := removeStaleTemps(dir, time.Now()); err != nil {
 		return "", err
 	}
 	target := filepath.Join(dir, backupName(now))
@@ -41,7 +54,7 @@ func (s *Store) Backup(now time.Time) (string, error) {
 	// VACUUM INTO writes a clean, consistent copy while others keep writing.
 	// It writes to a file of its own, linked into place once whole: two
 	// commands started together would otherwise both write target.
-	tmp, err := os.CreateTemp(dir, ".wisp-backup-*.db") // empty, as VACUUM INTO allows
+	tmp, err := os.CreateTemp(dir, backupTemp) // empty, as VACUUM INTO allows
 	if err != nil {
 		return "", err
 	}
@@ -59,6 +72,26 @@ func (s *Store) Backup(now time.Time) (string, error) {
 		return "", fmt.Errorf("backup to %s: %w", target, err)
 	}
 	return target, prune(dir)
+}
+
+// removeStaleTemps removes each file in dir named as Backup's temp file
+// (backupTemp) and last written over staleBackupTemp before now. It
+// removes nothing else: no folder, and no other file however old.
+func removeStaleTemps(dir string, now time.Time) error {
+	paths, err := filepath.Glob(filepath.Join(dir, backupTemp))
+	if err != nil {
+		return err
+	}
+	for _, p := range paths {
+		fi, err := os.Lstat(p)
+		if err != nil || !fi.Mode().IsRegular() || now.Sub(fi.ModTime()) <= staleBackupTemp {
+			continue // gone meanwhile, not a plain file, or perhaps still being written
+		}
+		if err := os.Remove(p); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("removing the stale backup temp file %s: %w", p, err)
+		}
+	}
+	return nil
 }
 
 // Backups lists the backups of the database at dbPath, daily ones and

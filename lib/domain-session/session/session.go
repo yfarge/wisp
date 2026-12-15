@@ -101,8 +101,11 @@ func FindTagged(key qid.Qid) (string, error) { return tmux.FindSessionWithID(str
 // Running is every running tmux session's windows in order, by session
 // name: one tmux call. No server running gives an empty map and no error.
 // Output where no window parses is an error.
-func Running() (map[string][]RunningWindow, error) {
-	out, err := tmux.ListAllWindows("#{session_name}\t#{window_id}\t#{window_index}\t#{window_name}")
+func Running() (map[string][]RunningWindow, error) { return RunningContext(context.Background()) }
+
+// RunningContext is Running, killing tmux once ctx ends.
+func RunningContext(ctx context.Context) (map[string][]RunningWindow, error) {
+	out, err := tmux.ListAllWindowsContext(ctx, "#{session_name}\t#{window_id}\t#{window_index}\t#{window_name}")
 	if errors.Is(err, tmux.ErrNoServer) {
 		return map[string][]RunningWindow{}, nil
 	}

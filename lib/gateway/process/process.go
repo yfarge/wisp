@@ -16,15 +16,35 @@ import (
 )
 
 // TableWithArgs is every process's pid, parent pid, state and arguments.
-func TableWithArgs() ([]byte, error) {
-	return exec.Command("ps", "-A", "-o", "pid=,ppid=,stat=,args=").Output()
+func TableWithArgs() ([]byte, error) { return TableWithArgsContext(context.Background()) }
+
+// TableWithArgsContext is TableWithArgs, killing ps once ctx ends.
+func TableWithArgsContext(ctx context.Context) ([]byte, error) {
+	return psContext(ctx, "-A", "-o", "pid=,ppid=,stat=,args=").Output()
 }
 
 // StartTimes is the pid and start time of each pid, in UTC and the C locale,
 // so the text doesn't change with the time zone or language. pids are
 // decimal strings.
-func StartTimes(pids []string) ([]byte, error) {
-	return psUTC("-o", "pid=,lstart=", "-p", strings.Join(pids, ",")).Output()
+func StartTimes(pids []string) ([]byte, error) { return StartTimesContext(context.Background(), pids) }
+
+// StartTimesContext is StartTimes, killing ps once ctx ends.
+func StartTimesContext(ctx context.Context, pids []string) ([]byte, error) {
+	cmd := psContext(ctx, "-o", "pid=,lstart=", "-p", strings.Join(pids, ","))
+	cmd.Env = append(os.Environ(), "TZ=UTC", "LC_ALL=C")
+	return cmd.Output()
+}
+
+// psKillWait is how long a ps that psContext killed may keep its output
+// open before Wait gives up on it.
+const psKillWait = time.Second
+
+// psContext is ps with args, killed (SIGKILL) once ctx ends, so a hung ps
+// neither holds its caller nor outlives wispd.
+func psContext(ctx context.Context, args ...string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, "ps", args...)
+	cmd.WaitDelay = psKillWait
+	return cmd
 }
 
 // psUTC is ps with args, in UTC and the C locale.

@@ -726,3 +726,66 @@ func TestOpeningAt17BacksUpBefore18(t *testing.T) {
 		t.Error("the backup has pending_notification, want the database as it was at 17")
 	}
 }
+
+// A backup cut short (wispd stopped during VACUUM INTO) leaves its temp
+// file. Each backup first removes a .wisp-backup-* temp file over an hour
+// old, and nothing else: not a newer one, which another backup may still
+// be writing, nor a folder, nor any other file however old.
+func TestBackupRemovesStaleTempFiles(t *testing.T) {
+	st, err := Open(testPath(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	dir := BackupDir(st.Path)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	old := time.Now().Add(-2 * time.Hour)
+	put := func(name string, at time.Time) string {
+		t.Helper()
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(path, at, at); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	stale := put(".wisp-backup-123.db", old)
+	fresh := put(".wisp-backup-456.db", time.Now().Add(-10*time.Minute))
+	keep := []string{
+		fresh,
+		put(".wisp-backup-789.txt", old),
+		put("wisp-before-3.db.111.tmp", old),
+		put("notes.db", old),
+	}
+	folder := filepath.Join(dir, ".wisp-backup-folder.db")
+	if err := os.Mkdir(folder, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(folder, old, old); err != nil {
+		t.Fatal(err)
+	}
+	keep = append(keep, folder)
+
+	// Today's backup is there already: the stale file goes all the same.
+	if _, err := st.Backup(day(7)); err != nil {
+		t.Fatal(err)
+	}
+	stale2 := put(".wisp-backup-124.db", old)
+	if _, err := st.Backup(day(7)); err != nil {
+		t.Fatal(err)
+	}
+	for _, gone := range []string{stale, stale2} {
+		if _, err := os.Stat(gone); !os.IsNotExist(err) {
+			t.Errorf("%s is still there, want it removed", filepath.Base(gone))
+		}
+	}
+	for _, p := range keep {
+		if _, err := os.Stat(p); err != nil {
+			t.Errorf("%s: %v, want it kept", filepath.Base(p), err)
+		}
+	}
+}

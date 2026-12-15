@@ -92,3 +92,14 @@ func TestTheDailyBackupIsTakenOncePerDay(t *testing.T) {
 		t.Errorf("logged %d backups taken, want one a day: %q", took, l.all())
 	}
 }
+
+// As wispd stops, the backup in flight is waited for 10 s: VACUUM INTO
+// takes no context, and a big database takes a while to copy.
+func TestWispdWaitsTenSecondsForTheBackup(t *testing.T) {
+	if BackupStopWait != 10*time.Second {
+		t.Errorf("BackupStopWait = %v, want 10s", BackupStopWait)
+	}
+	if c := (&Backup{}).Chore(); c.StopWait != BackupStopWait {
+		t.Errorf("the backup chore's StopWait = %v, want BackupStopWait", c.StopWait)
+	}
+}

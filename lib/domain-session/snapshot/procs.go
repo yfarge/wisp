@@ -1,6 +1,7 @@
 package snapshot
 
 import (
+	"context"
 	"errors"
 	"strconv"
 	"strings"
@@ -10,8 +11,11 @@ import (
 )
 
 // Procs lists every process with its parent, state and arguments, from ps.
-func Procs() ([]Proc, error) {
-	out, err := process.TableWithArgs()
+func Procs() ([]Proc, error) { return ProcsContext(context.Background()) }
+
+// ProcsContext is Procs, killing ps once ctx ends.
+func ProcsContext(ctx context.Context) ([]Proc, error) {
+	out, err := process.TableWithArgsContext(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -50,7 +54,11 @@ func Parents(procs []Proc) map[int]int {
 // a reused pid isn't mistaken for the agent that had it, and a change of
 // time zone or language doesn't make every agent look like another
 // process. A process ps doesn't list has none.
-func StartTimes(pids []int) map[int]string {
+func StartTimes(pids []int) map[int]string { return StartTimesContext(context.Background(), pids) }
+
+// StartTimesContext is StartTimes, killing ps once ctx ends: then no
+// process has a start time.
+func StartTimesContext(ctx context.Context, pids []int) map[int]string {
 	m := map[int]string{}
 	if len(pids) == 0 {
 		return m
@@ -59,7 +67,7 @@ func StartTimes(pids []int) map[int]string {
 	for i, p := range pids {
 		ids[i] = strconv.Itoa(p)
 	}
-	out, _ := process.StartTimes(ids)
+	out, _ := process.StartTimesContext(ctx, ids)
 	for _, line := range strings.Split(string(out), "\n") {
 		f := strings.Fields(line)
 		if len(f) < 2 {

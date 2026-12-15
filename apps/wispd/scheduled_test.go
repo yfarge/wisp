@@ -28,7 +28,7 @@ func TestEachChoreRunsOnItsOwnTimerUnlessManual(t *testing.T) {
 		{Name: "notify", AtStart: true, Run: nothing},
 		{Name: "events", AtStart: true, Run: nothing},
 		{Name: "backup", AtStart: true, Run: nothing},
-		chores.Snapshot(func() {}),
+		chores.Snapshot(func(context.Context) {}),
 	}
 	opts := Options{StatusEvery: 5 * time.Second, NotifyEvery: 0, EventsEvery: time.Hour, BackupEvery: time.Hour}
 	type timer struct {
