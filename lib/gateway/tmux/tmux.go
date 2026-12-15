@@ -2,6 +2,7 @@
 package tmux
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -11,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
 
 	"wisp/lib/common/actor"
 	"wisp/lib/common/qid"
@@ -27,9 +29,27 @@ import (
 // in wisp splits on tabs. attachArgv doesn't pass it: there tmux draws on
 // your terminal, which may not take UTF-8.
 func command(args ...string) *exec.Cmd {
-	cmd := exec.Command("tmux", append(append([]string{"-u"}, socketArgs()...), args...)...)
+	cmd := exec.Command("tmux", tmuxArgs(args)...)
 	cmd.Env = withoutAgent(os.Environ())
 	return cmd
+}
+
+// killWait is how long a tmux that commandContext killed may keep its
+// output open before Wait gives up on it.
+const killWait = time.Second
+
+// commandContext is command, killed (SIGKILL) once ctx ends, so a hung
+// tmux neither holds its caller nor outlives wispd.
+func commandContext(ctx context.Context, args ...string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, "tmux", tmuxArgs(args)...)
+	cmd.Env = withoutAgent(os.Environ())
+	cmd.WaitDelay = killWait
+	return cmd
+}
+
+// tmuxArgs are args after -u and the socket's flags.
+func tmuxArgs(args []string) []string {
+	return append(append([]string{"-u"}, socketArgs()...), args...)
 }
 
 // socketVars are the variables that say which tmux server a tmux command
@@ -391,8 +411,11 @@ func Unavailable(err error) bool {
 
 // ListPanes lists every pane on the server. Its error wraps ErrNoServer
 // when no server runs, and exec.ErrNotFound when there's no tmux binary.
-func ListPanes() ([]Pane, error) {
-	out, err := ListAllPanes(paneFormat)
+func ListPanes() ([]Pane, error) { return ListPanesContext(context.Background()) }
+
+// ListPanesContext is ListPanes, killing tmux once ctx ends.
+func ListPanesContext(ctx context.Context) ([]Pane, error) {
+	out, err := ListAllPanesContext(ctx, paneFormat)
 	if err != nil {
 		if noServer(err) {
 			return nil, fmt.Errorf("tmux list-panes: %w", ErrNoServer)
@@ -434,8 +457,11 @@ func ReadPane(target string) (Pane, error) {
 
 // FocusedSessions are the sessions a client shows while its terminal has
 // focus (tmux knows with focus-events on).
-func FocusedSessions() map[string]bool {
-	out, err := command("list-clients", "-F", "#{client_session}\t#{client_flags}").Output()
+func FocusedSessions() map[string]bool { return FocusedSessionsContext(context.Background()) }
+
+// FocusedSessionsContext is FocusedSessions, killing tmux once ctx ends.
+func FocusedSessionsContext(ctx context.Context) map[string]bool {
+	out, err := commandContext(ctx, "list-clients", "-F", "#{client_session}\t#{client_flags}").Output()
 	m := map[string]bool{}
 	if err != nil {
 		return m
@@ -451,7 +477,12 @@ func FocusedSessions() map[string]bool {
 
 // SetPaneOption sets a user option on a pane.
 func SetPaneOption(pane, key, value string) error {
-	out, err := command("set-option", "-p", "-t", pane, key, value).CombinedOutput()
+	return SetPaneOptionContext(context.Background(), pane, key, value)
+}
+
+// SetPaneOptionContext is SetPaneOption, killing tmux once ctx ends.
+func SetPaneOptionContext(ctx context.Context, pane, key, value string) error {
+	out, err := commandContext(ctx, "set-option", "-p", "-t", pane, key, value).CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("tmux set-option %s on %s: %v: %s", key, pane, err, strings.TrimSpace(string(out)))
 	}
@@ -462,11 +493,16 @@ func SetPaneOption(pane, key, value string) error {
 // the value it holds. tmux runs one command at a time, so when two callers
 // race, both get the first one's value.
 func ClaimPaneOption(pane, key, value string) (string, error) {
-	out, err := command("set-option", "-p", "-o", "-t", pane, key, value).CombinedOutput()
+	return ClaimPaneOptionContext(context.Background(), pane, key, value)
+}
+
+// ClaimPaneOptionContext is ClaimPaneOption, killing tmux once ctx ends.
+func ClaimPaneOptionContext(ctx context.Context, pane, key, value string) (string, error) {
+	out, err := commandContext(ctx, "set-option", "-p", "-o", "-t", pane, key, value).CombinedOutput()
 	if err != nil && !strings.Contains(string(out), "already set") {
 		return "", fmt.Errorf("tmux set-option %s on %s: %v: %s", key, pane, err, strings.TrimSpace(string(out)))
 	}
-	got, err := output("display-message", "-p", "-t", pane, "#{"+key+"}")
+	got, err := outputContext(ctx, "display-message", "-p", "-t", pane, "#{"+key+"}")
 	if err == nil && got == "" {
 		err = fmt.Errorf("tmux: %s on %s is empty after setting it", key, pane)
 	}
@@ -475,11 +511,16 @@ func ClaimPaneOption(pane, key, value string) (string, error) {
 
 // SetWindowOption sets a user option on a window; "" unsets it.
 func SetWindowOption(window, key, value string) error {
+	return SetWindowOptionContext(context.Background(), window, key, value)
+}
+
+// SetWindowOptionContext is SetWindowOption, killing tmux once ctx ends.
+func SetWindowOptionContext(ctx context.Context, window, key, value string) error {
 	args := []string{"set-option", "-w", "-t", window, key, value}
 	if value == "" {
 		args = []string{"set-option", "-w", "-u", "-t", window, key}
 	}
-	out, err := command(args...).CombinedOutput()
+	out, err := commandContext(ctx, args...).CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("tmux set-option %s on %s: %v: %s", key, window, err, strings.TrimSpace(string(out)))
 	}
@@ -498,6 +539,12 @@ func run(args ...string) error {
 // output runs a tmux command and returns what it printed.
 func output(args ...string) (string, error) {
 	out, err := command(args...).Output()
+	return strings.TrimRight(string(out), "\n"), err
+}
+
+// outputContext is output, killing tmux once ctx ends.
+func outputContext(ctx context.Context, args ...string) (string, error) {
+	out, err := commandContext(ctx, args...).Output()
 	return strings.TrimRight(string(out), "\n"), err
 }
 
@@ -538,11 +585,16 @@ func EnvArgs(env map[string]string) []string {
 // DisplayMessage prints format for a target ("" for the current client's),
 // as display-message -p does.
 func DisplayMessage(target, format string) (string, error) {
+	return DisplayMessageContext(context.Background(), target, format)
+}
+
+// DisplayMessageContext is DisplayMessage, killing tmux once ctx ends.
+func DisplayMessageContext(ctx context.Context, target, format string) (string, error) {
 	args := []string{"display-message", "-p"}
 	if target != "" {
 		args = append(args, "-t", target)
 	}
-	return output(append(args, format)...)
+	return outputContext(ctx, append(args, format)...)
 }
 
 // ShowMessage shows text in the status line for a moment, as display-message
@@ -564,7 +616,12 @@ func ListWindows(session, format string) (string, error) {
 // ListAllWindows prints format for each window on the server. Its error
 // wraps ErrNoServer when no server runs.
 func ListAllWindows(format string) (string, error) {
-	out, err := output("list-windows", "-a", "-F", format)
+	return ListAllWindowsContext(context.Background(), format)
+}
+
+// ListAllWindowsContext is ListAllWindows, killing tmux once ctx ends.
+func ListAllWindowsContext(ctx context.Context, format string) (string, error) {
+	out, err := outputContext(ctx, "list-windows", "-a", "-F", format)
 	if noServer(err) {
 		return "", fmt.Errorf("tmux list-windows: %w", ErrNoServer)
 	}
@@ -576,7 +633,12 @@ func ListAllWindows(format string) (string, error) {
 
 // ListAllPanes prints format for each pane on the server.
 func ListAllPanes(format string) (string, error) {
-	return output("list-panes", "-a", "-F", format)
+	return ListAllPanesContext(context.Background(), format)
+}
+
+// ListAllPanesContext is ListAllPanes, killing tmux once ctx ends.
+func ListAllPanesContext(ctx context.Context, format string) (string, error) {
+	return outputContext(ctx, "list-panes", "-a", "-F", format)
 }
 
 // ListSessionPanes prints format for each pane of a session, in all its windows.

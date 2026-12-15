@@ -1,6 +1,7 @@
 package snapshot
 
 import (
+	"context"
 	"strconv"
 	"strings"
 	"time"
@@ -33,11 +34,17 @@ type Capturer struct {
 // table, for each pane's foreground command. With no tmux server running,
 // the last snapshots stand.
 func (c Capturer) Capture(st *sqlite.Store, procs []Proc) {
-	server, err := tmux.DisplayMessage("", "#{start_time}")
+	c.CaptureContext(context.Background(), st, procs)
+}
+
+// CaptureContext is Capture, killing its tmux reads once ctx ends: then
+// the last snapshots stand. Resolve and Register take no ctx.
+func (c Capturer) CaptureContext(ctx context.Context, st *sqlite.Store, procs []Proc) {
+	server, err := tmux.DisplayMessageContext(ctx, "", "#{start_time}")
 	if err != nil || server == "" {
 		return // tmux isn't running: the last snapshot stands
 	}
-	out, err := tmux.ListAllPanes(captureFormat)
+	out, err := tmux.ListAllPanesContext(ctx, captureFormat)
 	if err != nil {
 		return
 	}
