@@ -28,7 +28,7 @@ func linkEveryTaskSkills(ctx context.Context, r client.Reach) {
 		for _, line := range t.Warnings {
 			fmt.Fprintln(os.Stderr, line)
 		}
-		if t.Linked > 0 {
+		if t.Changed {
 			fmt.Printf("wisp: linked %d %s in %s\n", t.Linked, plural(t.Linked, "skill", "skills"), t.Name)
 		}
 	}

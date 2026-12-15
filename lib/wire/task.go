@@ -223,10 +223,11 @@ type SkillsLinked struct {
 }
 
 // LinkedSkills is one task's part of SkillsLinked. Linked is the skill
-// links the task holds, when a link changed, else 0, for a task that only
-// has Warnings.
+// links the task holds afterwards, and Changed says a link was made,
+// pointed elsewhere or removed (a task that only has Warnings isn't).
 type LinkedSkills struct {
 	Name     string   `json:"name"`
 	Linked   int      `json:"linked"`
+	Changed  bool     `json:"changed,omitempty"`
 	Warnings []string `json:"warnings,omitempty"` // what LinkSkills wrote for this task, a line each
 }

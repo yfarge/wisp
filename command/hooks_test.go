@@ -579,8 +579,10 @@ func TestInstallHooksSaysWhichTasksGotSkills(t *testing.T) {
 	tasks := filepath.Join(f.home, "tasks")
 	f.serveUpgradeLinking(t, wire.ConfigReport{TasksDir: tasks}, func(w http.ResponseWriter) {
 		_ = json.NewEncoder(w).Encode(wire.SkillsLinked{Tasks: []wire.LinkedSkills{
-			{Name: "feat-x", Linked: 1, Warnings: []string{"wisp: skill psql in frontend isn't linked: backend has one by that name"}},
-			{Name: "other", Linked: 2},
+			{Name: "feat-x", Linked: 1, Changed: true, Warnings: []string{"wisp: skill psql in frontend isn't linked: backend has one by that name"}},
+			{Name: "other", Linked: 2, Changed: true},
+			{Name: "gone", Linked: 0, Changed: true},
+			{Name: "clash", Linked: 3, Warnings: []string{"wisp: warning: reading x"}},
 		}})
 	})
 	f.launchctl.Queue("print", "", 113)
@@ -596,7 +598,9 @@ func TestInstallHooksSaysWhichTasksGotSkills(t *testing.T) {
 	want := settings + wispd + trust +
 		"wisp: skill psql in frontend isn't linked: backend has one by that name\n" +
 		"wisp: linked 1 skill in feat-x\n" +
-		"wisp: linked 2 skills in other\n"
+		"wisp: linked 2 skills in other\n" +
+		"wisp: linked 0 skills in gone\n" +
+		"wisp: warning: reading x\n"
 	if out != want {
 		t.Errorf("install-hooks wrote\n%s\nwant\n%s", out, want)
 	}
@@ -634,7 +638,7 @@ func TestAnUpgradeLinksSkillsAfterWispdRestarts(t *testing.T) {
 	f := installHooksFixture(t, false)
 	tasks := filepath.Join(f.home, "tasks")
 	_, _, oldLinks := f.serveUpgradeLinking(t, wire.ConfigReport{TasksDir: tasks}, func(w http.ResponseWriter) {
-		_ = json.NewEncoder(w).Encode(wire.SkillsLinked{Tasks: []wire.LinkedSkills{{Name: "feat-x", Linked: 1}}})
+		_ = json.NewEncoder(w).Encode(wire.SkillsLinked{Tasks: []wire.LinkedSkills{{Name: "feat-x", Linked: 1, Changed: true}}})
 	})
 	f.launchctl.Queue("print", "", 113)
 	f.launchctl.Answer("print", loadedPrint(f.self, 4242), 0)

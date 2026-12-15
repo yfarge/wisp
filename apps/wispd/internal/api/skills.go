@@ -44,11 +44,7 @@ func (d Deps) linkSkills(w http.ResponseWriter, r *http.Request) {
 		if res.Changed == 0 && len(warnings) == 0 {
 			continue
 		}
-		linked := 0
-		if res.Changed > 0 {
-			linked = res.Linked
-		}
-		out.Tasks = append(out.Tasks, wire.LinkedSkills{Name: t.Name, Linked: linked, Warnings: warnings})
+		out.Tasks = append(out.Tasks, wire.LinkedSkills{Name: t.Name, Linked: res.Linked, Changed: res.Changed > 0, Warnings: warnings})
 	}
 	d.reply(w, out, nil)
 }
