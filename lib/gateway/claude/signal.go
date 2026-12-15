@@ -31,7 +31,9 @@ func SignalOf(event string, in Input) Signal {
 	case "PostToolUse":
 		return ToolRan
 	case "PostToolUseFailure": // PostToolUse fires only for a tool that succeeded
-		if !in.IsInterrupt { // your Esc aborted it: the turn is over
+		// A failed tool ran; one your Esc interrupted ends the turn, which
+		// is no signal here.
+		if !in.IsInterrupt {
 			return ToolRan
 		}
 	case "PreToolUse":
