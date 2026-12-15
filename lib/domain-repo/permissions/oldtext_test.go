@@ -10,9 +10,10 @@ import (
 
 // A settings file whose parts are of the wrong type gives the error the
 // in-process router gave, byte for byte, which the router blocks with:
-// Go's type names in it are taskhook's, as they were. The text is Go's own, which differs between
-// Go versions, so the old text is computed here: this Go's error for the
-// old router's types, with their package, taskhook (oldSettingsError).
+// Go's type names in it are taskhook's, as they were. The text is Go's
+// own, which differs between Go versions, so the old text is computed
+// here: this Go's error for the old router's types, with their package,
+// taskhook (oldSettingsError).
 func TestRouterSettingsOfTheWrongTypeBlockWithTheOldText(t *testing.T) {
 	for _, c := range []struct{ settings, oldType string }{
 		{`{"hooks": {"PreToolUse": {}}}`, "taskhook.group"},
