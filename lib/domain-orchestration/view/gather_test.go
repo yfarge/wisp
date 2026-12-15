@@ -724,3 +724,39 @@ func TestAFollowingComposerReadsItsTasksFolderAtEachGather(t *testing.T) {
 		t.Error("once the tasks folder moved, the worktree still reads as in it")
 	}
 }
+
+// Gather's tmux read takes its context: a hung tmux is killed once the
+// context ends, so the task watch's read returns, and the tmux doesn't
+// outlive wispd.
+func TestGatherKillsAHungTmuxWhenItsContextEnds(t *testing.T) {
+	g := newGatherFixture(t)
+	g.add(t, "a", "backend", false)
+	dir := t.TempDir()
+	started := filepath.Join(dir, "started")
+	script := "#!/bin/sh\ntouch '" + started + "'\nexec sleep 5\n"
+	if err := os.WriteFile(filepath.Join(dir, "tmux"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { _, err := g.c.Gather(ctx); done <- err }()
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+		if _, err := os.Stat(started); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("Gather didn't run tmux")
+		}
+	}
+	cancel()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.Canceled) {
+			t.Errorf("Gather = %v, want its context's error", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("Gather didn't return once its context ended")
+	}
+}

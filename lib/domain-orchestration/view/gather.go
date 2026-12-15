@@ -140,7 +140,7 @@ func (c *Composer) Gather(ctx context.Context) (Facts, error) {
 		return Facts{}, err
 	}
 
-	running, err := session.Running()
+	running, err := session.RunningContext(ctx)
 	if err != nil {
 		// tmux failing reads as nothing running, as it does today.
 		running = map[string][]session.RunningWindow{}

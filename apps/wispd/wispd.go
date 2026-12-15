@@ -704,14 +704,16 @@ func noteConsumers(opts Options) []consumer.Consumer {
 func statusChore(opts Options, st *sqlite.Store, wake func()) *chores.Status {
 	return &chores.Status{
 		Store: st, Now: opts.Now, Logf: opts.Logf,
-		ListPanes: tmux.ListPanes, ReadPane: opts.PaneInfo,
-		SetPaneTag:   func(tmuxPane, id string) error { return tmux.SetPaneOption(tmuxPane, pane.Tag, id) },
-		ClaimPaneTag: tagPane,
-		SetIcon:      setIcon,
-		Focused:      tmux.FocusedSessions,
+		ListPanes: tmux.ListPanesContext, ReadPane: opts.PaneInfo,
+		SetPaneTag: func(ctx context.Context, tmuxPane, id string) error {
+			return tmux.SetPaneOptionContext(ctx, tmuxPane, pane.Tag, id)
+		},
+		ClaimPaneTag: tagPaneContext,
+		SetIcon:      setIconContext,
+		Focused:      tmux.FocusedSessionsContext,
 		ListAgents:   chores.ClaudeAgents,
-		Procs:        snapshot.Procs,
-		StartTimes:   snapshot.StartTimes,
+		Procs:        snapshot.ProcsContext,
+		StartTimes:   snapshot.StartTimesContext,
 		ProjectsDir:  chores.ClaudeProjectsDir(),
 		Wake:         wake,
 	}
@@ -725,7 +727,7 @@ func statusChore(opts Options, st *sqlite.Store, wake func()) *chores.Status {
 func passes(opts Options, st *sqlite.Store, wake func(), chore *chores.Status, capturer snapshot.Capturer) (status, notes func(context.Context)) {
 	status, notes = opts.StatusPass, opts.NotifyPass
 	if status == nil {
-		chore.Capture = capturer.Capture
+		chore.Capture = capturer.CaptureContext
 		status = chore.Pass
 	}
 	if notes == nil && opts.Notifier != nil {
@@ -743,12 +745,22 @@ func passes(opts Options, st *sqlite.Store, wake func(), chore *chores.Status, c
 }
 
 // setIcon sets a window's @ws_icon.
-func setIcon(window, icon string) error { return tmux.SetWindowOption(window, "@ws_icon", icon) }
+func setIcon(window, icon string) error { return setIconContext(context.Background(), window, icon) }
+
+// setIconContext is setIcon, killing tmux once ctx ends.
+func setIconContext(ctx context.Context, window, icon string) error {
+	return tmux.SetWindowOptionContext(ctx, window, "@ws_icon", icon)
+}
 
 // tagPane tags a tmux pane with a pane id unless it has one, and gives
 // the one it holds.
 func tagPane(tmuxPane, id string) (string, error) {
-	return tmux.ClaimPaneOption(tmuxPane, pane.Tag, id)
+	return tagPaneContext(context.Background(), tmuxPane, id)
+}
+
+// tagPaneContext is tagPane, killing tmux once ctx ends.
+func tagPaneContext(ctx context.Context, tmuxPane, id string) (string, error) {
+	return tmux.ClaimPaneOptionContext(ctx, tmuxPane, pane.Tag, id)
 }
 
 // acquire takes the lock, trying again until wait passes: a daemon launchd

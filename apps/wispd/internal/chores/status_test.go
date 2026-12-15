@@ -39,19 +39,19 @@ func newStatusChore(f *fixture) *statusChore {
 	c := &statusChore{clock: &ticking{}}
 	c.Status = &Status{
 		Store: f.st, Now: c.clock.now, Logf: f.logf,
-		ListPanes:    func() ([]tmux.Pane, error) { return nil, c.panesErr },
+		ListPanes:    func(context.Context) ([]tmux.Pane, error) { return nil, c.panesErr },
 		ReadPane:     func(string) (tmux.Pane, error) { return tmux.Pane{}, errors.New("no pane") },
-		SetPaneTag:   func(string, string) error { return nil },
-		ClaimPaneTag: func(_, id string) (string, error) { return id, nil },
-		SetIcon:      func(string, string) error { return nil },
-		Focused:      func() map[string]bool { return nil },
+		SetPaneTag:   func(context.Context, string, string) error { return nil },
+		ClaimPaneTag: func(_ context.Context, _, id string) (string, error) { return id, nil },
+		SetIcon:      func(context.Context, string, string) error { return nil },
+		Focused:      func(context.Context) map[string]bool { return nil },
 		ListAgents: func(context.Context) ([]claude.Agent, error) {
 			c.listedAt = c.clock.now()
 			return nil, nil
 		},
-		Procs:      func() ([]snapshot.Proc, error) { return nil, nil },
-		StartTimes: func([]int) map[int]string { return map[int]string{} },
-		Capture:    func(*sqlite.Store, []snapshot.Proc) { c.captures++ },
+		Procs:      func(context.Context) ([]snapshot.Proc, error) { return nil, nil },
+		StartTimes: func(context.Context, []int) map[int]string { return map[int]string{} },
+		Capture:    func(context.Context, *sqlite.Store, []snapshot.Proc) { c.captures++ },
 		Wake:       func() { c.wakes++ },
 	}
 	c.runCheck = func(_ *sqlite.Store, ch report.Check, _ time.Time) { c.checks = append(c.checks, ch) }
@@ -107,10 +107,12 @@ func TestAStatusPassWhoseTmuxFailsSkipsTheCheckOnly(t *testing.T) {
 func TestAnEmptyAgentsListWithAClaudeInAPaneIsLoggedOnce(t *testing.T) {
 	f := newFixture(t)
 	c := newStatusChore(f)
-	c.ListPanes = func() ([]tmux.Pane, error) {
+	c.ListPanes = func(context.Context) ([]tmux.Pane, error) {
 		return []tmux.Pane{{ID: "%1", PID: 100, Window: "@1", WsPane: string(featPane), WsSession: string(featID)}}, nil
 	}
-	c.Procs = func() ([]snapshot.Proc, error) { return []snapshot.Proc{{PID: 500, PPID: 100, Args: "claude"}}, nil }
+	c.Procs = func(context.Context) ([]snapshot.Proc, error) {
+		return []snapshot.Proc{{PID: 500, PPID: 100, Args: "claude"}}, nil
+	}
 	c.Pass(context.Background())
 	c.Pass(context.Background())
 	if len(c.checks) != 2 || c.checks[0].MissedClaude() == nil {
@@ -128,7 +130,7 @@ func TestOneFailingPaneListingIsLoggedOnce(t *testing.T) {
 	f := newFixture(t)
 	c := newStatusChore(f)
 	n := 0
-	c.ListPanes = func() ([]tmux.Pane, error) {
+	c.ListPanes = func(context.Context) ([]tmux.Pane, error) {
 		n++
 		if n%2 == 1 { // the check's listing
 			return nil, errors.New("tmux: list-panes failed")
@@ -140,5 +142,41 @@ func TestOneFailingPaneListingIsLoggedOnce(t *testing.T) {
 	}
 	if got := f.logged("list-panes failed"); got != 1 {
 		t.Errorf("the failing listing was logged %d times, want once:\n%s", got, strings.Join(f.logs, "\n"))
+	}
+}
+
+// passKey marks the context a test hands Pass.
+type passKey struct{}
+
+// A pass hands its context to each call that runs tmux or ps, its check's
+// included, so they are killed once wispd stops: a hung tmux neither holds
+// the pass nor outlives wispd.
+func TestAStatusPassHandsItsContextToTmuxAndPs(t *testing.T) {
+	f := newFixture(t)
+	c := newStatusChore(f)
+	var got []string
+	saw := func(name string, ctx context.Context) {
+		if ctx.Value(passKey{}) == nil {
+			got = append(got, name)
+		}
+	}
+	c.ListPanes = func(ctx context.Context) ([]tmux.Pane, error) { saw("ListPanes", ctx); return nil, nil }
+	c.Procs = func(ctx context.Context) ([]snapshot.Proc, error) { saw("Procs", ctx); return nil, nil }
+	c.Capture = func(ctx context.Context, _ *sqlite.Store, _ []snapshot.Proc) { saw("Capture", ctx) }
+	c.Focused = func(ctx context.Context) map[string]bool { saw("Focused", ctx); return nil }
+	c.StartTimes = func(ctx context.Context, _ []int) map[int]string { saw("StartTimes", ctx); return nil }
+	c.ClaimPaneTag = func(ctx context.Context, _, id string) (string, error) { saw("ClaimPaneTag", ctx); return id, nil }
+	c.SetIcon = func(ctx context.Context, _, _ string) error { saw("SetIcon", ctx); return nil }
+	c.Pass(context.WithValue(context.Background(), passKey{}, true))
+	if len(c.checks) != 1 {
+		t.Fatalf("%d checks, want 1", len(c.checks))
+	}
+	ch := c.checks[0]
+	ch.Focused()
+	ch.StartTimes([]int{1})
+	_, _ = ch.Tag("%1", "p")
+	_ = ch.SetIcon("@1", "x")
+	if len(got) != 0 {
+		t.Errorf("%q ran without the pass's context", got)
 	}
 }
