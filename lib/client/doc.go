@@ -53,5 +53,6 @@
 // refusing a request from a miss, and Missed is wispd not answering: down,
 // slow, or of another build's API. AppLog adds a line to an app's log
 // (Paths.LogFile: hook.log, beside wispd's log), and never fails its
-// caller.
+// caller; DefaultLogFile is that file in the default state folder, for an
+// app with no Paths at hand.
 package client

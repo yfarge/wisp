@@ -307,7 +307,7 @@ func taskSuffix(task string) string {
 }
 
 // hookLog is the router's log, in logs/ beside wisp.db.
-func hookLog() string { return stateLog("hook.log") }
+func hookLog() string { return client.DefaultLogFile("hook.log") }
 
 // logErr records an error that work with nobody to tell (a hook, the
 // 5-second check) can't return or print.

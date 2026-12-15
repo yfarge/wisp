@@ -45,3 +45,19 @@ func TestAppLogDropsWhatItCantWrite(t *testing.T) {
 	}
 	client.AppLog(filepath.Join(file, "logs", "hook.log"), "lost", "") // a file where its folder would be
 }
+
+// An app's log with no Paths at hand is in the default state folder's
+// logs/; with no XDG_STATE_HOME and no home folder, the folder is
+// relative, as the store's is.
+func TestDefaultLogFileIsInTheDefaultStateFolder(t *testing.T) {
+	state := t.TempDir()
+	t.Setenv("XDG_STATE_HOME", state)
+	if got, want := client.DefaultLogFile("hook.log"), filepath.Join(state, "wisp", "logs", "hook.log"); got != want {
+		t.Errorf("DefaultLogFile = %q, want %q", got, want)
+	}
+	t.Setenv("XDG_STATE_HOME", "")
+	t.Setenv("HOME", "")
+	if got, want := client.DefaultLogFile("purge.log"), filepath.Join(".local", "state", "wisp", "logs", "purge.log"); got != want {
+		t.Errorf("with no home: DefaultLogFile = %q, want %q", got, want)
+	}
+}

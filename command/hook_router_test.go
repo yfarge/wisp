@@ -159,7 +159,7 @@ func payloadOf(t *testing.T, e wire.HookEnvelope, v any) {
 
 func hookLogText(t *testing.T) string {
 	t.Helper()
-	b, err := os.ReadFile(stateLog("hook.log"))
+	b, err := os.ReadFile(hookLog())
 	if err != nil && !os.IsNotExist(err) {
 		t.Fatal(err)
 	}

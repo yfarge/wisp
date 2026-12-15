@@ -1,7 +1,6 @@
 package picker
 
 import (
-	"path/filepath"
 	"strings"
 
 	"wisp/lib/client"
@@ -34,20 +33,9 @@ func cutFlag(args []string, flag string) ([]string, bool) {
 func localCaller() actor.Actor {
 	a, err := agentcaller.Local()
 	if err != nil {
-		client.AppLog(hookLogFile(), "deciding who is calling: "+err.Error(), "")
+		client.AppLog(client.DefaultLogFile("hook.log"), "deciding who is calling: "+err.Error(), "")
 	}
 	return a
-}
-
-// hookLogFile is hook.log, in logs/ in wisp's state folder. With no
-// XDG_STATE_HOME and no home folder, the folder is relative, as the
-// store's is.
-func hookLogFile() string {
-	p, err := client.DefaultPaths()
-	if err != nil {
-		p = client.PathsIn(filepath.Join(".local", "state", "wisp"))
-	}
-	return p.LogFile("hook.log")
 }
 
 // lastOutputLine is the last line of a wisp command's output, without
