@@ -86,7 +86,7 @@ func settle(it *wire.Task) {
 			it.Attention = it.Agents[0].Status
 		}
 	}
-	it.Urgency = rank[it.Attention]
+	it.Urgency = rank(it.Attention)
 	it.Since = time.Time{}
 	for _, r := range it.Repos {
 		if r.Created.After(it.Since) {
@@ -102,15 +102,28 @@ func settle(it *wire.Task) {
 	}
 }
 
-// rank is each attention's urgency, the most urgent 0; none is 4.
-var rank = map[string]int{wire.StatusNeedsYou: 0, wire.StatusDone: 1, wire.StatusWorking: 2, wire.StatusIdle: 3, wire.StatusNone: 4}
+// rank is an attention's urgency, the most urgent 0; none, or any other
+// status, is 4.
+func rank(s string) int {
+	switch s {
+	case wire.StatusNeedsYou:
+		return 0
+	case wire.StatusDone:
+		return 1
+	case wire.StatusWorking:
+		return 2
+	case wire.StatusIdle:
+		return 3
+	}
+	return 4
+}
 
 // before reports whether status a, since aSince, comes before b: the more
 // urgent first; for two of the same, the longest waiting first for needs
 // you, the most recent first otherwise.
 func before(a string, aSince time.Time, b string, bSince time.Time) bool {
-	if rank[a] != rank[b] {
-		return rank[a] < rank[b]
+	if rank(a) != rank(b) {
+		return rank(a) < rank(b)
 	}
 	if a == wire.StatusNeedsYou {
 		return aSince.Before(bSince)

@@ -109,7 +109,7 @@ func TestShortOutcomesKeepTheUsualListWidth(t *testing.T) {
 }
 
 func TestTheOutcomeIsReadableAtNormalWidthWithARealisticName(t *testing.T) {
-	it := item("ENG-3794-exclude", true, agent("1", wire.StatusWorking, time.Minute))
+	it := item("retire-exclusion", true, agent("1", wire.StatusWorking, time.Minute))
 	it.Outcome = "Retire the exclusion"
 	settle(&it)
 	m, _ := newModel(t, []wire.Task{it}) // 120 columns
@@ -119,7 +119,7 @@ func TestTheOutcomeIsReadableAtNormalWidthWithARealisticName(t *testing.T) {
 }
 
 func TestTheFallbackTitleShowsOnASecondLineToo(t *testing.T) {
-	it := item("ENG-3794-exclude", true, agent("1", wire.StatusWorking, time.Minute))
+	it := item("retire-exclusion", true, agent("1", wire.StatusWorking, time.Minute))
 	m, _ := newModel(t, []wire.Task{it})
 	if rowWith(m, "title 1") == "" {
 		t.Errorf("the agent's title isn't shown:\n%s", strings.Join(listText(m), "\n"))

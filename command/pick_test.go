@@ -331,8 +331,7 @@ func serveWatch(t *testing.T, s *watchStub) (*client.Client, client.Paths) {
 }
 
 // The picker's feed reads the tasks through wispd's watch: its first list
-// is what GET /v1/tasks gives, at wispd's clock (WISP_TEST_NOW), with no
-// kick. wispd's TestTheWatchSnapshotIsWhatAssembleMakesAtWispdsClock
+// is what GET /v1/tasks gives, with no kick. wispd's TestTheWatchSnapshotIsWhatAssembleMakesAtWispdsClock
 // shows that list is what view.Assemble makes of the store.
 func TestPickerWatchesThroughWispd(t *testing.T) {
 	s := newSandbox(t, "")
@@ -343,8 +342,6 @@ func TestPickerWatchesThroughWispd(t *testing.T) {
 			t.Fatalf("wisp add %s: %v\n%s", name, err, out)
 		}
 	}
-	at := time.Date(2030, 6, 1, 10, 0, 0, 0, time.UTC) // after any real clock running this
-	s.RestartWispd("WISP_TEST_NOW=" + at.Format(time.RFC3339))
 	kicked := s.Launchctl.Kicked()
 	p := client.PathsIn(s.Path("state/wisp"))
 	c := client.New(p.Socket, client.WithKind("picker"))
