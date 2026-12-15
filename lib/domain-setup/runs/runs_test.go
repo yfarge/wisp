@@ -136,7 +136,7 @@ func TestASuccessfulRunRecordsItsLockfileHashes(t *testing.T) {
 	}
 }
 
-func TestRunScriptStopsAtTheFirstFailure(t *testing.T) {
+func TestRunLoggedStopsAtTheFirstFailure(t *testing.T) {
 	f := newFixture(t)
 	r := f.run(t, "", "exit 3", "echo never")
 
@@ -158,7 +158,7 @@ func TestRunScriptStopsAtTheFirstFailure(t *testing.T) {
 	}
 }
 
-func TestRunScriptRunsBehindTheExecPrefix(t *testing.T) {
+func TestRunLoggedRunsBehindTheExecPrefix(t *testing.T) {
 	f := newFixture(t)
 	r := f.run(t, "env SETUP_WRAPPED=1", `test "$SETUP_WRAPPED" = 1`)
 	if !r.Succeeded() {
