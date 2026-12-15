@@ -27,6 +27,11 @@ func TestAgentsCantRunUserOnlyCommands(t *testing.T) {
 		{[]string{"install-hooks"}, "agents can't install or remove wisp's hooks: it changes the user's Claude Code settings; ask the user"},
 		{[]string{"install-hooks", "--remove"}, "agents can't install or remove wisp's hooks: it changes the user's Claude Code settings; ask the user"},
 		{[]string{"jump"}, "agents can't jump to the agent waiting longest: it switches the user's terminal; ask the user"},
+		{[]string{"pick"}, "agents can't use the picker: the picker switches the user's terminal; ask the user"},
+		{[]string{"migrate"}, "agents can't migrate tasks: it moves every task's folders; ask the user"},
+		{[]string{"daemon", "install"}, "agents can't install or remove wispd's launch agent: it changes what runs at the user's login; ask the user"},
+		{[]string{"daemon", "uninstall"}, "agents can't install or remove wispd's launch agent: it changes what runs at the user's login; ask the user"},
+		{[]string{"workflow", "cancel", "aaaaaaaa", "--abandon"}, "agents can't abandon a run: it leaves the work half done; ask the user"},
 	} {
 		out, err := s.WispWith(asAgent([]string{"CLAUDE_CONFIG_DIR=" + claudeDir}), s.Home, c.args...)
 		refused(t, c.args, out, err, c.want)
