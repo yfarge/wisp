@@ -553,3 +553,12 @@
 2. **Where the black-box tests live.** Recommended: **`e2e/` at the root**, test files only, allowed to read the database through the domains. `tools/e2e` keeps the root list you gave but files a test suite under tools; rewriting the tests to use only SQL and the binary would let them live in `apps/cli`, at the cost of rewriting every sandbox test that seeds or reads the database through a domain.
 3. **Decision 22's visible changes**, all only when wispd is down or with two errors at once: a bad name or no repo now says wispd isn't answering; a missing brief's error comes before a bad name's; `list` and `info` with wispd down no longer print `config.toml`'s warnings first. Recommended: **accept them**; the alternative keeps the name and repo rules in the CLI as well as in wispd.
 4. **The root after stage 9.** `SKILL.md` moves to `apps/cli/skill/SKILL.md` (`go:embed` needs it beside its package), and `notifier/` (Swift, its own build) stays at the root. Recommended: **yes to both**; a root `skill/` would have to stay a Go package for the embed, and moving `notifier/` belongs with a change to its build.
+
+## Answers (owner, 2026-12-15)
+
+1. **Refusals:** keep the local check. The apps may import exactly `domain-agent/caller` and `domain-platform-policy/check`, as a named deplint exception (Decision 8).
+2. **Black-box tests:** `e2e/` at the root.
+3. **Decision 22's visible changes:** accepted.
+4. **The root:** `SKILL.md` moves to `apps/cli/skill/`; `notifier/` stays at the root.
+
+Execution: subagent-driven, one PR per section, merged and installed after each as in 7b and 8; review questions are ruled and noted.
