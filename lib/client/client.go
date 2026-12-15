@@ -20,9 +20,14 @@ import (
 )
 
 // What each caller waits for one call, from dialing to reading the reply.
+//
+// RouterBudget is long enough for a busy machine: with every core busy,
+// wispd's answer to the router took up to about 220 ms, and a miss makes
+// Claude ask the user about the tool call. wispd answers in about 1 ms
+// when the machine isn't busy, so the wait is only paid when it is.
 const (
 	HookBudget    = 30 * time.Millisecond
-	RouterBudget  = 150 * time.Millisecond
+	RouterBudget  = time.Second
 	ProbeBudget   = 300 * time.Millisecond
 	CommandBudget = 2 * time.Second
 	// StartBudget is what a command that starts a run waits for wispd's

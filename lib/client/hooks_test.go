@@ -169,6 +169,21 @@ func TestPostRouterTellsAnAnswerItCantRead(t *testing.T) {
 	}
 }
 
+// On a busy machine wispd can take a few hundred milliseconds to answer
+// the router (every core busy: up to about 220 ms, before the hook
+// process's own start). The router still waits for that answer, so
+// Claude gets the repo's decision instead of asking the user.
+func TestTheRouterWaitsForASlowWispdOnABusyMachine(t *testing.T) {
+	p := clienttest.Stub(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		time.Sleep(500 * time.Millisecond)
+		_, _ = io.WriteString(w, `{"task": "feat", "repos": []}`)
+	}))
+	ans, err := client.New(p.Socket).PostRouter(context.Background(), client.RouterBudget, wire.RouterCall{Event: "PreToolUse", Input: json.RawMessage(`{}`)})
+	if err != nil || ans.Task != "feat" {
+		t.Errorf("answer %+v, err %v: want wispd's answer after 500 ms", ans, err)
+	}
+}
+
 // A wispd that never answers the router is a miss at the budget given.
 func TestPostRouterToAWispdThatNeverAnswersIsAMissAtTheBudget(t *testing.T) {
 	p := clienttest.Paths(t)
