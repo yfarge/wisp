@@ -73,22 +73,38 @@ type Prepared struct {
 //
 // Another add of the same new name can record the task after this one
 // looked for it and found none. A repo's record then turns up in the task,
-// and Prepare plans once more, to join the task the other add made.
+// and Prepare plans once more, to join the task the other add made. An
+// add that couldn't ask to join it, as one with a brief or an agent's
+// outside its scope, isn't refused for what it never asked: it gets the
+// conflict, and runs wisp add again.
 func Prepare(ctx context.Context, st *sqlite.Store, cfg Config, req Request, cwd string) (Prepared, error) {
 	p, err := prepare(ctx, st, cfg, req, cwd)
 	var made madeMeanwhile
-	if errors.As(err, &made) {
+	if errors.As(err, &made) && canJoin(ctx, req, made.task) {
 		p, err = prepare(ctx, st, cfg, req, cwd)
 	}
 	return p, err
 }
 
-// madeMeanwhile is prepare finding a repo's record in the task it planned
-// to make: another add made the task after prepare looked for it.
-type madeMeanwhile struct{ name string }
+// canJoin says whether req may join the task t, as a plan for an add to
+// it checks: with no brief, and with the scope table allowing ctx's
+// caller task/add-repo on t.
+func canJoin(ctx context.Context, req Request, t task.ID) bool {
+	if req.Brief != "" || req.BriefGiven {
+		return false
+	}
+	return check.Check(ctx, "task", "add-repo", check.Facts{Task: string(t)}) == nil
+}
+
+// madeMeanwhile is prepare finding a repo's record in task, the task it
+// planned to make: another add made it after prepare looked for it.
+type madeMeanwhile struct {
+	name string
+	task task.ID
+}
 
 func (e madeMeanwhile) Error() string {
-	return fmt.Sprintf("task '%s' was made by another add meanwhile; run wisp add again", e.name)
+	return fmt.Sprintf("task '%s' was made or replaced meanwhile; run wisp add again", e.name)
 }
 
 func (madeMeanwhile) ErrCode() errs.Code { return errs.Conflict }
@@ -208,7 +224,7 @@ func prepare(ctx context.Context, st *sqlite.Store, cfg Config, req Request, cwd
 		if existing, _ := task.ResolveWorktree(st, w.Qualified(), ""); existing != nil {
 			if existing.InTask && existing.Folder == folder {
 				if newTask {
-					return p, madeMeanwhile{name}
+					return p, madeMeanwhile{name: name, task: existing.TaskID}
 				}
 				already(r)
 				continue
