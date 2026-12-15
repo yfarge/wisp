@@ -14,7 +14,7 @@ import (
 // are captured by domain-session's snapshot.Capturer, which resolves each
 // line through what it's given. pick, taskhook and the apps don't read the
 // tags at all; wispd passes the tmux reads to the domains as values.
-func TestOnlyTagsGoReadsTheTags(t *testing.T) {
+func TestTheAppsReadNoTags(t *testing.T) {
 	raw := regexp.MustCompile(`@ws_session|@ws_pane|\btmux\.(PaneInfo|ListPanes|SessionOption|ListAllPanes)\(|\b(sessionTag|paneTag)\b`)
 	var files []string
 	for _, dir := range []string{".", "../pick", "../taskhook", "../apps"} {

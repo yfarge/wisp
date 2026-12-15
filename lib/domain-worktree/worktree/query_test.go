@@ -240,7 +240,7 @@ func TestByDisplayIDFindsTheWorktree(t *testing.T) {
 }
 
 // InRepo on a database that fails returns its error, not "no such repo".
-func TestIsRepoNameReturnsItsError(t *testing.T) {
+func TestInRepoReturnsTheDatabasesError(t *testing.T) {
 	st, err := sqlite.Open(filepath.Join(t.TempDir(), "wisp.db"))
 	if err != nil {
 		t.Fatal(err)
