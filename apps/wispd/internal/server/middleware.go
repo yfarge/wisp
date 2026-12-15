@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"strconv"
@@ -33,6 +34,24 @@ func peerOf(r *http.Request) (caller.Peer, error) {
 		return caller.Peer{}, fmt.Errorf("no peer was read for this connection")
 	}
 	return pr.peer, pr.err
+}
+
+// maxUnreadBody is how much of a request's body readsBody reads after its
+// handler. A body larger than that is cut short, and its client's write
+// may fail.
+const maxUnreadBody = 8 << 20
+
+// readsBody reads what is left of the request's body once next has
+// answered, up to maxUnreadBody. A refusal (403, 426, or a route's own)
+// answers without reading the body, and the server would then close the
+// connection with the body unread: a client still writing a large one,
+// such as a start with a big environment, gets a broken pipe ("socket is
+// not connected" on macOS) and never reads the refusal's reason.
+func readsBody(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		next.ServeHTTP(w, r)
+		_, _ = io.Copy(io.Discard, io.LimitReader(r.Body, maxUnreadBody))
+	})
 }
 
 // withHeaders puts the daemon's build and API on every reply, errors included.

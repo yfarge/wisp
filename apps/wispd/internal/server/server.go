@@ -65,9 +65,10 @@ func (s *Server) Handle(pattern string, h http.Handler) { s.mux.Handle(pattern, 
 
 // Handler answers every request in order: the reply headers, the owner
 // check, the API check (except for health and version), the caller's
-// evidence into the context, then the route.
+// evidence into the context, then the route. The body is read to its end
+// after each (readsBody).
 func (s *Server) Handler() http.Handler {
-	return s.withHeaders(s.ownerOnly(s.checkAPI(s.withEvidence(http.HandlerFunc(s.route)))))
+	return readsBody(s.withHeaders(s.ownerOnly(s.checkAPI(s.withEvidence(http.HandlerFunc(s.route))))))
 }
 
 // Serve runs until ctx ends, then shuts down within ShutdownGrace. Every

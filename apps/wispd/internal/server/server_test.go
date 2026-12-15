@@ -458,3 +458,46 @@ func TestWithoutRestartThereIsNoRestartRoute(t *testing.T) {
 		t.Fatalf("err = %v, want %s", err, wire.CodeNotFound)
 	}
 }
+
+// A refusal reaches a client whose request is large, as a start carrying
+// a big environment is: wispd reads the body it doesn't use, so the
+// client's write of it doesn't fail on a closed connection and hide the
+// reason (a broken pipe, or "socket is not connected" on macOS). So for
+// the owner check's 403, the API check's 426, and a route's own refusal.
+func TestARefusalReachesAClientWithALargeRequest(t *testing.T) {
+	big := wire.RunCommand{Env: []string{"BIG=" + strings.Repeat("x", 16<<10)}}
+	refuses := func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = io.WriteString(w, `{"code":"`+wire.CodeNotOwner+`","message":"the route refused"}`)
+	}
+	notOwner := config(&logs{})
+	notOwner.UID = os.Getuid() + 1
+	for _, tc := range []struct {
+		name string
+		cfg  server.Config
+		opts []client.Option
+		ok   func(error) bool
+	}{
+		{"403", notOwner, nil, func(err error) bool { return wireCode(err) == wire.CodeNotOwner }},
+		{"426", config(&logs{}), []client.Option{client.WithAPI(0)}, func(err error) bool {
+			var skew *client.SkewError
+			return errors.As(err, &skew)
+		}},
+		{"route", config(&logs{}), nil, func(err error) bool {
+			var we *wire.Error
+			return errors.As(err, &we) && we.Message == "the route refused"
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := server.New(tc.cfg)
+			s.Handle("POST /v1/test", http.HandlerFunc(refuses))
+			socket, _ := serve(t, s)
+			c := client.New(socket, append([]client.Option{client.WithEnv(noEnv)}, tc.opts...)...)
+			for range 50 { // the client's write races the server's close
+				if err := c.Do(context.Background(), budget, http.MethodPost, "/v1/test", big, nil); !tc.ok(err) {
+					t.Fatalf("POST /v1/test = %v, want the refusal", err)
+				}
+			}
+		})
+	}
+}
