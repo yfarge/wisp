@@ -347,3 +347,24 @@ func TestTestkitIsOnlyImportedByTests(t *testing.T) {
 		}
 	}
 }
+
+// addtest records adds for the workflows' tests: only test files import
+// it, even where a domain's rules allow it.
+func TestAddtestIsOnlyImportedByTests(t *testing.T) {
+	const addtest = "wisp/lib/domain-orchestration/addtest"
+	root := allow(map[string][]string{"domain-orchestration": {"-"}})
+	domains := map[string]Rules{"domain-orchestration": allow(map[string][]string{"remove": {"addtest"}, "addtest": {"-"}})}
+	for name, c := range map[string]struct {
+		p    Package
+		want []Violation
+	}{
+		"non-test import": {pkg("wisp/lib/domain-orchestration/remove", addtest),
+			[]Violation{{"wisp/lib/domain-orchestration/remove", addtest, "addtest is for tests"}}},
+		"in-package test": {Package{ImportPath: "wisp/lib/domain-orchestration/remove", TestImports: []string{addtest}}, nil},
+		"external test":   {Package{ImportPath: "wisp/lib/domain-orchestration/remove", XTestImports: []string{addtest}}, nil},
+	} {
+		if vs := Lint(root, domains, []Package{c.p, pkg(addtest)}); !slices.Equal(vs, c.want) {
+			t.Errorf("%s: got %+v, want %+v", name, vs, c.want)
+		}
+	}
+}

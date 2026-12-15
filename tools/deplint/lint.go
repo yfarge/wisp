@@ -11,6 +11,22 @@ const modulePrefix = "wisp/"
 // files import it, so it never reaches the binary.
 const testkitUnit = "testkit"
 
+// addtestPath is the workflows' tests' way to record an add. Only test
+// files import it, though the domain's rules let its workflows do.
+const addtestPath = "wisp/lib/domain-orchestration/addtest"
+
+// forTestsOnly returns the name of what imp is when only test files may
+// import it ("testkit", "addtest"), or "".
+func forTestsOnly(imp string) string {
+	if unit, _ := UnitOf(imp); isWisp(imp) && unit == testkitUnit {
+		return testkitUnit
+	}
+	if imp == addtestPath {
+		return "addtest"
+	}
+	return ""
+}
+
 // Violation is one broken rule. From and To are import paths or unit names.
 type Violation struct {
 	From, To, Reason string
@@ -92,8 +108,8 @@ func Lint(root Rules, domains map[string]Rules, pkgs []Package) []Violation {
 			vs = append(vs, Violation{From: unit, Reason: "no rules file"})
 		}
 		for _, imp := range p.Imports {
-			if toUnit, _ := UnitOf(imp); isWisp(imp) && toUnit == testkitUnit && unit != testkitUnit {
-				vs = append(vs, Violation{p.ImportPath, imp, "testkit is for tests"})
+			if name := forTestsOnly(imp); name != "" && name != forTestsOnly(p.ImportPath) {
+				vs = append(vs, Violation{p.ImportPath, imp, name + " is for tests"})
 			}
 		}
 		for _, imp := range p.allImports() {
