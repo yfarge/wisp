@@ -73,11 +73,12 @@ func RunList(args []string) error {
 }
 
 // listRows is list's table and JSON rows from Items: tasks with worktrees,
-// archived ones only with all, sorted by name.
+// or with none left but an unfinished run, archived ones only with all,
+// sorted by name.
 func listRows(items []view.Item, all bool) []listTask {
 	out := []listTask{}
 	for _, it := range items {
-		if len(it.Repos) == 0 || (it.Archived && !all) {
+		if (len(it.Repos) == 0 && it.Run.State == "") || (it.Archived && !all) {
 			continue
 		}
 		t := listTask{
@@ -85,7 +86,7 @@ func listRows(items []view.Item, all bool) []listTask {
 			Repos: []listRepo{}, Archived: it.Archived, Live: it.Live,
 			Dormant: it.Dormant, old: it.OldLayout, gone: it.Gone,
 		}
-		if t.Folder == "" {
+		if t.Folder == "" && len(it.Repos) > 0 {
 			t.Folder = it.Repos[0].Path
 		}
 		if it.LineIsTitle {
@@ -132,7 +133,15 @@ func printTable(out io.Writer, tasks []listTask) {
 		if t.run != "" {
 			state += ", " + t.run
 		}
-		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", t.Name, strings.Join(repos, ", "), aboutCell(t), state, t.Folder)
+		folder := t.Folder
+		if folder == "" {
+			folder = "-"
+		}
+		repoCell := strings.Join(repos, ", ")
+		if repoCell == "" {
+			repoCell = "-"
+		}
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", t.Name, repoCell, aboutCell(t), state, folder)
 	}
 	w.Flush()
 }

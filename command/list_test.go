@@ -159,6 +159,38 @@ func TestListSkipsTasksWithNoWorktree(t *testing.T) {
 	}
 }
 
+// A task with no worktree left but an unfinished run (an add cut short
+// before its first checkout, a remove parked after its last trash) keeps
+// its row, so wisp list shows the run waiting on it. Its folder is "-"
+// when the task has none.
+func TestListKeepsATaskWithNoWorktreeButARun(t *testing.T) {
+	items := []view.Item{
+		{Name: "half", Folder: "/t/half", Run: view.RunRow{Workflow: "add", State: "interrupted", Activity: "checkout:backend"}},
+		{Name: "gone", Run: view.RunRow{Workflow: "remove", State: "parked", Activity: "forget"}},
+		{Name: "empty", Folder: "/t/empty"},
+	}
+	rows := listRows(items, false)
+	if len(rows) != 2 || rows[0].Name != "gone" || rows[1].Name != "half" {
+		t.Fatalf("rows = %+v, want gone then half", rows)
+	}
+	var out bytes.Buffer
+	printTable(&out, rows)
+	for name, want := range map[string][2]string{
+		"half": {"no session, add interrupted", "/t/half"},
+		"gone": {"no session, remove parked", "-"},
+	} {
+		var row string
+		for _, line := range strings.Split(out.String(), "\n") {
+			if strings.HasPrefix(line, name+" ") {
+				row = strings.TrimSpace(line)
+			}
+		}
+		if !strings.Contains(row, "  "+want[0]+"  ") || !strings.HasSuffix(row, "  "+want[1]) {
+			t.Errorf("%s's row: %q, want the state %q and the folder %q", name, row, want[0], want[1])
+		}
+	}
+}
+
 // wisp list has a row per task naming its repos; --json an object per task
 // with a repos array.
 func TestListShowsOneRowPerTaskWithItsRepos(t *testing.T) {
