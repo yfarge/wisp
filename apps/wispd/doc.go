@@ -93,7 +93,7 @@
 // `wisp explain` prints; GET /v1/config, config.toml as it reads at the
 // request (never the config chore's copy): the tasks folder and the
 // warnings that `wisp list`, `wisp info` and `wisp install-hooks` say, or
-// the decoder's error when it doesn't decode; and GET /v1/doctor, which
+// the decoder's error when it doesn't decode; POST /v1/skills/link, which links every task's skills for `wisp install-hooks` and answers the tasks that changed or warned (an agent is refused, as install-hooks refuses one); and GET /v1/doctor, which
 // `wisp doctor` prints: wispd's version, the schema it runs, the parked
 // and interrupted runs, the failing event consumers, and a config.toml
 // that no longer decodes. A failure answers as wire.Error with

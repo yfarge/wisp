@@ -475,7 +475,17 @@ func TestInstallHooksWithWispdDownWarnsAndWritesSettings(t *testing.T) {
 // the restart and after it.
 func (f *daemonFixture) serveUpgrade(t *testing.T, report wire.ConfigReport) (before, after *atomic.Int32) {
 	t.Helper()
-	before, after = new(atomic.Int32), new(atomic.Int32)
+	before, after, _ = f.serveUpgradeLinking(t, report, nil)
+	return before, after
+}
+
+// serveUpgradeLinking is serveUpgrade, with POST /v1/skills/link answered
+// by link once restarted (no tasks linked when nil), and 404 before, as a
+// wispd without the route does. oldLinks counts the link calls
+// before the restart.
+func (f *daemonFixture) serveUpgradeLinking(t *testing.T, report wire.ConfigReport, link func(w http.ResponseWriter)) (before, after, oldLinks *atomic.Int32) {
+	t.Helper()
+	before, after, oldLinks = new(atomic.Int32), new(atomic.Int32), new(atomic.Int32)
 	var restarted atomic.Bool
 	if err := os.MkdirAll(filepath.Dir(f.paths.Socket), 0o700); err != nil {
 		t.Fatal(err)
@@ -511,13 +521,22 @@ func (f *daemonFixture) serveUpgrade(t *testing.T, report wire.ConfigReport) (be
 			reply(report)
 		case r.URL.Path == wire.PathTasks && restarted.Load():
 			reply(wire.Tasks{Tasks: []wire.Task{}})
+		case r.Method == http.MethodPost && r.URL.Path == wire.PathLinkSkills && restarted.Load():
+			if link == nil {
+				reply(wire.SkillsLinked{Tasks: []wire.LinkedSkills{}})
+				return
+			}
+			link(w)
+		case r.Method == http.MethodPost && r.URL.Path == wire.PathLinkSkills && !restarted.Load():
+			oldLinks.Add(1)
+			w.WriteHeader(http.StatusNotFound)
 		default:
 			w.WriteHeader(http.StatusNotFound)
 		}
 	})}
 	go func() { _ = srv.Serve(l) }()
 	t.Cleanup(func() { _ = srv.Close() })
-	return before, after
+	return before, after, oldLinks
 }
 
 // On the upgrade to a build with GET /v1/config, the older wispd running
@@ -549,5 +568,86 @@ func TestAnUpgradeTrustsAfterWispdRestarts(t *testing.T) {
 	}
 	if !trusts(t, f, tasks) {
 		t.Errorf("Claude Code doesn't trust %s", tasks)
+	}
+}
+
+// install-hooks has wispd link the skills (POST /v1/skills/link) and says
+// what it did as before: each task's warnings on stderr, then, on stdout,
+// the task's "linked" line, tasks in the order wispd gave them.
+func TestInstallHooksSaysWhichTasksGotSkills(t *testing.T) {
+	f := installHooksFixture(t, false)
+	tasks := filepath.Join(f.home, "tasks")
+	f.serveUpgradeLinking(t, wire.ConfigReport{TasksDir: tasks}, func(w http.ResponseWriter) {
+		_ = json.NewEncoder(w).Encode(wire.SkillsLinked{Tasks: []wire.LinkedSkills{
+			{Name: "feat-x", Linked: 1, Warnings: []string{"wisp: skill psql in frontend isn't linked: backend has one by that name"}},
+			{Name: "other", Linked: 2},
+		}})
+	})
+	f.launchctl.Queue("print", "", 113)
+	f.launchctl.Answer("print", loadedPrint(f.self, 4242), 0)
+
+	var err error
+	out := outputOf(t, func() { err = runInstallHooks(nil, f.reach) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	settings, wispd := installedLines(f, "", 4242)
+	trust := "wisp: Claude Code now trusts " + tasks + ", so new tasks' agents start without the trust prompt\n"
+	want := settings + wispd + trust +
+		"wisp: skill psql in frontend isn't linked: backend has one by that name\n" +
+		"wisp: linked 1 skill in feat-x\n" +
+		"wisp: linked 2 skills in other\n"
+	if out != want {
+		t.Errorf("install-hooks wrote\n%s\nwant\n%s", out, want)
+	}
+}
+
+// When wispd refuses to link the skills, install-hooks warns and carries
+// on, as it did when it couldn't read the tasks.
+func TestInstallHooksSaysWhenItCantLinkSkills(t *testing.T) {
+	f := installHooksFixture(t, false)
+	tasks := filepath.Join(f.home, "tasks")
+	f.serveUpgradeLinking(t, wire.ConfigReport{TasksDir: tasks}, func(w http.ResponseWriter) {
+		w.WriteHeader(http.StatusInternalServerError)
+		_ = json.NewEncoder(w).Encode(wire.Error{Code: string(errs.Internal), Message: "the store is locked"})
+	})
+	f.launchctl.Queue("print", "", 113)
+	f.launchctl.Answer("print", loadedPrint(f.self, 4242), 0)
+
+	var err error
+	out := outputOf(t, func() { err = runInstallHooks(nil, f.reach) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "wisp: warning: not linking the tasks' skills: the store is locked\n"; !strings.HasSuffix(out, want) {
+		t.Errorf("install-hooks wrote\n%s\nwant it to end with %q", out, want)
+	}
+	if strings.Contains(out, "linked") {
+		t.Errorf("install-hooks said it linked skills:\n%s", out)
+	}
+}
+
+// On the upgrade to a build with POST /v1/skills/link, the older wispd
+// running answers 404; install-hooks restarts it first (installDaemon),
+// then asks the new one, so the skills are linked and nothing is warned.
+func TestAnUpgradeLinksSkillsAfterWispdRestarts(t *testing.T) {
+	f := installHooksFixture(t, false)
+	tasks := filepath.Join(f.home, "tasks")
+	_, _, oldLinks := f.serveUpgradeLinking(t, wire.ConfigReport{TasksDir: tasks}, func(w http.ResponseWriter) {
+		_ = json.NewEncoder(w).Encode(wire.SkillsLinked{Tasks: []wire.LinkedSkills{{Name: "feat-x", Linked: 1}}})
+	})
+	f.launchctl.Queue("print", "", 113)
+	f.launchctl.Answer("print", loadedPrint(f.self, 4242), 0)
+
+	var err error
+	out := outputOf(t, func() { err = runInstallHooks(nil, f.reach) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if oldLinks.Load() != 0 {
+		t.Errorf("%d links were asked of the old build, want none", oldLinks.Load())
+	}
+	if !strings.HasSuffix(out, "wisp: linked 1 skill in feat-x\n") || strings.Contains(out, "not linking") {
+		t.Errorf("install-hooks wrote\n%s\nwant it to end with the linked line, and no warning", out)
 	}
 }

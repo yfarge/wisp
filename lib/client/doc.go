@@ -3,7 +3,7 @@
 //
 // A call has a budget: the longest it waits, from dialing to reading the
 // reply; a budget of 0 has no cap. The client never retries inside a
-// budget. Tasks, Task, Runs, Run, Queue, Explain and Config are the reads;
+// budget. Tasks, Task, Runs, Run, Queue, Explain and Config are the reads, and LinkSkills (POST /v1/skills/link) has wispd link every task's skills;
 // Task, Run and Explain escape the ref or id they put in the path. StartAgent
 // (POST /v1/agents, which `wisp agent` asks) and OwnAgent (POST
 // /v1/agents/own, which Claude's SessionStart hook asks) give an agent's

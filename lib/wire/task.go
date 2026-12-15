@@ -211,3 +211,22 @@ type TaskInfo struct {
 	Task     Task   `json:"task"`
 	Worktree string `json:"worktree,omitempty"` // the one worktree's qid, for `wisp info <task>/<repo>`
 }
+
+// PathLinkSkills is POST /v1/skills/link, which install-hooks sends so
+// every task's skills are linked in wispd, for the tasks made before wisp
+// linked them: SkillsLinked. No body. An agent is refused.
+const PathLinkSkills = "/v1/skills/link" // POST, no body: SkillsLinked
+
+// SkillsLinked is the reply to PathLinkSkills.
+type SkillsLinked struct {
+	Tasks []LinkedSkills `json:"tasks"` // tasks that linked something or warned, by name
+}
+
+// LinkedSkills is one task's part of SkillsLinked. Linked is the skill
+// links the task holds, when a link changed, else 0, for a task that only
+// has Warnings.
+type LinkedSkills struct {
+	Name     string   `json:"name"`
+	Linked   int      `json:"linked"`
+	Warnings []string `json:"warnings,omitempty"` // what LinkSkills wrote for this task, a line each
+}
