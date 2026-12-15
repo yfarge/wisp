@@ -7,8 +7,7 @@ import (
 
 	"github.com/charmbracelet/lipgloss"
 
-	"wisp/lib/domain-orchestration/view"
-	"wisp/lib/domain-status/status"
+	"wisp/lib/wire"
 )
 
 var (
@@ -20,33 +19,34 @@ var (
 	accent = lipgloss.NewStyle().Foreground(lipgloss.Color("212")).Bold(true)
 )
 
-var statusColour = map[status.Status]lipgloss.Color{
-	status.NeedsYou: "203", status.Done: "78", status.Working: "221", status.Idle: "245", status.None: "240",
+var statusColour = map[string]lipgloss.Color{
+	wire.StatusNeedsYou: "203", wire.StatusDone: "78", wire.StatusWorking: "221", wire.StatusIdle: "245", wire.StatusNone: "240",
 }
 
-func statusStyle(s status.Status) lipgloss.Style {
+func statusStyle(s string) lipgloss.Style {
 	return lipgloss.NewStyle().Foreground(statusColour[s])
 }
 
-// icon is the list's glyph for a status; idle and no session get circles.
-func icon(s status.Status, reason string) string {
-	g := status.Glyph(s, reason)
+// icon is the list's glyph for a status: the agent's glyph wispd gives;
+// working, idle and no session get circles.
+func icon(s, glyph string) string {
+	g := glyph
 	switch s {
-	case status.Working:
+	case wire.StatusWorking:
 		g = "◐"
-	case status.Idle:
+	case wire.StatusIdle:
 		g = "○"
-	case status.None:
+	case wire.StatusNone:
 		g = "·"
 	}
 	return statusStyle(s).Render(g)
 }
 
-func describe(s status.Status) string {
-	if s == status.NeedsYou {
+func describe(s string) string {
+	if s == wire.StatusNeedsYou {
 		return "needs you"
 	}
-	return string(s)
+	return s
 }
 
 func (m *Model) View() string {
@@ -116,10 +116,7 @@ func (m *Model) viewList(lw, h int) string {
 			line = dim.Render(fmt.Sprintf(" ─ %d more (. to show)", r.more))
 		default:
 			it := r.it
-			ico := icon(attention(it), "")
-			if len(it.Agents) > 0 {
-				ico = icon(attention(it), it.Agents[0].Reason)
-			}
+			ico := icon(attention(it), headGlyph(it))
 			if it.Archived {
 				ico = dim.Render("▫")
 			}
@@ -232,11 +229,7 @@ func (m *Model) viewDetail(rw, h int) string {
 		case !it.Live:
 			head += dim.Render("no session")
 		default:
-			reason := ""
-			if len(it.Agents) > 0 {
-				reason = it.Agents[0].Reason
-			}
-			head += statusStyle(s).Render(strings.TrimSpace(status.Glyph(s, reason) + " " + describe(s)))
+			head += statusStyle(s).Render(strings.TrimSpace(headGlyph(it) + " " + describe(s)))
 		}
 		if it.Dormant && !it.Archived {
 			head += dim.Render("  ☾ dormant")
@@ -263,11 +256,11 @@ func (m *Model) viewDetail(rw, h int) string {
 			setup := repo.Setup
 			switch {
 			case repo.Gone:
-				line += "  " + statusStyle(status.NeedsYou).Render("worktree gone")
+				line += "  " + statusStyle(wire.StatusNeedsYou).Render("worktree gone")
 			case setup.Running:
 				line += "  " + dim.Render("setup running")
 			case setup.Failed:
-				line += "  " + statusStyle(status.NeedsYou).Render("setup failed")
+				line += "  " + statusStyle(wire.StatusNeedsYou).Render("setup failed")
 			case setup.Stale:
 				line += "  " + warn.Render("setup stale")
 			}
@@ -299,22 +292,22 @@ func (m *Model) viewDetail(rw, h int) string {
 			if title == "" {
 				title, window = a.Window, ""
 			}
-			as := status.Status(a.Status)
+			as := a.Status
 			when := describe(as) + " " + ago(a.Since, now)
-			if as == status.NeedsYou {
+			if as == wire.StatusNeedsYou {
 				when = "waiting " + ago(a.Since, now)
 			}
 			marker := "  "
 			if chosen {
 				marker = "▶ "
 			}
-			line := marker + icon(as, a.Reason) + " " + bold.Render(trunc(title, rw-len(when)-len(window)-8)) + dim.Render(window)
+			line := marker + icon(as, a.Glyph) + " " + bold.Render(trunc(title, rw-len(when)-len(window)-8)) + dim.Render(window)
 			line += strings.Repeat(" ", max(1, rw-lipgloss.Width(line)-len(when))) + statusStyle(as).Render(when)
 			if chosen {
 				line = highlight(selBg, line, rw)
 			}
 			r = append(r, line)
-			if as == status.NeedsYou && a.Reason != "" {
+			if as == wire.StatusNeedsYou && a.Reason != "" {
 				r = append(r, "    "+statusStyle(as).Render("→ "+a.Reason))
 			}
 			switch {
@@ -429,9 +422,18 @@ func (m *Model) bottomLine() string {
 	return trunc(" "+left+strings.Repeat(" ", gap)+right, m.w)
 }
 
+// headGlyph is a task's glyph: its first agent's, the most urgent, when
+// it is live; none otherwise.
+func headGlyph(it *wire.Task) string {
+	if !it.Live || len(it.Agents) == 0 {
+		return ""
+	}
+	return it.Agents[0].Glyph
+}
+
 // needsSetup reports whether any of the item's repos wants its setup
 // rerun: it failed, died or went stale, and isn't running (Decision 13).
-func needsSetup(it *view.Item) bool {
+func needsSetup(it *wire.Task) bool {
 	for _, r := range it.Repos {
 		if r.Setup.Rerun {
 			return true
@@ -442,7 +444,7 @@ func needsSetup(it *view.Item) bool {
 
 // aboutOrFallback is the text the list shows after a task's name: its
 // outcome line, or with none the first agent's conversation title, dimmed.
-func aboutOrFallback(it *view.Item) (text string, dimmed bool) {
+func aboutOrFallback(it *wire.Task) (text string, dimmed bool) {
 	return it.Line, it.LineIsTitle
 }
 

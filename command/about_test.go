@@ -1,12 +1,16 @@
 package command
 
 import (
+	"context"
+	"slices"
 	"strings"
 	"testing"
 
+	"wisp/lib/client"
 	"wisp/lib/common/actor"
 	eventlog "wisp/lib/domain-platform-events/log"
 	"wisp/lib/gateway/sqlite"
+	"wisp/lib/wire"
 )
 
 // aboutOf reads a task's outcome line from the sandbox's database.
@@ -80,10 +84,13 @@ func TestAboutSetsTheOutcomeAndRecordsIt(t *testing.T) {
 	if out, _ := s.Wisp(s.Home, "info", "other"); !strings.Contains(out, "Do the thing") {
 		t.Errorf("wisp info doesn't show the outcome:\n%s", out)
 	}
-	st, _ := sqlite.Open(s.Path("state/wisp/wisp.db"))
-	defer st.Close()
-	if it := sandboxItem(t, s, st, "other"); it.Outcome != "Do the thing" || it.Line != "Do the thing" {
-		t.Errorf("the picker's item has outcome %q, line %q; want Do the thing", it.Outcome, it.Line)
+	tasks, err := client.New(s.Socket()).Tasks(context.Background(), client.ReadBudget)
+	if err != nil {
+		t.Fatal(err)
+	}
+	i := slices.IndexFunc(tasks.Tasks, func(it wire.Task) bool { return it.Name == "other" })
+	if i < 0 || tasks.Tasks[i].Outcome != "Do the thing" || tasks.Tasks[i].Line != "Do the thing" {
+		t.Errorf("the picker's tasks are %+v; want other's outcome and line Do the thing", tasks.Tasks)
 	}
 }
 

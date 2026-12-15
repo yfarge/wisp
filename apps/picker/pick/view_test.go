@@ -8,8 +8,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/x/ansi"
 
-	"wisp/lib/domain-orchestration/view"
-	"wisp/lib/domain-status/status"
+	"wisp/lib/wire"
 )
 
 func rowWith(m *Model, text string) string {
@@ -22,10 +21,10 @@ func rowWith(m *Model, text string) string {
 }
 
 func TestPickerRowShowsTheOutcomeAfterTheName(t *testing.T) { // under it, on the row's second line
-	it := item("feat", true, agent("1", status.Working, time.Minute))
+	it := item("feat", true, agent("1", wire.StatusWorking, time.Minute))
 	it.Outcome = "Retire the exclusion"
 	settle(&it)
-	m, _ := newModel(t, []view.Item{it})
+	m, _ := newModel(t, []wire.Task{it})
 	lines := listText(m)
 	name, outcome := -1, -1
 	for i, l := range lines {
@@ -42,7 +41,7 @@ func TestPickerRowShowsTheOutcomeAfterTheName(t *testing.T) { // under it, on th
 }
 
 func TestPickerRowFallsBackToTheAgentTitleDimmed(t *testing.T) {
-	it := item("feat", true, agent("1", status.Working, time.Minute))
+	it := item("feat", true, agent("1", wire.StatusWorking, time.Minute))
 	if text, dimmed := aboutOrFallback(&it); text != "title 1" || !dimmed {
 		t.Errorf("fallback = %q, %v, want the first agent's title, dimmed", text, dimmed)
 	}
@@ -51,7 +50,7 @@ func TestPickerRowFallsBackToTheAgentTitleDimmed(t *testing.T) {
 	if text, dimmed := aboutOrFallback(&it); text != "Mine" || dimmed {
 		t.Errorf("with an outcome: %q, %v", text, dimmed)
 	}
-	m, _ := newModel(t, []view.Item{item("feat", true, agent("1", status.Working, time.Minute))})
+	m, _ := newModel(t, []wire.Task{item("feat", true, agent("1", wire.StatusWorking, time.Minute))})
 	if rowWith(m, "title 1") == "" {
 		t.Errorf("want the first agent's title under the name:\n%s", strings.Join(listText(m), "\n"))
 	}
@@ -62,7 +61,7 @@ func TestPickerSearchMatchesTheOutcome(t *testing.T) {
 	a.Outcome = "Retire the exclusion"
 	settle(&a)
 	b := item("other", true)
-	m, _ := newModel(t, []view.Item{a, b})
+	m, _ := newModel(t, []wire.Task{a, b})
 	press(m, "/")
 	typed(m, "exclusion")
 	if rowWith(m, "feat") == "" || rowWith(m, "other") != "" {
@@ -73,10 +72,10 @@ func TestPickerSearchMatchesTheOutcome(t *testing.T) {
 // The list never takes more than half the screen, so the detail pane keeps
 // the other half.
 func TestALongOutcomeIsTruncatedToTheRow(t *testing.T) {
-	it := item("feat", true, agent("1", status.Working, time.Minute))
+	it := item("feat", true, agent("1", wire.StatusWorking, time.Minute))
 	it.Outcome = strings.Repeat("long ", 40)
 	settle(&it)
-	m, _ := newModel(t, []view.Item{it}) // 120 columns
+	m, _ := newModel(t, []wire.Task{it}) // 120 columns
 	lines := listText(m)
 	for _, l := range lines[:len(lines)-1] { // not the bottom line
 		if len([]rune(l)) > 60 {
@@ -88,10 +87,10 @@ func TestALongOutcomeIsTruncatedToTheRow(t *testing.T) {
 // A wide screen fits an outcome of the length the wisp skill allows (about
 // 80 characters) on one line.
 func TestTheListWidensToFitTheLongestOutcome(t *testing.T) {
-	it := item("feat", true, agent("1", status.Working, time.Minute))
+	it := item("feat", true, agent("1", wire.StatusWorking, time.Minute))
 	it.Outcome = "Stop big-export timeouts, show progress bar · PR #41270 open, building UI" // 73
 	settle(&it)
-	m, _ := newModel(t, []view.Item{it})
+	m, _ := newModel(t, []wire.Task{it})
 	m.Update(tea.WindowSizeMsg{Width: 196, Height: 30})
 	if rowWith(m, it.Outcome) == "" {
 		t.Errorf("the outcome isn't shown whole at 196 columns:\n%s", strings.Join(listText(m), "\n"))
@@ -100,37 +99,37 @@ func TestTheListWidensToFitTheLongestOutcome(t *testing.T) {
 
 // Short outcomes leave the list at its usual width, not a narrow one.
 func TestShortOutcomesKeepTheUsualListWidth(t *testing.T) {
-	it := item("feat", true, agent("1", status.Working, time.Minute))
+	it := item("feat", true, agent("1", wire.StatusWorking, time.Minute))
 	it.Outcome = "Fix it"
 	settle(&it)
-	m, _ := newModel(t, []view.Item{it}) // 120 columns: the usual width is 34
+	m, _ := newModel(t, []wire.Task{it}) // 120 columns: the usual width is 34
 	if got := m.listWidth(); got != 34 {
 		t.Errorf("list width = %d, want 34", got)
 	}
 }
 
 func TestTheOutcomeIsReadableAtNormalWidthWithARealisticName(t *testing.T) {
-	it := item("ENG-3794-exclude", true, agent("1", status.Working, time.Minute))
+	it := item("retire-exclusion", true, agent("1", wire.StatusWorking, time.Minute))
 	it.Outcome = "Retire the exclusion"
 	settle(&it)
-	m, _ := newModel(t, []view.Item{it}) // 120 columns
+	m, _ := newModel(t, []wire.Task{it}) // 120 columns
 	if line := rowWith(m, "Retire the exclusion"); line == "" {
 		t.Errorf("the outcome isn't shown whole at 120 columns:\n%s", strings.Join(listText(m), "\n"))
 	}
 }
 
 func TestTheFallbackTitleShowsOnASecondLineToo(t *testing.T) {
-	it := item("ENG-3794-exclude", true, agent("1", status.Working, time.Minute))
-	m, _ := newModel(t, []view.Item{it})
+	it := item("retire-exclusion", true, agent("1", wire.StatusWorking, time.Minute))
+	m, _ := newModel(t, []wire.Task{it})
 	if rowWith(m, "title 1") == "" {
 		t.Errorf("the agent's title isn't shown:\n%s", strings.Join(listText(m), "\n"))
 	}
 }
 
 func TestTheSelectedTwoLineRowStaysInViewWhenScrolling(t *testing.T) {
-	var items []view.Item
+	var items []wire.Task
 	for _, n := range []string{"a", "b", "c", "d", "e", "f", "g", "h"} {
-		it := item("task-"+n, true, agent(n, status.Working, time.Minute))
+		it := item("task-"+n, true, agent(n, wire.StatusWorking, time.Minute))
 		it.Outcome = "outcome of " + n
 		settle(&it)
 		items = append(items, it)
@@ -162,12 +161,12 @@ func TestNoUserFacingTextSaysWorkspace(t *testing.T) {
 // title line: `C  ↳ P`. No row is indented, so names, ages and
 // second lines all line up.
 func TestViewNamesASubTasksParentAfterItsName(t *testing.T) {
-	p := subTask("P", "", agent("p", status.Working, time.Minute))
-	c := subTask("C", "P", agent("c", status.Working, 5*time.Minute))
+	p := subTask("P", "", agent("p", wire.StatusWorking, time.Minute))
+	c := subTask("C", "P", agent("c", wire.StatusWorking, 5*time.Minute))
 	p.Outcome, c.Outcome = "parent outcome", "child outcome"
 	settle(&p)
 	settle(&c)
-	m, _ := newModel(t, sorted([]view.Item{p, c}))
+	m, _ := newModel(t, sorted([]wire.Task{p, c}))
 	m.Update(tea.WindowSizeMsg{Width: 60, Height: 30})
 	lines := listText(m)
 	pi, ci := -1, -1
@@ -202,13 +201,13 @@ func TestViewNamesASubTasksParentAfterItsName(t *testing.T) {
 // hint with no room for a letter of the parent's name is left out.
 func TestViewCutsTheHintBeforeTheName(t *testing.T) {
 	parent := "P-" + strings.Repeat("p", 70)
-	p := subTask(parent, "", agent("p", status.Working, time.Minute))
-	short := subTask("C", parent, agent("c", status.Working, 2*time.Minute))
-	full := subTask(strings.Repeat("f", 29), parent, agent("f", status.Working, 3*time.Minute))
-	long := subTask("C-"+strings.Repeat("n", 70), parent, agent("n", status.Working, 4*time.Minute))
+	p := subTask(parent, "", agent("p", wire.StatusWorking, time.Minute))
+	short := subTask("C", parent, agent("c", wire.StatusWorking, 2*time.Minute))
+	full := subTask(strings.Repeat("f", 29), parent, agent("f", wire.StatusWorking, 3*time.Minute))
+	long := subTask("C-"+strings.Repeat("n", 70), parent, agent("n", wire.StatusWorking, 4*time.Minute))
 	long.Outcome = "child " + strings.Repeat("outcome ", 20)
 	settle(&long)
-	m, _ := newModel(t, sorted([]view.Item{p, short, full, long}))
+	m, _ := newModel(t, sorted([]wire.Task{p, short, full, long}))
 	m.Update(tea.WindowSizeMsg{Width: 80, Height: 30})
 	lw := m.listWidth()
 	if lw != 40 {
@@ -240,11 +239,11 @@ func TestViewCutsTheHintBeforeTheName(t *testing.T) {
 }
 
 func TestAMarkedTaskShowsWhyItsReady(t *testing.T) {
-	it := item("feat", true, agent("1", status.Working, time.Minute))
+	it := item("feat", true, agent("1", wire.StatusWorking, time.Minute))
 	it.Outcome = "Retire the exclusion"
 	settle(&it)
 	it.DoneReason, it.DoneAt = "the PR merged", now.Add(-2*time.Hour)
-	m, _ := newModel(t, []view.Item{it})
+	m, _ := newModel(t, []wire.Task{it})
 	lines := listText(m)
 	name := -1
 	for i, l := range lines {
@@ -267,7 +266,7 @@ func TestAMarkedTaskShowsWhyItsReady(t *testing.T) {
 func TestConfirmingRemoveNamesTheReason(t *testing.T) {
 	it := item("feat", true)
 	it.DoneReason, it.DoneAt = "the PR merged", now.Add(-time.Hour)
-	m, _ := newModel(t, []view.Item{it})
+	m, _ := newModel(t, []wire.Task{it})
 	press(m, "x")
 	want := " remove feat? ready: the PR merged; its worktree and session go; the branch stays  [y/N]"
 	if got := bottomLine(m); strings.TrimRight(got, " ") != want {
@@ -276,7 +275,7 @@ func TestConfirmingRemoveNamesTheReason(t *testing.T) {
 }
 
 func TestAnUnmarkedTasksConfirmationIsUnchanged(t *testing.T) {
-	m, _ := newModel(t, []view.Item{item("feat", true)})
+	m, _ := newModel(t, []wire.Task{item("feat", true)})
 	press(m, "x")
 	want := " remove feat? its worktree and session go; the branch stays  [y/N]"
 	if got := bottomLine(m); strings.TrimRight(got, " ") != want {
@@ -287,10 +286,10 @@ func TestAnUnmarkedTasksConfirmationIsUnchanged(t *testing.T) {
 // A marked sub task's reason sits under its name, where every row's second
 // line starts, and is cut within the list.
 func TestAMarkedSubTaskShowsWhyItsReadyUnderItsName(t *testing.T) {
-	p := subTask("P", "", agent("p", status.Working, time.Minute))
-	c := subTask("C", "P", agent("c", status.Working, 5*time.Minute))
+	p := subTask("P", "", agent("p", wire.StatusWorking, time.Minute))
+	c := subTask("C", "P", agent("c", wire.StatusWorking, 5*time.Minute))
 	c.DoneReason, c.DoneAt = "merged "+strings.Repeat("reason ", 20), now.Add(-time.Hour)
-	m, _ := newModel(t, sorted([]view.Item{p, c}))
+	m, _ := newModel(t, sorted([]wire.Task{p, c}))
 	m.Update(tea.WindowSizeMsg{Width: 80, Height: 30})
 	lw := m.listWidth()
 	lines := listText(m)
@@ -313,7 +312,7 @@ func TestAMarkedSubTaskShowsWhyItsReadyUnderItsName(t *testing.T) {
 func TestConfirmingRemoveCutsALongReason(t *testing.T) {
 	it := item("feat", true)
 	it.DoneReason, it.DoneAt = "the PR merged "+strings.Repeat("and more ", 30), now.Add(-time.Hour)
-	m, _ := newModel(t, []view.Item{it})
+	m, _ := newModel(t, []wire.Task{it})
 	m.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
 	press(m, "x")
 	got := strings.TrimRight(bottomLine(m), " ")
@@ -328,9 +327,9 @@ func TestPickerRowShowsAParkedRun(t *testing.T) {
 	it := item("feat", false)
 	it.Outcome = "Retire the exclusion"
 	settle(&it)
-	it.Run = view.RunRow{ID: "qid::run:1", DisplayID: "ab12cd34", Workflow: "remove", State: "parked",
+	it.Run = wire.TaskRun{ID: "qid::run:1", DisplayID: "ab12cd34", Workflow: "remove", State: "parked",
 		Activity: "trash:backend", Reason: "conflict: backend has changes", Since: now.Add(-time.Hour)}
-	m, _ := newModel(t, []view.Item{it})
+	m, _ := newModel(t, []wire.Task{it})
 	press(m, ".") // a task with no session is under "more"
 	if sel := m.Selected(); sel == nil || sel.Name != "feat" {
 		t.Fatalf("selected %+v, want feat", sel)
@@ -355,8 +354,8 @@ func TestPickerRowShowsAParkedRun(t *testing.T) {
 	}
 
 	// A task with no run shows its outcome, and no run row.
-	it.Run = view.RunRow{}
-	m, _ = newModel(t, []view.Item{it})
+	it.Run = wire.TaskRun{}
+	m, _ = newModel(t, []wire.Task{it})
 	press(m, ".")
 	if rowWith(m, "Retire the exclusion") == "" || strings.Contains(ansi.Strip(m.View()), "⚠") {
 		t.Errorf("with no run:\n%s", ansi.Strip(m.View()))
@@ -368,10 +367,10 @@ func TestPickerRowShowsAParkedRun(t *testing.T) {
 // it, and a reason's line breaks are spaces.
 func TestTheRunRowKeepsItsCommandBeforeALongReason(t *testing.T) {
 	it := item("feat", false)
-	it.Run = view.RunRow{ID: "qid::run:1", DisplayID: "ab12cd34", Workflow: "remove", State: "parked",
+	it.Run = wire.TaskRun{ID: "qid::run:1", DisplayID: "ab12cd34", Workflow: "remove", State: "parked",
 		Activity: "trash:backend", Reason: "conflict:\n" + strings.Repeat("backend has changes you haven't committed ", 12),
 		Since: now.Add(-time.Hour)}
-	m, _ := newModel(t, []view.Item{it})
+	m, _ := newModel(t, []wire.Task{it})
 	frame := ansi.Strip(m.View())
 	if !strings.Contains(frame, "(wisp workflow show ab12cd34): conflict:") {
 		t.Errorf("the run row lacks its command, then the reason on one line:\n%s", frame)
@@ -413,5 +412,23 @@ func TestAConfigErrorShowsAboveTheList(t *testing.T) {
 	m.Update(Feed{List: &List{Items: sample()}})
 	if text := strings.Join(listText(m), "\n"); strings.Contains(text, "config.toml") {
 		t.Errorf("a list whose config decodes still shows the config line:\n%s", text)
+	}
+}
+
+// The detail's header shows the task's attention with its first agent's
+// glyph, as wispd gives it: agents come most urgent first. A live task
+// with no agent is idle, with no glyph.
+func TestTheHeaderGlyphIsTheFirstAgents(t *testing.T) {
+	waiting := agent("2", wire.StatusNeedsYou, 2*time.Minute)
+	waiting.Reason = wire.ReasonApproval
+	it := item("feat", true, agent("1", wire.StatusWorking, time.Minute), waiting)
+	m, _ := newModel(t, []wire.Task{it})
+	if got := lineWith(detailLines(m), "feat"); got != "feat  ! needs you" {
+		t.Errorf("header = %q, want %q", got, "feat  ! needs you")
+	}
+
+	m, _ = newModel(t, []wire.Task{item("feat", true)})
+	if got := lineWith(detailLines(m), "feat"); got != "feat  idle" {
+		t.Errorf("header with no agent = %q, want %q", got, "feat  idle")
 	}
 }

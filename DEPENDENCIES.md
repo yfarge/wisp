@@ -14,6 +14,12 @@ graph TD
   apps/hooks --> wire
   apps/picker --> client
   apps/picker --> common/*
+  apps/picker --> domain-agent
+  apps/picker --> domain-platform-policy
+  apps/picker --> gateway/git
+  apps/picker --> gateway/process
+  apps/picker --> gateway/tmux
+  apps/picker --> testkit
   apps/picker --> wire
   apps/wispd --> client
   apps/wispd --> common/*
@@ -34,9 +40,7 @@ graph TD
   command --> domain-platform-policy
   command --> domain-platform-workflow
   command --> domain-repo
-  command --> domain-session
   command --> domain-setup
-  command --> domain-status
   command --> domain-task
   command --> domain-worktree
   command --> gateway/claude
@@ -47,7 +51,6 @@ graph TD
   command --> gateway/sqlite
   command --> gateway/tmux
   command --> log
-  command --> pick
   command --> skill
   command --> taskhook
   command --> testkit
@@ -130,12 +133,11 @@ graph TD
   gateway/* --> common/*
   log
   main --> apps/cli
+  main --> apps/picker
   main --> apps/wispd
   main --> command
   main --> common/*
   main --> log
-  pick --> domain-orchestration
-  pick --> domain-status
   skill
   taskhook --> gateway/claude
   testkit --> client

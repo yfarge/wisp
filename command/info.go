@@ -11,8 +11,6 @@ import (
 
 	"wisp/lib/client"
 	"wisp/lib/common/errs"
-	"wisp/lib/domain-orchestration/view"
-	"wisp/lib/domain-status/status"
 	"wisp/lib/wire"
 )
 
@@ -44,20 +42,20 @@ func RunInfo(args []string) error {
 	if err != nil {
 		return client.FromWire(err)
 	}
-	printInfo(os.Stdout, itemOf(got.Task), got.Worktree)
+	printInfo(os.Stdout, got.Task, got.Worktree)
 	return nil
 }
 
 // printInfo writes info's rows for it; only, when not empty, names the
 // one worktree (its RepoRow.ID) to show.
-func printInfo(out io.Writer, it view.Item, only string) {
+func printInfo(out io.Writer, it wire.Task, only string) {
 	row := func(k, v string) { fmt.Fprintf(out, "%-10s %s\n", k, v) }
 	repos, oldLayout := it.Repos, it.OldLayout
 	if only != "" {
 		repos, oldLayout = nil, false
 		for _, r := range it.Repos {
 			if r.ID == only {
-				repos, oldLayout = []view.RepoRow{r}, r.OldLayout
+				repos, oldLayout = []wire.TaskRepo{r}, r.OldLayout
 				row("worktree", r.Address)
 			}
 		}
@@ -123,7 +121,7 @@ func printInfo(out io.Writer, it view.Item, only string) {
 		fmt.Fprintln(out)
 	}
 	for _, a := range it.Agents {
-		line := fmt.Sprintf("%s %s in %s", a.Harness, status.Describe(status.Status(a.Status), a.Reason), a.TmuxPane)
+		line := fmt.Sprintf("%s %s in %s", a.Harness, a.Said, a.TmuxPane)
 		if a.Title != "" {
 			line += ": " + a.Title
 		}
@@ -133,7 +131,7 @@ func printInfo(out io.Writer, it view.Item, only string) {
 
 // runLine is info's run row (Decision 28): the workflow, where it stands,
 // the activity it is at, why it parked (on one line), and how to see it.
-func runLine(r view.RunRow) string {
+func runLine(r wire.TaskRun) string {
 	line := r.Workflow + " " + r.State + " at " + r.Activity
 	if r.Reason != "" {
 		line += ": " + oneLineText(r.Reason)
@@ -143,7 +141,7 @@ func runLine(r view.RunRow) string {
 
 // setupLine is info's setup row: where a worktree's setup stands, as the
 // picker says it, and whether a lockfile changed since it last succeeded.
-func setupLine(s view.SetupRow) string {
+func setupLine(s wire.TaskSetup) string {
 	started := s.StartedAt.Local().Format("Jan 2 15:04:05")
 	took := s.FinishedAt.Sub(s.StartedAt).Round(time.Second)
 	ended := s.FinishedAt.Local().Format("Jan 2 15:04")

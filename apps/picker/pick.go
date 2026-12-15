@@ -1,4 +1,4 @@
-package command
+package picker
 
 import (
 	"context"
@@ -13,16 +13,15 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 
+	"wisp/apps/picker/pick"
 	"wisp/lib/client"
 	"wisp/lib/common/actor"
 	"wisp/lib/common/errs"
-	"wisp/lib/domain-orchestration/view"
 	policycheck "wisp/lib/domain-platform-policy/check"
 	"wisp/lib/gateway/git"
 	"wisp/lib/gateway/process"
 	"wisp/lib/gateway/tmux"
 	"wisp/lib/wire"
-	"wisp/pick"
 )
 
 // pickSession is the hidden session the always-running picker lives in.
@@ -34,7 +33,7 @@ const pickUsage = "usage: wisp pick [--serve]"
 // _wisp session, shown by prefix + s; without, it runs once in the current
 // tmux pane.
 func RunPick(args []string) error {
-	args, serve := takeFlag(args, "--serve")
+	args, serve := cutFlag(args, "--serve")
 	if len(args) > 0 {
 		return errs.UsageText(pickUsage)
 	}
@@ -45,7 +44,7 @@ func RunPick(args []string) error {
 			os.Unsetenv(name)
 		}
 	}
-	if err := policycheck.CheckActor(caller(), "picker", "open", policycheck.Facts{}); err != nil {
+	if err := policycheck.CheckActor(localCaller(), "picker", "open", policycheck.Facts{}); err != nil {
 		return err
 	}
 	if os.Getenv("TMUX") == "" && os.Getenv("WISP_TMUX_SOCKET") == "" {
@@ -159,7 +158,7 @@ func pickerFeed(ctx context.Context, c *client.Client, p client.Paths, kick func
 			if l.Error != "" {
 				said = "wispd: " + l.Error
 			}
-			offer(out, pick.Feed{List: &pick.List{Items: itemsOf(wire.Tasks{Tasks: l.Tasks}), Config: l.Config}, Problem: said})
+			offer(out, pick.Feed{List: &pick.List{Items: l.Tasks, Config: l.Config}, Problem: said})
 		})
 		cancel()
 		var skew *client.SkewError
@@ -374,14 +373,14 @@ func exactTarget(target string) string {
 	return tmux.SessionTarget(target)
 }
 
-func (a *pickActions) Start(it *view.Item) error {
+func (a *pickActions) Start(it *wire.Task) error {
 	if out, err := process.RunSelf("resume", "--no-attach", it.Name); err != nil {
 		return fmt.Errorf("starting %s: %s", it.Name, strings.TrimSpace(string(out)))
 	}
 	return nil
 }
 
-func (a *pickActions) Switch(it *view.Item, pane string) error {
+func (a *pickActions) Switch(it *wire.Task, pane string) error {
 	target := it.Session
 	if pane != "" {
 		// Best-effort: switchFrom below fails if the pane is gone.
@@ -414,7 +413,7 @@ func (a *pickActions) Leave() error {
 
 // Remove runs once the picker has checked for uncommitted changes and you
 // confirmed the unpushed commits, which stay on the kept branch.
-func (a *pickActions) Remove(it *view.Item) error {
+func (a *pickActions) Remove(it *wire.Task) error {
 	return runWs(removeArgs(it)...)
 }
 
@@ -422,18 +421,18 @@ func (a *pickActions) Remove(it *view.Item) error {
 // a record from the old layout says to run wisp migrate. --allow-unpushed,
 // not --force: remove checks again for uncommitted changes as it removes,
 // since an agent may have written some since you pressed x.
-func removeArgs(it *view.Item) []string {
+func removeArgs(it *wire.Task) []string {
 	return []string{"remove", "--allow-unpushed", it.Name}
 }
 
-func (a *pickActions) Archive(it *view.Item) error {
+func (a *pickActions) Archive(it *wire.Task) error {
 	return runWs("archive", it.Name)
 }
 
 // Rerun runs setup again for the item's worktrees that want it (failed,
 // died or stale, and not running), going on past one that errors, such as
 // one whose failed setup window is still open.
-func (a *pickActions) Rerun(it *view.Item) error {
+func (a *pickActions) Rerun(it *wire.Task) error {
 	var errs []error
 	for _, name := range setupNames(it) {
 		if err := runWs("setup", name); err != nil {
@@ -446,7 +445,7 @@ func (a *pickActions) Rerun(it *view.Item) error {
 // setupNames are the addresses (<task>/<repo>) of the item's worktrees
 // whose setup wants rerunning (RepoRow.Setup.Rerun), or of all of them
 // when none does.
-func setupNames(it *view.Item) []string {
+func setupNames(it *wire.Task) []string {
 	var all, some []string
 	for _, r := range it.Repos {
 		all = append(all, r.Address)
@@ -463,33 +462,39 @@ func setupNames(it *view.Item) []string {
 // Create makes a task called name with the repo of the selected item's
 // first worktree (or adds it to the task of that name), running wisp add
 // from the repo's main checkout, then switches to the task.
-func (a *pickActions) Create(from *view.Item, name string) error {
+func (a *pickActions) Create(from *wire.Task, name string) error {
 	wt := from.Repos[0].Path
 	dir, err := git.MainCheckout(context.Background(), wt)
 	if err != nil {
 		return fmt.Errorf("finding %s's repo: %v", from.Name, err)
 	}
 	if out, err := process.RunSelfIn(dir, "add", "--no-attach", name); err != nil {
-		return fmt.Errorf("creating %s: %s", name, lastLine(string(out)))
+		return fmt.Errorf("creating %s: %s", name, lastOutputLine(string(out)))
 	}
 	// wisp add names the new task's session after it.
-	return a.Switch(&view.Item{Name: name, Session: name, Live: true}, "")
+	return a.Switch(&wire.Task{Name: name, Session: name, Live: true}, "")
 }
 
-func (a *pickActions) Unsaved(it *view.Item) (dirty, unpushed int, err error) {
+func (a *pickActions) Unsaved(it *wire.Task) (dirty, unpushed int, err error) {
 	for _, r := range it.Repos {
 		if r.Gone {
 			continue // nothing to lose, as wisp remove sees it
 		}
-		d, u, err := gitUnsaved(r.Path)
+		// err says git couldn't tell, which is no reason to think nothing
+		// would be lost.
+		u, err := git.UnsavedIn(context.Background(), r.Path)
 		if err != nil {
 			return 0, 0, err
 		}
-		if u > 0 && !onBranch(r.Path) {
+		if u.Unpushed > 0 && !git.OnBranch(context.Background(), r.Path) {
 			// The confirm would say the branch keeps them; none does.
-			return 0, 0, pick.Refusal(fmt.Sprintf("has %d %s on a detached HEAD, which no branch keeps", u, plural(u, "commit", "commits")))
+			commits := "commits"
+			if u.Unpushed == 1 {
+				commits = "commit"
+			}
+			return 0, 0, pick.Refusal(fmt.Sprintf("has %d %s on a detached HEAD, which no branch keeps", u.Unpushed, commits))
 		}
-		dirty, unpushed = dirty+d, unpushed+u
+		dirty, unpushed = dirty+u.Dirty, unpushed+u.Unpushed
 	}
 	return dirty, unpushed, nil
 }
@@ -497,14 +502,9 @@ func (a *pickActions) Unsaved(it *view.Item) (dirty, unpushed int, err error) {
 func runWs(args ...string) error {
 	out, err := process.RunSelf(args...)
 	if err != nil {
-		return fmt.Errorf("wisp %s: %s", strings.Join(args, " "), lastLine(string(out)))
+		return fmt.Errorf("wisp %s: %s", strings.Join(args, " "), lastOutputLine(string(out)))
 	}
 	return nil
-}
-
-func lastLine(s string) string {
-	ls := strings.Split(strings.TrimSpace(s), "\n")
-	return strings.TrimPrefix(ls[len(ls)-1], "wisp: ")
 }
 
 // pickBinding is prefix + s: it records the client, where it came from and

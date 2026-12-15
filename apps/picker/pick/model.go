@@ -1,6 +1,6 @@
 // Package pick is wisp pick, the task picker on prefix + s: tasks
 // in status sections on the left, the selected one's agents on the right.
-// It draws the view.Items each Feed brings (Options.Feed: wisp pick's
+// It draws the wire.Tasks each Feed brings (Options.Feed: wisp pick's
 // follows wispd's watch), and the problem and config error it says; it
 // reads nothing itself. Its rows stay until the next list replaces them.
 package pick
@@ -17,8 +17,7 @@ import (
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
 
-	"wisp/lib/domain-orchestration/view"
-	"wisp/lib/domain-status/status"
+	"wisp/lib/wire"
 )
 
 // Actions are what the picker does to the world. The real ones drive tmux
@@ -28,20 +27,20 @@ import (
 type Actions interface {
 	// Start starts the item's session when it isn't running, resuming it
 	// when archived, without going there.
-	Start(it *view.Item) error
+	Start(it *wire.Task) error
 	// Switch goes to the item's running session, or to one of its panes.
-	Switch(it *view.Item, tmuxPane string) error
+	Switch(it *wire.Task, tmuxPane string) error
 	// Leave goes back to where you were; err says there's nowhere to go.
 	Leave() error
-	Remove(it *view.Item) error
+	Remove(it *wire.Task) error
 	// Archive stops the session and hides the task; Enter resumes it.
-	Archive(it *view.Item) error
-	Rerun(it *view.Item) error
+	Archive(it *wire.Task) error
+	Rerun(it *wire.Task) error
 	// Create makes a task called name with from's repo, or adds the repo to it.
-	Create(from *view.Item, name string) error
+	Create(from *wire.Task, name string) error
 	// Unsaved counts uncommitted changes and unpushed commits; err says
 	// git couldn't.
-	Unsaved(it *view.Item) (dirty, unpushed int, err error)
+	Unsaved(it *wire.Task) (dirty, unpushed int, err error)
 }
 
 // Refusal is an Unsaved error that says why removing would lose work git
@@ -60,7 +59,7 @@ type Feed struct {
 
 // List is the tasks, as wispd's watch last gave them.
 type List struct {
-	Items  []view.Item // in Assemble's order
+	Items  []wire.Task // in Assemble's order
 	Config string      // why config.toml doesn't decode; "" when it does
 }
 
@@ -88,7 +87,7 @@ type Options struct {
 // Model is the picker.
 type Model struct {
 	opt    Options
-	items  []view.Item // the picker's own copy of the last list
+	items  []wire.Task // the picker's own copy of the last list
 	loaded bool        // a list came (or SetItems was called)
 
 	// problem is what's wrong while wispd can't give a list, or why its
@@ -107,9 +106,9 @@ type Model struct {
 	inAgents             bool
 	agentSel             int
 	help                 bool
-	confirm              *view.Item // remove, waiting for y
+	confirm              *wire.Task // remove, waiting for y
 	confirmUnpushed      int
-	creating             *view.Item // create, typing a name
+	creating             *wire.Task // create, typing a name
 	name                 string
 	toast                string
 	toastAt              time.Time
@@ -143,8 +142,8 @@ func (m *Model) Restart() bool { return m.restart }
 // row. It keeps a copy in a new slice, so an item handed to an action
 // earlier keeps what it held. A task with no worktree has no row, as in
 // wisp list (Decision 6).
-func (m *Model) SetItems(items []view.Item) {
-	m.items = slices.DeleteFunc(slices.Clone(items), func(it view.Item) bool { return len(it.Repos) == 0 })
+func (m *Model) SetItems(items []wire.Task) {
+	m.items = slices.DeleteFunc(slices.Clone(items), func(it wire.Task) bool { return len(it.Repos) == 0 })
 	m.loaded = true
 	if id := m.idOf(m.want); id != "" {
 		m.sel, m.want = id, ""
@@ -165,7 +164,7 @@ type doneMsg struct {
 // startedMsg is a session started by Enter, to switch to now unless you
 // moved on meanwhile (moves changed).
 type startedMsg struct {
-	it    *view.Item
+	it    *wire.Task
 	pane  string
 	moves int
 	err   error
@@ -265,7 +264,7 @@ type row struct {
 	header string
 	style  lipgloss.Style
 	more   int // the collapsed line: how many are hidden
-	it     *view.Item
+	it     *wire.Task
 	parent string // its live parent's name, shown after its own; "" for none
 }
 
@@ -280,9 +279,9 @@ func (r row) id() string {
 }
 
 // visible is the items the list filter lets through.
-func (m *Model) visible() []*view.Item {
+func (m *Model) visible() []*wire.Task {
 	q := strings.ToLower(m.filter)
-	var out []*view.Item
+	var out []*wire.Task
 	for i := range m.items {
 		it := &m.items[i]
 		hay := it.Name + " " + it.Outcome
@@ -301,23 +300,23 @@ func (m *Model) visible() []*view.Item {
 
 // attention is the item's status as the list shows it: None with no
 // session or archived.
-func attention(it *view.Item) status.Status { return status.Status(it.Attention) }
+func attention(it *wire.Task) string { return it.Attention }
 
-var sectionNames = map[status.Status]string{
-	status.NeedsYou: "NEEDS YOU", status.Done: "DONE", status.Working: "WORKING", status.Idle: "IDLE",
+var sectionNames = map[string]string{
+	wire.StatusNeedsYou: "NEEDS YOU", wire.StatusDone: "DONE", wire.StatusWorking: "WORKING", wire.StatusIdle: "IDLE",
 }
 
 // liveParents maps each item whose parent is running, not archived, and
 // also in items to that parent's name, which its row shows (Decision 12).
 // A task that is its own parent names none.
-func liveParents(items []*view.Item) map[*view.Item]string {
-	byID := map[string]*view.Item{}
+func liveParents(items []*wire.Task) map[*wire.Task]string {
+	byID := map[string]*wire.Task{}
 	for _, it := range items {
 		if it.ID != "" && it.Live && !it.Archived {
 			byID[it.ID] = it
 		}
 	}
-	out := map[*view.Item]string{}
+	out := map[*wire.Task]string{}
 	for _, it := range items {
 		if p := byID[it.ParentID]; p != nil && p != it {
 			out[it] = p.Name
@@ -333,16 +332,16 @@ func (m *Model) rows() []row {
 	// with no session or archived is hidden until . shows it, but one with
 	// an unfinished run: a parked remove, archive or migrate is there, and
 	// needs you.
-	sectionOf := func(it *view.Item) (section, title string, style lipgloss.Style, hide bool) {
+	sectionOf := func(it *wire.Task) (section, title string, style lipgloss.Style, hide bool) {
 		hide = it.Run.State == ""
 		if it.Archived {
 			return "archived", "ARCHIVED", dim.Bold(true), hide
 		}
 		s := attention(it)
-		if s == status.None {
+		if s == wire.StatusNone {
 			return "none", "NO SESSION", dim.Bold(true), hide
 		}
-		return string(s), sectionNames[s], statusStyle(s).Bold(true), false
+		return s, sectionNames[s], statusStyle(s).Bold(true), false
 	}
 	count := map[string]int{}
 	hidden := 0
@@ -405,7 +404,7 @@ func (m *Model) fixSelection() {
 	}
 }
 
-func agentsOrNil(it *view.Item) []view.AgentRow {
+func agentsOrNil(it *wire.Task) []wire.TaskAgent {
 	if it == nil {
 		return nil
 	}
@@ -413,7 +412,7 @@ func agentsOrNil(it *view.Item) []view.AgentRow {
 }
 
 // Selected is the selected item, nil on the collapsed line or when empty.
-func (m *Model) Selected() *view.Item {
+func (m *Model) Selected() *wire.Task {
 	rows := m.rows()
 	if i := m.selIndex(rows); i >= 0 {
 		return rows[i].it
@@ -425,13 +424,13 @@ func (m *Model) Selected() *view.Item {
 func (m *Model) InAgents() bool { return m.inAgents }
 
 // agents is the selected item's agents, narrowed by the agent filter.
-func (m *Model) agents() []*view.AgentRow {
+func (m *Model) agents() []*wire.TaskAgent {
 	it := m.Selected()
 	if it == nil {
 		return nil
 	}
 	q := strings.ToLower(m.agentFilter)
-	var out []*view.AgentRow
+	var out []*wire.TaskAgent
 	for i := range it.Agents {
 		a := &it.Agents[i]
 		hay := strings.ToLower(strings.Join([]string{a.Title, a.Window, a.Reason, a.Recap, a.LastPrompt, a.LastReply}, " "))
@@ -443,7 +442,7 @@ func (m *Model) agents() []*view.AgentRow {
 }
 
 // SelectedAgent is the chosen agent while the focus is on the agents.
-func (m *Model) SelectedAgent() *view.AgentRow {
+func (m *Model) SelectedAgent() *wire.TaskAgent {
 	as := m.agents()
 	if !m.inAgents || m.agentSel >= len(as) {
 		return nil
@@ -667,7 +666,7 @@ func (m *Model) run(doing string, f func() error, done string) tea.Cmd {
 // switchTo goes to an item, or one of its panes. One with no session is
 // started first, which can take seconds (resume waits for its agents), so
 // it says so meanwhile, and switches only if you haven't moved on.
-func (m *Model) switchTo(it *view.Item, pane string) tea.Cmd {
+func (m *Model) switchTo(it *wire.Task, pane string) tea.Cmd {
 	if !canStart(it) {
 		m.say(it.Name + "'s worktree is gone, so it can't start; x removes it")
 		return nil
@@ -684,7 +683,7 @@ func (m *Model) switchTo(it *view.Item, pane string) tea.Cmd {
 	}
 }
 
-func (m *Model) switchCmd(it *view.Item, pane string) tea.Cmd {
+func (m *Model) switchCmd(it *wire.Task, pane string) tea.Cmd {
 	serve := m.opt.Serve
 	m.inFlight++
 	return func() tea.Msg {
@@ -789,12 +788,12 @@ func (m *Model) listKey(k string) (tea.Model, tea.Cmd) {
 // canStart reports whether Enter can go to the item: a running session
 // can, and one that isn't can be started unless a worktree is gone
 // (resume refuses then).
-func canStart(it *view.Item) bool { return (it.Live && !it.Archived) || !it.Gone }
+func canStart(it *wire.Task) bool { return (it.Live && !it.Archived) || !it.Gone }
 
 // canRerunSetup reports whether s may rerun the item's setup: only in a
 // running session, where it runs in the setup window. With no session it
 // would run hidden inside the picker for minutes.
-func canRerunSetup(it *view.Item) bool { return it.Live && !it.Archived }
+func canRerunSetup(it *wire.Task) bool { return it.Live && !it.Archived }
 
 func plural(n int, one, many string) string {
 	if n == 1 {
@@ -837,9 +836,9 @@ func (m *Model) agentKey(k string) (tea.Model, tea.Cmd) {
 // nextWaiting selects the item that has needed you longest, else the
 // longest done: by Urgency, then the oldest Since.
 func (m *Model) nextWaiting() {
-	var best *view.Item
+	var best *wire.Task
 	for _, it := range m.visible() {
-		if s := attention(it); s != status.NeedsYou && s != status.Done {
+		if s := attention(it); s != wire.StatusNeedsYou && s != wire.StatusDone {
 			continue
 		}
 		if best == nil || it.Urgency < best.Urgency ||

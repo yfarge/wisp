@@ -7,76 +7,27 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/x/ansi"
-
-	"wisp/lib/client"
 	"wisp/lib/common/errs"
 	"wisp/lib/domain-orchestration/addtest"
-	"wisp/lib/domain-orchestration/view"
 	"wisp/lib/gateway/sqlite"
+	"wisp/lib/wire"
 	"wisp/log"
 )
-
-// A worktree deleted by hand after wisp made it shows as gone in wisp
-// list, wisp info and the picker, which doesn't offer to start it.
-func TestAWorktreeDeletedByHandShowsAsGone(t *testing.T) {
-	s := newSandbox(t, "")
-	t.Setenv("WISP_TMUX_SOCKET", s.Sock)
-	s.Repo("backend")
-	if out, err := s.Wisp(s.Path("src/backend"), "add", "gone", "--no-attach"); err != nil {
-		t.Fatalf("wisp add: %v\n%s", err, out)
-	}
-	if out, err := s.Wisp(s.Home, "archive", "gone"); err != nil {
-		t.Fatalf("wisp archive: %v\n%s", err, out)
-	}
-	if err := os.RemoveAll(s.Path("worktrees/gone/backend")); err != nil {
-		t.Fatal(err)
-	}
-
-	if out, _ := s.Wisp(s.Home, "list", "--all"); !strings.Contains(out, "worktree gone") {
-		t.Errorf("wisp list --all doesn't say the worktree is gone:\n%s", out)
-	}
-	if out, _ := s.Wisp(s.Home, "info", "gone"); !strings.Contains(out, "worktree missing") {
-		t.Errorf("wisp info doesn't say the worktree is missing:\n%s", out)
-	}
-	if out, _ := s.Wisp(s.Home, "list", "--all", "--json"); !strings.Contains(out, `"missing": true`) {
-		t.Errorf("wisp list --all --json doesn't say the worktree is missing:\n%s", out)
-	}
-
-	p := client.PathsIn(s.Path("state/wisp"))
-	m := pickerWithFirstList(t, client.New(p.Socket, client.WithKind("picker")), p, time.Now)
-	m.Update(tea.WindowSizeMsg{Width: 120, Height: 30})
-	m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(".")}) // it's archived
-	if it := m.Selected(); it == nil || it.Name != "gone" {
-		t.Fatalf("the picker selected %+v, want gone", it)
-	}
-	frame := ansi.Strip(m.View())
-	for _, want := range []string{"worktree gone", "Its worktree is gone, so it can't start."} {
-		if !strings.Contains(frame, want) {
-			t.Errorf("the picker doesn't say %q:\n%s", want, frame)
-		}
-	}
-	if strings.Contains(frame, "enter resume") {
-		t.Errorf("the picker offers to resume a task whose worktree is gone:\n%s", frame)
-	}
-}
 
 // The table's "worktree gone" is the Item's Gone, which Assemble works
 // out: list doesn't work it out again from the repos.
 func TestListSaysGoneWhenTheItemIs(t *testing.T) {
 	var out bytes.Buffer
-	printTable(&out, listRows([]view.Item{{Name: "g", Gone: true, Repos: []view.RepoRow{{Repo: "r", Path: "/w/r"}}}}, false))
+	printTable(&out, listRows([]wire.Task{{Name: "g", Gone: true, Repos: []wire.TaskRepo{{Repo: "r", Path: "/w/r"}}}}, false))
 	if !strings.Contains(out.String(), "worktree gone") {
 		t.Errorf("the table doesn't say the worktree is gone:\n%s", out.String())
 	}
 }
 
 func TestListMarksStateAndHidesArchived(t *testing.T) {
-	r := []view.RepoRow{{Repo: "r", Path: "/w/r"}}
-	items := []view.Item{
+	r := []wire.TaskRepo{{Repo: "r", Path: "/w/r"}}
+	items := []wire.Task{
 		{Name: "live", Repos: r, Live: true},
 		{Name: "quiet", Repos: r},
 		{Name: "old", Repos: r, Dormant: true},
@@ -104,11 +55,11 @@ func TestListMarksStateAndHidesArchived(t *testing.T) {
 // its workflow and where it stands, after the task's own state. list
 // --json keeps its shape.
 func TestListStateNamesARun(t *testing.T) {
-	r := []view.RepoRow{{Repo: "backend", Path: "/w/backend"}}
-	items := []view.Item{
-		{Name: "W", Repos: r, Run: view.RunRow{Workflow: "remove", State: "parked", Activity: "trash:backend"}},
-		{Name: "V", Repos: r, Live: true, Run: view.RunRow{Workflow: "add", State: "interrupted", Activity: "checkout:backend"}},
-		{Name: "O", Repos: r, OldLayout: true, Run: view.RunRow{Workflow: "migrate", State: "running", Activity: "move:backend"}},
+	r := []wire.TaskRepo{{Repo: "backend", Path: "/w/backend"}}
+	items := []wire.Task{
+		{Name: "W", Repos: r, Run: wire.TaskRun{Workflow: "remove", State: "parked", Activity: "trash:backend"}},
+		{Name: "V", Repos: r, Live: true, Run: wire.TaskRun{Workflow: "add", State: "interrupted", Activity: "checkout:backend"}},
+		{Name: "O", Repos: r, OldLayout: true, Run: wire.TaskRun{Workflow: "migrate", State: "running", Activity: "move:backend"}},
 		{Name: "Q", Repos: r},
 	}
 	var out bytes.Buffer
@@ -140,10 +91,10 @@ func TestListStateNamesARun(t *testing.T) {
 // The rows are sorted by name, skip tasks with no worktree, and take the
 // folder from the first repo's path when the task has none.
 func TestListSkipsTasksWithNoWorktree(t *testing.T) {
-	items := []view.Item{
-		{Name: "b", Folder: "/t/b", Repos: []view.RepoRow{{Repo: "r", Path: "/t/b/r"}}},
+	items := []wire.Task{
+		{Name: "b", Folder: "/t/b", Repos: []wire.TaskRepo{{Repo: "r", Path: "/t/b/r"}}},
 		{Name: "empty", Folder: "/t/empty"},
-		{Name: "a", Repos: []view.RepoRow{{Repo: "r", Path: "/w/a/r"}, {Repo: "s", Path: "/w/a/s"}}, OldLayout: true},
+		{Name: "a", Repos: []wire.TaskRepo{{Repo: "r", Path: "/w/a/r"}, {Repo: "s", Path: "/w/a/s"}}, OldLayout: true},
 	}
 	rows := listRows(items, true)
 	if len(rows) != 2 || rows[0].Name != "a" || rows[1].Name != "b" {
@@ -165,9 +116,9 @@ func TestListSkipsTasksWithNoWorktree(t *testing.T) {
 // its row, so wisp list shows the run waiting on it. Its folder is "-"
 // when the task has none.
 func TestListKeepsATaskWithNoWorktreeButARun(t *testing.T) {
-	items := []view.Item{
-		{Name: "half", Folder: "/t/half", Run: view.RunRow{Workflow: "add", State: "interrupted", Activity: "checkout:backend"}},
-		{Name: "gone", Run: view.RunRow{Workflow: "remove", State: "parked", Activity: "forget"}},
+	items := []wire.Task{
+		{Name: "half", Folder: "/t/half", Run: wire.TaskRun{Workflow: "add", State: "interrupted", Activity: "checkout:backend"}},
+		{Name: "gone", Run: wire.TaskRun{Workflow: "remove", State: "parked", Activity: "forget"}},
 		{Name: "empty", Folder: "/t/empty"},
 	}
 	rows := listRows(items, false)
@@ -193,9 +144,9 @@ func TestListKeepsATaskWithNoWorktreeButARun(t *testing.T) {
 }
 
 func TestListShowsTheFirstAgentsTitleWhenThereIsNoOutcome(t *testing.T) {
-	r := []view.RepoRow{{Repo: "r", Path: "/w/r"}}
+	r := []wire.TaskRepo{{Repo: "r", Path: "/w/r"}}
 	var out bytes.Buffer
-	printTable(&out, listRows([]view.Item{
+	printTable(&out, listRows([]wire.Task{
 		{Name: "titled", Repos: r, Line: "Fix the flaky login test", LineIsTitle: true},
 		{Name: "outcome", Repos: r, Outcome: "Ship it", Line: "Ship it"},
 	}, false))
@@ -206,7 +157,7 @@ func TestListShowsTheFirstAgentsTitleWhenThereIsNoOutcome(t *testing.T) {
 }
 
 func TestListJSONKeepsOnlyTheStoredOutcome(t *testing.T) {
-	rows := listRows([]view.Item{{Name: "x", Repos: []view.RepoRow{{Repo: "r", Path: "/w/r"}}, Line: "from an agent", LineIsTitle: true}}, false)
+	rows := listRows([]wire.Task{{Name: "x", Repos: []wire.TaskRepo{{Repo: "r", Path: "/w/r"}}, Line: "from an agent", LineIsTitle: true}}, false)
 	b, _ := json.Marshal(rows[0])
 	if strings.Contains(string(b), "from an agent") || !strings.Contains(string(b), `"about":""`) {
 		t.Errorf("json = %s", b)
@@ -237,10 +188,11 @@ func TestListFailsWhenTheDatabaseFails(t *testing.T) {
 	}
 }
 
-// tmux failing reads as nothing running in list, info and the picker.
-// wispd, which asks tmux, logs why, once; the commands say nothing of it,
-// with -v or without, and the picker never writes on stderr, its screen.
-func TestListAndInfoLogATmuxErrorWhenVerboseAndThePickerDoesNot(t *testing.T) {
+// tmux failing reads as nothing running in list and info. wispd, which
+// asks tmux, logs why, once; the commands say nothing of it, with -v or
+// without. The picker's half is the picker's
+// TestThePickerWritesNothingOnStderrWhenWispdsTmuxFails.
+func TestListAndInfoSayNothingOfAFailedTmuxWhichWispdLogsOnce(t *testing.T) {
 	// wispd's tmux fails.
 	bin := t.TempDir()
 	if err := os.WriteFile(filepath.Join(bin, "tmux"), []byte("#!/bin/sh\necho 'tmux broke' >&2\nexit 1\n"), 0o755); err != nil {
@@ -260,10 +212,6 @@ func TestListAndInfoLogATmuxErrorWhenVerboseAndThePickerDoesNot(t *testing.T) {
 		for name, run := range map[string]func() error{
 			"list": func() error { return RunList(nil) },
 			"info": func() error { return RunInfo([]string{"a"}) },
-			"picker": func() error {
-				pickerWithFirstList(t, client.New(w.Socket, client.WithKind("picker")), w.Paths, time.Now)
-				return nil
-			},
 		} {
 			var runErr error
 			stderr := stderrOf(t, func() {
@@ -285,7 +233,7 @@ func TestListAndInfoLogATmuxErrorWhenVerboseAndThePickerDoesNot(t *testing.T) {
 
 func TestNoUserFacingTextSaysWorkspace(t *testing.T) {
 	var b strings.Builder
-	printTable(&b, listRows([]view.Item{{Name: "ENG-1", Repos: []view.RepoRow{{Repo: "backend", Path: "/w/backend"}}}}, false))
+	printTable(&b, listRows([]wire.Task{{Name: "ENG-1", Repos: []wire.TaskRepo{{Repo: "backend", Path: "/w/backend"}}}}, false))
 	printTable(&b, nil)
 	if strings.Contains(strings.ToLower(b.String()), "workspace") {
 		t.Errorf("wisp list says workspace:\n%s", b.String())

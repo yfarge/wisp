@@ -3,8 +3,10 @@ package orchestration_test
 import (
 	"go/parser"
 	"go/token"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -50,9 +52,10 @@ func imports(t *testing.T, root, dir string) map[string]bool {
 }
 
 // The workflows wispd runs read their config through their domains'
-// sections, and import nothing of wisp's command or the root config
-// package, even through another package. add and remove rebuild a
-// stopped session with resume, and remove imports nothing of add.
+// sections, and import nothing of wisp's command, the root config package
+// or an app (wisp/apps/...), even through another package. add and remove
+// rebuild a stopped session with resume, and remove imports nothing of
+// add.
 func TestTheWorkflowsWispdRunsImportNoCommandAndNoRootConfig(t *testing.T) {
 	root, err := filepath.Abs(filepath.Join("..", ".."))
 	if err != nil {
@@ -73,6 +76,11 @@ func TestTheWorkflowsWispdRunsImportNoCommandAndNoRootConfig(t *testing.T) {
 		for _, b := range c.banned {
 			if got[b] {
 				t.Errorf("%s imports %s", c.name, b)
+			}
+		}
+		for _, p := range slices.Sorted(maps.Keys(got)) {
+			if strings.HasPrefix(p, "wisp/apps/") {
+				t.Errorf("%s imports %s, an app", c.name, p)
 			}
 		}
 		for _, n := range c.needs {

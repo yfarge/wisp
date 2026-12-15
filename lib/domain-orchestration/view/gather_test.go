@@ -766,3 +766,60 @@ func TestGatherKillsAHungTmuxWhenItsContextEnds(t *testing.T) {
 		t.Errorf("Gather reported %v, want nothing for a tmux its context killed", reported)
 	}
 }
+
+// The picker's setup badges come from RepoRow.Setup, which Gather and
+// Assemble make from the run, its window and the setup lock: failed only
+// when the run failed or died.
+func TestThePickerSaysSetupFailedOnlyWhenItFailedOrDied(t *testing.T) {
+	sandboxServer(t)
+	g := newGatherFixture(t)
+	w := g.add(t, "feat", "backend", false)
+	g.run(t, w)
+	// A Composer of its own each time: one keeps the setup lock it read
+	// for 3 seconds.
+	state := func() SetupRow {
+		t.Helper()
+		f, err := New(g.st, g.tasksDir).Gather(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, it := range Assemble(f, g.clock) {
+			if it.Name == "feat" {
+				return it.Repos[0].Setup
+			}
+		}
+		t.Fatal("no task feat")
+		return SetupRow{}
+	}
+
+	id := g.beginSetup(t, w)
+	window, err := tmux.NewWindow(w.TaskName, runs.WindowName(w.RepoName, w.InTask), w.Path, "#{window_id}")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := state(); got.State != "running" || !got.Running || got.Failed {
+		t.Errorf("a setup still running in its window: %+v, want running", got)
+	}
+	if err := tmux.KillWindow(window); err != nil {
+		t.Fatal(err)
+	}
+	if got := state(); got.State != "died" || !got.Failed {
+		t.Errorf("a setup whose window went without finishing: %+v, want died, counted as failed", got)
+	}
+	// wisp setup on a worktree with no session runs in a terminal, with
+	// no window, holding the setup lock.
+	release, err := runs.Lock(g.st, w.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := state(); got.State != "running" || !got.Running || got.Failed {
+		t.Errorf("a setup running in a terminal: %+v, want running", got)
+	}
+	release()
+	if _, err := runs.Finished(g.st.DB, id, 3, time.Now(), w.Path); err != nil {
+		t.Fatal(err)
+	}
+	if got := state(); got.State != "failed" || !got.Failed || !got.Rerun {
+		t.Errorf("a setup that exited 3: %+v, want failed, to rerun", got)
+	}
+}

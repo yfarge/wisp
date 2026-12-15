@@ -10,8 +10,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	"github.com/muesli/termenv"
 
-	"wisp/lib/domain-orchestration/view"
-	"wisp/lib/domain-status/status"
+	"wisp/lib/wire"
 )
 
 // withColour turns colour on for one test: under go test lipgloss sees no
@@ -80,11 +79,11 @@ func rawLineWith(s, text string) string {
 // of those ends with a reset, which used to end the highlight with it.
 func TestTheSelectedRowIsHighlightedAcrossItsWholeWidth(t *testing.T) {
 	withColour(t)
-	sel := item("backend/feat", true, agent("1", status.Idle, 9*time.Minute))
-	other := item("backend/other", true, agent("2", status.Idle, time.Hour))
+	sel := item("backend/feat", true, agent("1", wire.StatusIdle, 9*time.Minute))
+	other := item("backend/other", true, agent("2", wire.StatusIdle, time.Hour))
 	other.Outcome = "something else"
 	settle(&other)
-	m, _ := newModel(t, []view.Item{sel, other})
+	m, _ := newModel(t, []wire.Task{sel, other})
 	const lw = 34
 	list := m.viewList(lw, 29)
 	for _, text := range []string{"feat", "title 1"} {
@@ -105,7 +104,7 @@ func TestTheSelectedRowIsHighlightedAcrossItsWholeWidth(t *testing.T) {
 // status and the dimmed window name.
 func TestTheChosenAgentIsHighlightedAcrossItsWholeWidth(t *testing.T) {
 	withColour(t)
-	m, _ := newModel(t, []view.Item{item("backend/feat", true, agent("1", status.Working, time.Minute))})
+	m, _ := newModel(t, []wire.Task{item("backend/feat", true, agent("1", wire.StatusWorking, time.Minute))})
 	press(m, "l")
 	const rw = 60
 	l := rawLineWith(m.viewDetail(rw, 29), "▶")

@@ -19,28 +19,6 @@ import (
 	"wisp/lib/wire"
 )
 
-// RunTmuxInit stops at the first step that fails, in order.
-func TestTmuxInitStopsAtTheFirstFailingStep(t *testing.T) {
-	isolatedState(t)
-	bin := t.TempDir()
-	log := filepath.Join(bin, "calls")
-	script := "#!/bin/sh\necho \"$@\" >> " + log + "\nn=0\nwhile read _; do n=$((n+1)); done < " + log + "\n[ $n -ge 3 ] && { echo boom >&2; exit 1; }\nexit 0\n"
-	if err := os.WriteFile(filepath.Join(bin, "tmux"), []byte(script), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("PATH", bin)
-	if err := RunTmuxInit(nil); err == nil {
-		t.Fatal("RunTmuxInit with a tmux that fails on its third call: no error")
-	}
-	data, err := os.ReadFile(log)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if n := strings.Count(string(data), "\n"); n != 3 {
-		t.Errorf("tmux was called %d times, want 3 (the steps after the failure must not run):\n%s", n, data)
-	}
-}
-
 // A task with no recorded panes has nothing to explain.
 func TestExplainATaskWithNoPanesIsNotFound(t *testing.T) {
 	isolatedState(t)

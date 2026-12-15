@@ -343,18 +343,6 @@ func TestMigrateRejectsArgumentsWithAUsageError(t *testing.T) {
 	usageErr(t, RunMigrate([]string{"--yes", "--name"}), want)
 }
 
-// Outside tmux the picker has nowhere to run. TMUX, WISP_TMUX_SOCKET and
-// tmux itself are gone, so a picker that went on couldn't reach the
-// developer's tmux server.
-func TestPickOutsideTmuxIsUsage(t *testing.T) {
-	isolatedState(t)
-	t.Setenv("AI_AGENT", "")
-	t.Setenv("TMUX", "")
-	t.Setenv("WISP_TMUX_SOCKET", "")
-	t.Setenv("PATH", t.TempDir())
-	codeErr(t, RunPick(nil), errs.Usage, "wisp pick runs inside tmux (prefix + s once wisp tmux-init is in tmux.conf)")
-}
-
 // A purge that fails says why in its log, so _purge fails with nothing
 // more to say.
 func TestPurgeThatFailsIsQuiet(t *testing.T) {

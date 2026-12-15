@@ -86,7 +86,8 @@ var commandClass = map[string]string{
 }
 
 // mainCommands reads the switch in main.go's run: each command name and
-// the command package function it calls, "" for none.
+// the function it calls in command, or in picker as picker.<name>; "" for
+// none.
 func mainCommands(t *testing.T) map[string]string {
 	t.Helper()
 	f, err := parser.ParseFile(token.NewFileSet(), filepath.Join("..", "main.go"), nil, 0)
@@ -109,6 +110,8 @@ func mainCommands(t *testing.T) map[string]string {
 				if sel, ok := n.(*ast.SelectorExpr); ok && run == "" {
 					if x, ok := sel.X.(*ast.Ident); ok && x.Name == "command" {
 						run = sel.Sel.Name
+					} else if ok && x.Name == "picker" {
+						run = "picker." + sel.Sel.Name
 					}
 				}
 				return true
@@ -128,17 +131,31 @@ func mainCommands(t *testing.T) map[string]string {
 	return cmds
 }
 
-// calls maps each function in this package to the functions it calls by
-// name, and to policycheck.Check, the policy's check with the caller in a
-// context.
+// calls maps each function in this package, and in apps/picker as
+// picker.<name>, to the functions it calls by name, and to
+// policycheck.Check, the policy's check with the caller in a context.
 func calls(t *testing.T) map[string][]string {
 	t.Helper()
-	names, err := filepath.Glob("*.go")
+	out := map[string][]string{}
+	fset := token.NewFileSet()
+	for _, pkg := range []struct{ glob, prefix string }{{"*.go", ""}, {filepath.Join("..", "apps", "picker", "*.go"), "picker."}} {
+		callsIn(t, fset, pkg.glob, pkg.prefix, out)
+	}
+	return out
+}
+
+// callsIn adds the calls of the functions in the files glob matches to
+// out, each function's name and its package's calls by name with prefix
+// before them.
+func callsIn(t *testing.T, fset *token.FileSet, glob, prefix string, out map[string][]string) {
+	t.Helper()
+	names, err := filepath.Glob(glob)
 	if err != nil {
 		t.Fatal(err)
 	}
-	out := map[string][]string{}
-	fset := token.NewFileSet()
+	if len(names) == 0 {
+		t.Fatalf("no files match %s", glob)
+	}
 	for _, name := range names {
 		if strings.HasSuffix(name, "_test.go") {
 			continue
@@ -157,22 +174,22 @@ func calls(t *testing.T) map[string][]string {
 				if !ok {
 					return true
 				}
+				from := prefix + fn.Name.Name
 				switch fun := call.Fun.(type) {
 				case *ast.Ident:
-					out[fn.Name.Name] = append(out[fn.Name.Name], fun.Name)
+					out[from] = append(out[from], prefix+fun.Name)
 				case *ast.SelectorExpr:
 					if x, ok := fun.X.(*ast.Ident); ok && x.Name == "policycheck" && fun.Sel.Name == "Check" {
-						out[fn.Name.Name] = append(out[fn.Name.Name], "policycheck.Check")
+						out[from] = append(out[from], "policycheck.Check")
 					}
 					if x, ok := fun.X.(*ast.Ident); ok && x.Name == "policycheck" && fun.Sel.Name == "CheckActor" {
-						out[fn.Name.Name] = append(out[fn.Name.Name], "policycheck.CheckActor")
+						out[from] = append(out[from], "policycheck.CheckActor")
 					}
 				}
 				return true
 			})
 		}
 	}
-	return out
 }
 
 // reaches reports whether from calls to, directly or through this
