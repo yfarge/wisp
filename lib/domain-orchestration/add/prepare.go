@@ -70,7 +70,46 @@ type Prepared struct {
 // running or not. Its checks run before anything is made; an unfinished
 // add of a new task of this name is the error, parked or busy. A run that
 // holds an existing task is met when the run starts (run.Engine.Start).
+//
+// Another add of the same new name can record the task after this one
+// looked for it and found none. A repo's record then turns up in the task,
+// and Prepare plans once more, to join the task the other add made. An
+// add that couldn't ask to join it, as one with a brief or an agent's
+// outside its scope, isn't refused for what it never asked: it gets the
+// conflict, and runs wisp add again.
 func Prepare(ctx context.Context, st *sqlite.Store, cfg Config, req Request, cwd string) (Prepared, error) {
+	p, err := prepare(ctx, st, cfg, req, cwd)
+	var made madeMeanwhile
+	if errors.As(err, &made) && canJoin(ctx, req, made.task) {
+		p, err = prepare(ctx, st, cfg, req, cwd)
+	}
+	return p, err
+}
+
+// canJoin says whether req may join the task t, as a plan for an add to
+// it checks: with no brief, and with the scope table allowing ctx's
+// caller task/add-repo on t.
+func canJoin(ctx context.Context, req Request, t task.ID) bool {
+	if req.Brief != "" || req.BriefGiven {
+		return false
+	}
+	return check.Check(ctx, "task", "add-repo", check.Facts{Task: string(t)}) == nil
+}
+
+// madeMeanwhile is prepare finding a repo's record in task, the task it
+// planned to make: another add made it after prepare looked for it.
+type madeMeanwhile struct {
+	name string
+	task task.ID
+}
+
+func (e madeMeanwhile) Error() string {
+	return fmt.Sprintf("task '%s' was made or replaced meanwhile; run wisp add again", e.name)
+}
+
+func (madeMeanwhile) ErrCode() errs.Code { return errs.Conflict }
+
+func prepare(ctx context.Context, st *sqlite.Store, cfg Config, req Request, cwd string) (Prepared, error) {
 	var p Prepared
 	name := req.Name
 	if name == "" && len(req.Repos) > 0 {
@@ -134,6 +173,7 @@ func Prepare(ctx context.Context, st *sqlite.Store, cfg Config, req Request, cwd
 		}
 		newTask = true
 	}
+	lookedForTask()
 	inTask := map[string]bool{}
 	for _, m := range members {
 		inTask[m.RepoName] = true
@@ -179,9 +219,13 @@ func Prepare(ctx context.Context, st *sqlite.Store, cfg Config, req Request, cwd
 		// The repo's worktree of the same name from the old layout holds
 		// the branch; it joins the task when wisp migrate moves it. A record
 		// already in this task is another add's that got there first, after
-		// the task's repos were read: the repo is in the task.
+		// the task's repos were read: the repo is in the task. When this add
+		// found no task, that add made it meanwhile.
 		if existing, _ := task.ResolveWorktree(st, w.Qualified(), ""); existing != nil {
 			if existing.InTask && existing.Folder == folder {
+				if newTask {
+					return p, madeMeanwhile{name: name, task: existing.TaskID}
+				}
 				already(r)
 				continue
 			}
@@ -292,6 +336,10 @@ func BriefOutcome(text string) string {
 	}
 	return ""
 }
+
+// lookedForTask runs once Prepare has looked for the task; a test lands
+// another add's records there.
+var lookedForTask = func() {}
 
 func exists(p string) bool {
 	_, err := os.Stat(p)

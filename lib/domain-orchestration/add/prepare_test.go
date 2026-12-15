@@ -114,3 +114,65 @@ func TestPrepareMeetsAnUnfinishedAddOfTheName(t *testing.T) {
 		}
 	}
 }
+
+// Two adds of one new name at once: when the other add records the task
+// after this one looked for it and found none, but before it reads the
+// repo's record, the record is in the task now. The add plans again, to
+// join the task the other add made, not a new task with no repos, whose
+// records step could only fail.
+func TestPrepareJoinsATaskAnotherAddMadeMeanwhile(t *testing.T) {
+	r := newRig(t)
+	var winner Input
+	lookedForTask = func() {
+		lookedForTask = func() {}
+		winner = r.made(r.newTask("Y", "backend"))
+	}
+	t.Cleanup(func() { lookedForTask = func() {} })
+	p, err := Prepare(actor.With(context.Background(), asUser), r.st, r.prepareCfg(),
+		Request{Name: "Y", Repos: []string{"backend"}, NoAttach: true}, r.repos["backend"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	in, ok := p.Begin.Input.(Input)
+	if !ok || in.New || in.TaskID != winner.TaskID || in.Checked != winner.TaskID || len(in.Repos) != 0 || p.Begin.MakesTask {
+		t.Errorf("Prepare planned New %v, task %s, checked %q, %d repos, makes task %v; want no repos joining the task the other add made, %s",
+			in.New, in.TaskID, in.Checked, len(in.Repos), p.Begin.MakesTask, winner.TaskID)
+	}
+	if len(p.Lines) != 1 || p.Lines[0].Text != "wisp: backend is already in Y" {
+		t.Errorf("Lines = %+v, want backend is already in Y", p.Lines)
+	}
+}
+
+// An add whose plan to join the task another add made meanwhile would be
+// refused, where its request was fine for a new task, isn't planned
+// again: it gets the conflict, and runs wisp add again. A brief is only
+// for a new task; an agent's scope may not take the other add's task.
+func TestPrepareDoesntJoinATaskMadeMeanwhileItCouldntAskFor(t *testing.T) {
+	const want = "task 'Y' was made or replaced meanwhile; run wisp add again"
+	for _, c := range []struct {
+		name string
+		lead bool
+		req  Request
+	}{
+		{"a brief", false, Request{Name: "Y", Repos: []string{"backend"}, Brief: "# Plan\n", BriefGiven: true}},
+		{"an agent's add", true, Request{Name: "Y", Repos: []string{"backend"}}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := newRig(t)
+			by := asUser
+			if c.lead {
+				x := r.made(r.newTask("X", "frontend"))
+				by = actor.Actor{Kind: actor.Agent, Task: "X", TaskID: string(x.TaskID)}
+			}
+			lookedForTask = func() {
+				lookedForTask = func() {}
+				r.made(r.newTask("Y", "backend")) // your add, outside the agent's scope
+			}
+			t.Cleanup(func() { lookedForTask = func() {} })
+			_, err := Prepare(actor.With(context.Background(), by), r.st, r.prepareCfg(), c.req, r.repos["backend"])
+			if errs.CodeOf(err) != errs.Conflict || err.Error() != want {
+				t.Errorf("Prepare = %v (%s), want the conflict %q", err, errs.CodeOf(err), want)
+			}
+		})
+	}
+}

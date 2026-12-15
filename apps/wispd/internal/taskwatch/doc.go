@@ -28,7 +28,10 @@
 // queued; a later Watch gets only that frame. When Run's ctx ends without
 // a Stop, Run sends the stopping frames itself ("wispd stopped"), then
 // returns once its read in flight has returned, sending and logging
-// nothing of that read; a Stop after that does nothing. Closing a
+// nothing of that read; a Stop after that does nothing. Run waits for
+// that read StopWait (2 s) at most, as a hung tmux can hold it for good:
+// then it logs `watch: the read in flight didn't return within 2s;
+// stopping without it`, returns, and drops the read's result. Closing a
 // watcher's channel never drops a frame already queued in it, except when
 // it fell behind. A watcher whose ctx ends leaves: its channel closes and
 // the others go on. The hub sends no heartbeat: GET /v1/watch
