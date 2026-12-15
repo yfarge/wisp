@@ -15,11 +15,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/BurntSushi/toml"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/muesli/termenv"
 
-	"wisp/config"
 	"wisp/lib/common/qid"
 	"wisp/lib/common/qid/qidtest"
 	"wisp/lib/domain-orchestration/view"
@@ -27,13 +27,14 @@ import (
 	"wisp/lib/gateway/sqlite"
 )
 
-// reads.golden pins what wisp list, wisp info and the picker show for one
-// fixture of tasks in every state. It was written from the c3adde7 build,
-// in Task 94. After that it changes only in a commit that makes one of
-// the composer's visible changes, stage 5's Decisions 9–14, stage 6's
-// Decision 28 or stage 3f's revised Decision 12 (the picker's sub tasks),
-// and only in the cases that Decision names: any other diff in it is a bug
-// in the change.
+// reads.golden pins what wisp list and wisp info show for one fixture of
+// tasks in every state, and picker.golden what the picker shows for it.
+// They were one file, written from the c3adde7 build in Task 94, until
+// stage 9 split its cases between them, each case as it was. After that
+// each changes only in a commit that makes one of the composer's visible
+// changes, stage 5's Decisions 9–14, stage 6's Decision 28 or stage 3f's
+// revised Decision 12 (the picker's sub tasks), and only in the cases that
+// Decision names: any other diff in it is a bug in the change.
 //
 // Every time the fixture records is fixed, or set relative to fixNow, the
 // minute the fixture starts. Ages, which only the picker draws, come from
@@ -46,9 +47,13 @@ import (
 // of their own (runsFixture), so the first fixture's cases stay as they
 // were (stage 6 preflight finding 6).
 
-var updateReads = flag.Bool("update-reads", false, "write testdata/reads.golden from this build: once in Task 94, then only in a Decision's commit")
+var updateReads = flag.Bool("update-reads", false, "write testdata/reads.golden from this build: only in a Decision's commit")
 
 const readsGolden = "testdata/reads.golden"
+
+var updatePicker = flag.Bool("update-picker", false, "write testdata/picker.golden from this build: only in a Decision's commit")
+
+const pickerGolden = "testdata/picker.golden"
 
 // The picker's frames are drawn at this size.
 const pickerWidth, pickerHeight = 160, 50
@@ -350,11 +355,7 @@ func pickerFrames(t *testing.T, s *sandbox, fixNow time.Time, label string) []st
 	if err != nil {
 		t.Fatal(err)
 	}
-	cfg, err := config.LoadFromPath(s.Path(".config/wisp/config.toml"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	f, err := view.New(st, cfg.TasksDir).Gather(context.Background())
+	f, err := view.New(st, tasksDirOf(t, s)).Gather(context.Background())
 	st.Close()
 	if err != nil {
 		t.Fatal(err)
@@ -416,6 +417,18 @@ func doneAtToken(text string, fixNow time.Time) string {
 	return strings.ReplaceAll(text, "(marked "+date+")", "(marked $DONE_AT)")
 }
 
+// tasksDirOf is the tasks folder the sandbox's config.toml names.
+func tasksDirOf(t *testing.T, s *sandbox) string {
+	t.Helper()
+	var c struct {
+		TasksDir string `toml:"tasks_dir"`
+	}
+	if _, err := toml.DecodeFile(s.Path(".config/wisp/config.toml"), &c); err != nil {
+		t.Fatal(err)
+	}
+	return c.TasksDir
+}
+
 func TestReadsMatchTheGoldenFile(t *testing.T) {
 	s := readSandbox(t)
 	fixNow := readsFixture(t, s)
@@ -425,31 +438,46 @@ func TestReadsMatchTheGoldenFile(t *testing.T) {
 	for _, c := range readCases {
 		got = append(got, doneAtToken(s.runExitCase(c), fixNow))
 	}
-	got = append(got, pickerFrames(t, s, fixNow, "picker")...)
 
 	second := readSandbox(t)
-	secondNow := runsFixture(t, second)
+	runsFixture(t, second)
 	second.CLIEnv = []string{"WISP_FORBID_STORE=1"}
 	for _, c := range runsCases {
 		got = append(got, second.runExitCase(c))
 	}
-	got = append(got, pickerFrames(t, second, secondNow, "runs: picker")...)
+	matchGolden(t, readsGolden, *updateReads, got)
+}
 
-	if *updateReads {
+func TestPickerMatchesTheGoldenFile(t *testing.T) {
+	s := readSandbox(t)
+	fixNow := readsFixture(t, s)
+	got := pickerFrames(t, s, fixNow, "picker")
+
+	second := readSandbox(t)
+	secondNow := runsFixture(t, second)
+	got = append(got, pickerFrames(t, second, secondNow, "runs: picker")...)
+	matchGolden(t, pickerGolden, *updatePicker, got)
+}
+
+// matchGolden compares the cases got with the golden file's, or, with
+// update, writes the file from them.
+func matchGolden(t *testing.T, golden string, update bool, got []string) {
+	t.Helper()
+	if update {
 		// Refuse to overwrite: a Decision's commit removes the file and
-		// writes it again, so a stray -update-reads can't change it.
-		if _, err := os.Stat(readsGolden); err == nil {
-			t.Fatalf("%s exists: remove it first, and only in a Decision's commit; any other diff is a bug in the change", readsGolden)
+		// writes it again, so a stray -update-* can't change it.
+		if _, err := os.Stat(golden); err == nil {
+			t.Fatalf("%s exists: remove it first, and only in a Decision's commit; any other diff is a bug in the change", golden)
 		}
-		if err := os.WriteFile(readsGolden, []byte(strings.Join(got, "")), 0o644); err != nil {
+		if err := os.WriteFile(golden, []byte(strings.Join(got, "")), 0o644); err != nil {
 			t.Fatal(err)
 		}
 		return
 	}
 
-	data, err := os.ReadFile(readsGolden)
+	data, err := os.ReadFile(golden)
 	if errors.Is(err, fs.ErrNotExist) {
-		t.Fatalf("%s: no such file", readsGolden)
+		t.Fatalf("%s: no such file", golden)
 	}
 	if err != nil {
 		t.Fatal(err)
@@ -465,7 +493,7 @@ func TestReadsMatchTheGoldenFile(t *testing.T) {
 		}
 		if g != w {
 			t.Fatalf("case %d differs from %s (want %d cases, got %d):\n%s",
-				i+1, readsGolden, len(want), len(got), unifiedDiff(readsGolden, w, g))
+				i+1, golden, len(want), len(got), unifiedDiff(golden, w, g))
 		}
 	}
 }
