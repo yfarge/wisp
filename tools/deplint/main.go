@@ -1,5 +1,6 @@
 // Command deplint checks which wisp package may import which, against the
 // .deplint.rules.yml files. Each package's rules file lists the packages it may import.
+// Only test files may import lib/testkit, whatever the rules allow.
 package main
 
 import (

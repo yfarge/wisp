@@ -22,6 +22,7 @@ import (
 	"wisp/lib/gateway/launchd"
 	"wisp/lib/gateway/launchd/launchdtest"
 	"wisp/lib/gateway/tmux"
+	"wisp/lib/testkit"
 	"wisp/lib/wire"
 )
 
@@ -42,7 +43,7 @@ type daemonFixture struct {
 func newDaemonFixture(t *testing.T, up func(context.Context, client.Paths) (wire.Version, error)) *daemonFixture {
 	t.Helper()
 	f := &daemonFixture{launchctl: launchdtest.NewFake(t), home: t.TempDir()}
-	f.state, f.paths = daemonState(t)
+	f.state, f.paths = testkit.DaemonState(t)
 	f.plist = launchd.PlistPath(f.home)
 	f.self = filepath.Join(t.TempDir(), "bin", "wisp")
 	t.Setenv("HOME", f.home)
@@ -595,19 +596,19 @@ func TestDaemonInstallRestartsAWispdOfAnotherBuildWhenLaunchdRunsThisWisp(t *tes
 }
 
 func TestDaemonStatusAgainstARealDaemon(t *testing.T) {
-	builtWisp(t) // before HOME moves: go build keeps its caches under HOME
+	testkit.Wisp(t) // before HOME moves: go build keeps its caches under HOME
 	f := newDaemonFixture(t, nil)
-	d := startDaemon(t, wispdEnv(f.home, f.state))
-	waitHealthy(t, f.paths.Socket)
+	d := testkit.StartDaemon(t, testkit.WispdEnv(f.home, f.state))
+	testkit.WaitHealthy(t, f.paths.Socket)
 
 	code, out, errOut := f.run(t, "status")
 	if code != 0 {
 		t.Errorf("exit %d: %s\n%s", code, errOut, out)
 	}
-	if want := fmt.Sprintf("pid %d", d.cmd.Process.Pid); !strings.Contains(out, want) {
+	if want := fmt.Sprintf("pid %d", d.Pid()); !strings.Contains(out, want) {
 		t.Errorf("status lacks %q:\n%s", want, out)
 	}
-	// builtWisp leaves VCS stamping out, so the daemon is this test
+	// testkit.Wisp leaves VCS stamping out, so the daemon is this test
 	// binary's build, devel, and status warns of no skew.
 	if want := "wispd:   build " + wire.ThisBuild() + ", "; !strings.Contains(out, want) {
 		t.Errorf("status lacks %q:\n%s", want, out)
@@ -616,8 +617,8 @@ func TestDaemonStatusAgainstARealDaemon(t *testing.T) {
 		t.Errorf("status warns of a skew:\n%s", out)
 	}
 
-	d.signal(t, syscall.SIGTERM)
-	if code := d.exitCode(t); code != 0 {
+	d.Signal(t, syscall.SIGTERM)
+	if code := d.ExitCode(t); code != 0 {
 		t.Errorf("wisp _daemon exit code = %d, want 0", code)
 	}
 }
@@ -646,9 +647,9 @@ func TestDaemonLogsFollowsUntilCancelled(t *testing.T) {
 	f.writeLog(t, 2)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	out := &lockedBuffer{}
+	out := &testkit.LockedBuffer{}
 	done := make(chan int)
-	go func() { done <- daemonMain(ctx, []string{"logs", "-f"}, out, &lockedBuffer{}) }()
+	go func() { done <- daemonMain(ctx, []string{"logs", "-f"}, out, &testkit.LockedBuffer{}) }()
 
 	waitFor := func(want string) {
 		t.Helper()

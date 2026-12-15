@@ -24,24 +24,24 @@ var realBudget = []string{"WISP_TEST_HOOK_BUDGET="}
 // wispSessionPane tags the sandbox's keep session as a wisp task's, with
 // no wispd needed, and gives its pane: a hook there has a task to post.
 func (s *sandbox) wispSessionPane() string {
-	s.t.Helper()
-	s.tmux("set-option", "-t", "keep", "@ws_session", fakeTask(1))
-	return s.tmux("display-message", "-p", "-t", "=keep:", "#{pane_id}")
+	s.T.Helper()
+	s.Tmux("set-option", "-t", "keep", "@ws_session", fakeTask(1))
+	return s.Tmux("display-message", "-p", "-t", "=keep:", "#{pane_id}")
 }
 
 // spooled is the envelopes in the sandbox's spool/new, as written.
 func (s *sandbox) spooled() []string {
-	s.t.Helper()
-	dir := s.path("state/wisp/spool/new")
+	s.T.Helper()
+	dir := s.Path("state/wisp/spool/new")
 	entries, err := os.ReadDir(dir)
 	if err != nil && !os.IsNotExist(err) {
-		s.t.Fatal(err)
+		s.T.Fatal(err)
 	}
 	var out []string
 	for _, e := range entries {
 		b, err := os.ReadFile(filepath.Join(dir, e.Name()))
 		if err != nil {
-			s.t.Fatal(err)
+			s.T.Fatal(err)
 		}
 		out = append(out, string(b))
 	}
@@ -63,10 +63,10 @@ func envelopeOf(t *testing.T, text string) wire.HookEnvelope {
 // kick again: the kick waits 2 s. The two run one after the other: two at
 // once could both kick, which is harmless (F23).
 func TestAHookWithWispdDownSpoolsAndExitsZero(t *testing.T) {
-	s := newSandbox(t, "").withoutDaemon()
+	s := newSandbox(t, "").WithoutDaemon()
 	pane := s.wispSessionPane()
 	env := append([]string{"TMUX_PANE=" + pane}, realBudget...)
-	stdout, stderr, code := s.wispSplit("hook", s.home, env, `{"session_id":"C"}`, "hook", "claude", "Stop")
+	stdout, stderr, code := s.WispSplit("hook", s.Home, env, `{"session_id":"C"}`, "hook", "claude", "Stop")
 	if code != 0 || stdout != "" || stderr != "" {
 		t.Fatalf("wisp hook claude Stop = %d, stdout %q, stderr %q; want 0 and nothing", code, stdout, stderr)
 	}
@@ -77,14 +77,14 @@ func TestAHookWithWispdDownSpoolsAndExitsZero(t *testing.T) {
 	if e := envelopeOf(t, got[0]); e.Harness != "claude" || e.Event != "Stop" || e.Pane != pane || e.TmuxSocket == "" {
 		t.Errorf("the spooled envelope is %+v, want Stop in %s with its tmux server", e, pane)
 	}
-	s.launchctl.WaitCalls(1)
-	marker := s.path("state/wisp/spool/kicked")
+	s.Launchctl.WaitCalls(1)
+	marker := s.Path("state/wisp/spool/kicked")
 	first, err := os.Stat(marker)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	if _, _, code := s.wispSplit("hook", s.home, env, `{"session_id":"C"}`, "hook", "claude", "Stop"); code != 0 {
+	if _, _, code := s.WispSplit("hook", s.Home, env, `{"session_id":"C"}`, "hook", "claude", "Stop"); code != 0 {
 		t.Fatalf("the second hook exited %d", code)
 	}
 	if n := len(s.spooled()); n != 2 {
@@ -93,16 +93,16 @@ func TestAHookWithWispdDownSpoolsAndExitsZero(t *testing.T) {
 	if again, err := os.Stat(marker); err != nil || !again.ModTime().Equal(first.ModTime()) {
 		t.Errorf("the second hook kicked again (%v)", err)
 	}
-	if n := s.launchctl.Kicked(); n != 1 {
-		t.Errorf("launchctl kickstart ran %d times, want once: %v", n, s.launchctl.Calls())
+	if n := s.Launchctl.Kicked(); n != 1 {
+		t.Errorf("launchctl kickstart ran %d times, want once: %v", n, s.Launchctl.Calls())
 	}
 }
 
 // A hook reaches wispd, which applies it: the hook never opens the store.
 func TestAHookThroughWispdSetsStatus(t *testing.T) {
 	s, pane := featPane(t)
-	s.cliEnv = []string{"WISP_FORBID_STORE=1"}
-	stdout, stderr, code := s.wispSplit("hook", s.home, []string{"TMUX_PANE=" + pane}, `{"session_id":"C"}`, "hook", "claude", "Stop")
+	s.CLIEnv = []string{"WISP_FORBID_STORE=1"}
+	stdout, stderr, code := s.WispSplit("hook", s.Home, []string{"TMUX_PANE=" + pane}, `{"session_id":"C"}`, "hook", "claude", "Stop")
 	if code != 0 || stdout != "" || stderr != "" {
 		t.Fatalf("wisp hook claude Stop = %d, stdout %q, stderr %q; want 0 and nothing", code, stdout, stderr)
 	}
@@ -117,9 +117,9 @@ func TestAHookThroughWispdSetsStatus(t *testing.T) {
 // wisp pane register, which tmux runs for each new pane, spools too when
 // wispd is down.
 func TestPaneRegisterSpoolsWhenWispdIsDown(t *testing.T) {
-	s := newSandbox(t, "").withoutDaemon()
+	s := newSandbox(t, "").WithoutDaemon()
 	pane := s.wispSessionPane()
-	stdout, stderr, code := s.wispSplit("pane register", s.home, realBudget, "", "pane", "register", pane)
+	stdout, stderr, code := s.WispSplit("pane register", s.Home, realBudget, "", "pane", "register", pane)
 	if code != 0 || stdout != "" || stderr != "" {
 		t.Fatalf("wisp pane register = %d, stdout %q, stderr %q; want 0 and nothing", code, stdout, stderr)
 	}
@@ -130,18 +130,18 @@ func TestPaneRegisterSpoolsWhenWispdIsDown(t *testing.T) {
 	if e := envelopeOf(t, got[0]); e.Harness != wire.HarnessWisp || e.Event != wire.EventPaneRegister || e.Pane != pane {
 		t.Errorf("the spooled envelope is %+v, want pane-register of %s", e, pane)
 	}
-	s.launchctl.WaitCalls(1)
+	s.Launchctl.WaitCalls(1)
 }
 
 // A wispd without the hook route, as 7b-2's, answers 404: the hook
 // spools for a wispd that has it (F10).
 func TestAHookToAWispdWithoutTheRouteSpools(t *testing.T) {
-	s := newSandbox(t, "").withoutDaemon()
+	s := newSandbox(t, "").WithoutDaemon()
 	pane := s.wispSessionPane()
-	if err := os.MkdirAll(filepath.Dir(s.socket()), 0o700); err != nil {
+	if err := os.MkdirAll(filepath.Dir(s.Socket()), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	l, err := net.Listen("unix", s.socket())
+	l, err := net.Listen("unix", s.Socket())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -158,7 +158,7 @@ func TestAHookToAWispdWithoutTheRouteSpools(t *testing.T) {
 	go func() { _ = srv.Serve(l) }()
 	t.Cleanup(func() { _ = srv.Close() })
 
-	if _, _, code := s.wispSplit("hook", s.home, []string{"TMUX_PANE=" + pane}, `{"session_id":"C"}`, "hook", "claude", "Stop"); code != 0 {
+	if _, _, code := s.WispSplit("hook", s.Home, []string{"TMUX_PANE=" + pane}, `{"session_id":"C"}`, "hook", "claude", "Stop"); code != 0 {
 		t.Fatalf("wisp hook exited %d, want 0", code)
 	}
 	mu.Lock()
@@ -177,8 +177,8 @@ func TestAHookToAWispdWithoutTheRouteSpools(t *testing.T) {
 // once it applies it, holds one (F2).
 func TestASpooledHookHoldsNoSecret(t *testing.T) {
 	s, pane := featPane(t)
-	s.stopWispd()
-	s.noDaemon = true // until the hook has spooled
+	s.StopWispd()
+	s.NoDaemon = true // until the hook has spooled
 	issue := func() (tok, id, secret string) {
 		tok, _, err := agentcaller.Issue(string(qid.NewOf[qid.Agent](time.Now())), rand.Reader)
 		if err != nil {
@@ -189,10 +189,10 @@ func TestASpooledHookHoldsNoSecret(t *testing.T) {
 	}
 	own, ownID, ownSecret := issue()
 	inFile, _, fileSecret := issue()
-	s.write("claude-env.sh", "export A=1\nexport WISP_AGENT="+inFile+"\n")
-	env := append([]string{"TMUX_PANE=" + pane, "WISP_AGENT=" + own, "CLAUDE_ENV_FILE=" + s.path("claude-env.sh")}, realBudget...)
-	in := `{"session_id":"C","source":"startup","cwd":"` + s.path("worktrees/feat/backend") + `"}`
-	if _, stderr, code := s.wispSplit("SessionStart", s.home, env, in, "hook", "claude", "SessionStart"); code != 0 {
+	s.Write("claude-env.sh", "export A=1\nexport WISP_AGENT="+inFile+"\n")
+	env := append([]string{"TMUX_PANE=" + pane, "WISP_AGENT=" + own, "CLAUDE_ENV_FILE=" + s.Path("claude-env.sh")}, realBudget...)
+	in := `{"session_id":"C","source":"startup","cwd":"` + s.Path("worktrees/feat/backend") + `"}`
+	if _, stderr, code := s.WispSplit("SessionStart", s.Home, env, in, "hook", "claude", "SessionStart"); code != 0 {
 		t.Fatalf("wisp hook claude SessionStart exited %d\n%s", code, stderr)
 	}
 	got := s.spooled()
@@ -207,19 +207,19 @@ func TestASpooledHookHoldsNoSecret(t *testing.T) {
 	if e := envelopeOf(t, got[0]); e.Agent != ownID {
 		t.Errorf("the envelope names agent %q, want %s", e.Agent, ownID)
 	}
-	if b, _ := os.ReadFile(s.path("claude-env.sh")); string(b) != "export A=1\n" {
+	if b, _ := os.ReadFile(s.Path("claude-env.sh")); string(b) != "export A=1\n" {
 		t.Errorf("after a miss, Claude's env file is %q, want its token line gone", b)
 	}
 
-	s.noDaemon = false
-	s.startWispd() // drains the spool before it serves
+	s.NoDaemon = false
+	s.StartWispd() // drains the spool before it serves
 	if n := len(s.spooled()); n != 0 {
 		t.Errorf("after wispd started, spool/new holds %d envelopes, want none", n)
 	}
 	if s.agentColumn(pane, "id") == "" {
 		t.Error("the spooled SessionStart recorded no agent")
 	}
-	log := s.wispd.stderr.String()
+	log := s.Wispd.Log()
 	for _, secret := range []string{ownSecret, fileSecret} {
 		if strings.Contains(log, secret) {
 			t.Errorf("wispd's log holds a secret:\n%s", log)
@@ -237,10 +237,10 @@ func TestAPromptNeverReachesTheSpool(t *testing.T) {
 		{"StopFailure", `{"session_id":"C","error":"rate_limit","cwd":"/w"}`, "launch codes", `"error":"rate_limit"`},
 	} {
 		t.Run(c.event, func(t *testing.T) {
-			s := newSandbox(t, "").withoutDaemon()
+			s := newSandbox(t, "").WithoutDaemon()
 			pane := s.wispSessionPane()
 			env := append([]string{"TMUX_PANE=" + pane}, realBudget...)
-			if _, _, code := s.wispSplit("hook", s.home, env, c.in, "hook", "claude", c.event); code != 0 {
+			if _, _, code := s.WispSplit("hook", s.Home, env, c.in, "hook", "claude", c.event); code != 0 {
 				t.Fatalf("wisp hook exited %d", code)
 			}
 			got := s.spooled()

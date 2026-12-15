@@ -27,18 +27,19 @@ import (
 	"wisp/lib/domain-task/task"
 	"wisp/lib/gateway/claude"
 	"wisp/lib/gateway/sqlite"
+	"wisp/lib/testkit"
 	"wisp/lib/wire"
 )
 
 // paneStatus is a wisp pane's status, read with wisp info's sibling: the
 // database. It's the status of the pane's open agent.
 func (s *sandbox) paneStatus(tmuxPane string) string {
-	s.t.Helper()
-	out, err := s.try(s.home, "sqlite3", s.path("state/wisp/wisp.db"), "SELECT COALESCE((SELECT s.status FROM status s "+
+	s.T.Helper()
+	out, err := s.Try(s.Home, "sqlite3", s.Path("state/wisp/wisp.db"), "SELECT COALESCE((SELECT s.status FROM status s "+
 		"JOIN agent a ON a.id = s.agent_id JOIN pane p ON p.id = a.pane_id "+
 		"WHERE a.ended_at IS NULL AND p.tmux_pane = '"+tmuxPane+"'), '')")
 	if err != nil {
-		s.t.Fatalf("sqlite3: %v\n%s", err, out)
+		s.T.Fatalf("sqlite3: %v\n%s", err, out)
 	}
 	return out
 }
@@ -47,29 +48,29 @@ func (s *sandbox) paneStatus(tmuxPane string) string {
 // mustn't count as seen, since you never looked at it.
 func TestADonePaneIsSeenOnlyWhenYouLookAtIt(t *testing.T) {
 	s := newSandbox(t, "")
-	s.repo("backend")
+	s.Repo("backend")
 	for _, name := range []string{"l", "a"} {
-		if out, err := s.wisp(s.path("src/backend"), "add", name, "--no-attach"); err != nil {
+		if out, err := s.Wisp(s.Path("src/backend"), "add", name, "--no-attach"); err != nil {
 			t.Fatalf("wisp add: %v\n%s", err, out)
 		}
 	}
-	s.attach("a")
-	pane := s.pane("l", "backend:terminal")
-	if out, err := s.wisp(s.home, "pane", "status", "done", "--pane", pane); err != nil {
+	s.Attach("a")
+	pane := s.Pane("l", "backend:terminal")
+	if out, err := s.Wisp(s.Home, "pane", "status", "done", "--pane", pane); err != nil {
 		t.Fatalf("wisp pane status: %v\n%s", err, out)
 	}
 
 	// What the hook does once the picker passed through l to a.
-	if _, err := s.wisp(s.home, "pane", "seen", pane); err != nil {
+	if _, err := s.Wisp(s.Home, "pane", "seen", pane); err != nil {
 		t.Fatal(err)
 	}
 	if got := s.paneStatus(pane); got != "done" {
 		t.Errorf("after passing through, status = %q, want done", got)
 	}
 
-	client := s.tmux("list-clients", "-F", "#{client_name}")
-	s.tmux("switch-client", "-c", client, "-t", "=l")
-	if _, err := s.wisp(s.home, "pane", "seen", pane); err != nil {
+	client := s.Tmux("list-clients", "-F", "#{client_name}")
+	s.Tmux("switch-client", "-c", client, "-t", "=l")
+	if _, err := s.Wisp(s.Home, "pane", "seen", pane); err != nil {
 		t.Fatal(err)
 	}
 	if got := s.paneStatus(pane); got != "idle" {
@@ -82,16 +83,16 @@ func TestADonePaneIsSeenOnlyWhenYouLookAtIt(t *testing.T) {
 // agentJSON's fields. It returns the pane.
 func agentInPane(t *testing.T, agentJSON string) (*sandbox, string) {
 	s := newSandbox(t, "")
-	s.repo("backend")
-	if out, err := s.wisp(s.path("src/backend"), "add", "feat", "--no-attach"); err != nil {
+	s.Repo("backend")
+	if out, err := s.Wisp(s.Path("src/backend"), "add", "feat", "--no-attach"); err != nil {
 		t.Fatalf("wisp add: %v\n%s", err, out)
 	}
-	pane := s.pane("feat", "backend:terminal")
+	pane := s.Pane("feat", "backend:terminal")
 	// Something running in the pane, for Claude's process.
-	s.typeIn(pane, "sleep 600 & echo $! > "+s.path("agent.pid"))
-	s.waitFor("the agent process", func() bool { return exists(s.path("agent.pid")) })
-	s.write("bin/claude", `#!/bin/sh
-echo "[{\"pid\": $(cat `+s.path("agent.pid")+`), \"kind\": \"interactive\", `+agentJSON+`}]"
+	s.TypeIn(pane, "sleep 600 & echo $! > "+s.Path("agent.pid"))
+	s.WaitFor("the agent process", func() bool { return testkit.Exists(s.Path("agent.pid")) })
+	s.Write("bin/claude", `#!/bin/sh
+echo "[{\"pid\": $(cat `+s.Path("agent.pid")+`), \"kind\": \"interactive\", `+agentJSON+`}]"
 `)
 	return s, pane
 }
@@ -100,11 +101,11 @@ echo "[{\"pid\": $(cat `+s.path("agent.pid")+`), \"kind\": \"interactive\", `+ag
 // fake claude if there is one, then wisp status-line, which only reads
 // what it left; it returns what the status line printed.
 func (s *sandbox) statusLine() string {
-	s.t.Helper()
+	s.T.Helper()
 	s.chore("status")
-	out, err := s.wisp(s.home, "status-line")
+	out, err := s.Wisp(s.Home, "status-line")
 	if err != nil {
-		s.t.Fatalf("wisp status-line: %v\n%s", err, out)
+		s.T.Fatalf("wisp status-line: %v\n%s", err, out)
 	}
 	return out
 }
@@ -113,10 +114,10 @@ func (s *sandbox) statusLine() string {
 // test route (POST /v1/test/chores/{name}): its timers are off
 // (WISP_TEST_CHORES=manual, F5).
 func (s *sandbox) chore(name string) {
-	s.t.Helper()
-	s.startWispd()
-	if err := client.New(s.socket()).Do(context.Background(), 30*time.Second, http.MethodPost, "/v1/test/chores/"+name, nil, nil); err != nil {
-		s.t.Fatalf("POST /v1/test/chores/%s: %v", name, err)
+	s.T.Helper()
+	s.StartWispd()
+	if err := client.New(s.Socket()).Do(context.Background(), 30*time.Second, http.MethodPost, "/v1/test/chores/"+name, nil, nil); err != nil {
+		s.T.Fatalf("POST /v1/test/chores/%s: %v", name, err)
 	}
 }
 
@@ -125,10 +126,10 @@ func (s *sandbox) chore(name string) {
 // returns the pane.
 func checkSees(t *testing.T, agentJSON string) (*sandbox, string) {
 	s, pane := agentInPane(t, agentJSON)
-	if out, err := s.wisp(s.home, "pane", "status", "working", "--agent", "claude", "--pane", pane); err != nil {
+	if out, err := s.Wisp(s.Home, "pane", "status", "working", "--agent", "claude", "--pane", pane); err != nil {
 		t.Fatalf("wisp pane status: %v\n%s", err, out)
 	}
-	s.run(s.home, "sqlite3", s.path("state/wisp/wisp.db"), "UPDATE status SET since = '2026-01-01T00:00:00Z'")
+	s.Run(s.Home, "sqlite3", s.Path("state/wisp/wisp.db"), "UPDATE status SET since = '2026-01-01T00:00:00Z'")
 	s.statusLine()
 	return s, pane
 }
@@ -140,16 +141,16 @@ func TestTheCheckNotifiesWhenAnAgentStartsNeedingYou(t *testing.T) {
 	if got := s.paneStatus(pane); got != "needs_you" {
 		t.Fatalf("status = %q, want needs_you", got)
 	}
-	s.waitFor("a notification", func() bool { return strings.Contains(strings.Join(s.notes(), "\n"), "needs you") })
+	s.WaitFor("a notification", func() bool { return strings.Contains(strings.Join(s.notes(), "\n"), "needs you") })
 }
 
 // notes delivers the notes due now (POST /v1/test/chores/notify: the
 // consumers, the notify chore, the consumers again) and gives the sandbox
 // wispd's notifier log, one line per notification.
 func (s *sandbox) notes() []string {
-	s.t.Helper()
+	s.T.Helper()
 	s.chore("notify")
-	b, _ := os.ReadFile(s.path("notes.log"))
+	b, _ := os.ReadFile(s.Path("notes.log"))
 	if len(b) == 0 {
 		return nil
 	}
@@ -160,16 +161,16 @@ func (s *sandbox) notes() []string {
 // terminal pane.
 func featPane(t *testing.T) (*sandbox, string) {
 	s := newSandbox(t, "")
-	s.repo("backend")
-	if out, err := s.wisp(s.path("src/backend"), "add", "feat", "--no-attach"); err != nil {
+	s.Repo("backend")
+	if out, err := s.Wisp(s.Path("src/backend"), "add", "feat", "--no-attach"); err != nil {
 		t.Fatalf("wisp add: %v\n%s", err, out)
 	}
-	return s, s.pane("feat", "backend:terminal")
+	return s, s.Pane("feat", "backend:terminal")
 }
 
 func TestAStatusNotifiesOnceAfterTwoSeconds(t *testing.T) {
 	s, pane := featPane(t)
-	if out, err := s.wisp(s.home, "pane", "status", "needs_you", "--agent", "claude", "--pane", pane); err != nil {
+	if out, err := s.Wisp(s.Home, "pane", "status", "needs_you", "--agent", "claude", "--pane", pane); err != nil {
 		t.Fatalf("wisp pane status: %v\n%s", err, out)
 	}
 	if got := s.notes(); len(got) != 0 {
@@ -189,12 +190,12 @@ func TestAStatusNotifiesOnceAfterTwoSeconds(t *testing.T) {
 // A failed setup needs you and is notified once, with the failed text.
 func TestAFailedSetupNotifiesOnce(t *testing.T) {
 	s := newSandbox(t, "setup = [\"exit 3\"]\n[[windows]]\nname = \"terminal\"\ncommand = \"\"\n")
-	s.noClaude()
-	s.repo("backend")
-	if out, err := s.wisp(s.path("src/backend"), "add", "feat", "--no-attach"); err != nil {
+	s.NoClaude()
+	s.Repo("backend")
+	if out, err := s.Wisp(s.Path("src/backend"), "add", "feat", "--no-attach"); err != nil {
 		t.Fatalf("wisp add: %v\n%s", err, out)
 	}
-	s.waitFor("the failed setup's notification", func() bool { return len(s.notes()) > 0 })
+	s.WaitFor("the failed setup's notification", func() bool { return len(s.notes()) > 0 })
 	time.Sleep(notify.Delay + time.Second)
 	got := s.notes()
 	t.Logf("notifications: %q", got)
@@ -210,17 +211,17 @@ func TestAFailedSetupNotifiesOnce(t *testing.T) {
 // it, even if you look away again before then.
 func TestLookingAtThePaneMeanwhileDropsIt(t *testing.T) {
 	s, pane := featPane(t)
-	s.attach("keep")
-	if out, err := s.wisp(s.home, "pane", "status", "needs_you", "--agent", "claude", "--pane", pane); err != nil {
+	s.Attach("keep")
+	if out, err := s.Wisp(s.Home, "pane", "status", "needs_you", "--agent", "claude", "--pane", pane); err != nil {
 		t.Fatalf("wisp pane status: %v\n%s", err, out)
 	}
 	set := time.Now()
-	client := s.tmux("list-clients", "-F", "#{client_name}")
-	s.tmux("switch-client", "-c", client, "-t", "=feat")
-	if out, err := s.wisp(s.home, "pane", "seen", pane); err != nil {
+	client := s.Tmux("list-clients", "-F", "#{client_name}")
+	s.Tmux("switch-client", "-c", client, "-t", "=feat")
+	if out, err := s.Wisp(s.Home, "pane", "seen", pane); err != nil {
 		t.Fatalf("wisp pane seen: %v\n%s", err, out)
 	}
-	s.tmux("switch-client", "-c", client, "-t", "=keep")
+	s.Tmux("switch-client", "-c", client, "-t", "=keep")
 	if d := time.Since(set); d > time.Second {
 		t.Fatalf("looked after %v, want within 1 s", d)
 	}
@@ -233,13 +234,13 @@ func TestLookingAtThePaneMeanwhileDropsIt(t *testing.T) {
 // stopHook runs wisp's Claude Code Stop hook as the agent in the pane, as
 // Claude Code does when a turn ends.
 func (s *sandbox) stopHook(pane string) {
-	s.t.Helper()
-	s.startWispd() // the hook hands its event to wispd
-	cmd := exec.Command(s.bin, "hook", "claude", "Stop")
-	cmd.Env = append(append([]string{}, s.env...), "TMUX_PANE="+pane)
-	cmd.Stdin = strings.NewReader(`{"session_id":"C","cwd":"` + s.path("worktrees/feat/backend") + `"}`)
+	s.T.Helper()
+	s.StartWispd() // the hook hands its event to wispd
+	cmd := exec.Command(s.Bin, "hook", "claude", "Stop")
+	cmd.Env = append(append([]string{}, s.Env...), "TMUX_PANE="+pane)
+	cmd.Stdin = strings.NewReader(`{"session_id":"C","cwd":"` + s.Path("worktrees/feat/backend") + `"}`)
 	if out, err := cmd.CombinedOutput(); err != nil {
-		s.t.Fatalf("wisp hook claude Stop: %v\n%s", err, out)
+		s.T.Fatalf("wisp hook claude Stop: %v\n%s", err, out)
 	}
 }
 
@@ -265,10 +266,10 @@ func TestAStopHookInAnUnfocusedPaneNotifiesOnce(t *testing.T) {
 // A turn that ends in the pane you're looking at notifies nothing.
 func TestAStopHookInTheFocusedPaneNotifiesNothing(t *testing.T) {
 	s, pane := featPane(t)
-	s.attach("keep")
-	client := s.tmux("list-clients", "-F", "#{client_name}")
-	s.tmux("switch-client", "-c", client, "-t", "=feat")
-	s.tmux("select-window", "-t", "=feat:backend:terminal")
+	s.Attach("keep")
+	client := s.Tmux("list-clients", "-F", "#{client_name}")
+	s.Tmux("switch-client", "-c", client, "-t", "=feat")
+	s.Tmux("select-window", "-t", "=feat:backend:terminal")
 	s.stopHook(pane)
 
 	time.Sleep(notify.Delay + time.Second)
@@ -325,23 +326,23 @@ func TestTheCheckLearningAnotherConversationForgetsTheOldTitle(t *testing.T) {
 // its next turn.
 func TestSessionStartReadsTheResumedConversationsTitle(t *testing.T) {
 	s := newSandbox(t, "")
-	s.repo("backend")
-	if out, err := s.wisp(s.path("src/backend"), "add", "feat", "--no-attach"); err != nil {
+	s.Repo("backend")
+	if out, err := s.Wisp(s.Path("src/backend"), "add", "feat", "--no-attach"); err != nil {
 		t.Fatalf("wisp add: %v\n%s", err, out)
 	}
-	pane := s.pane("feat", "backend:terminal")
-	s.write("b.jsonl", `{"type":"ai-title","aiTitle":"Older work"}`+"\n")
-	in := `{"session_id":"B","transcript_path":"` + s.path("b.jsonl") + `","source":"resume","cwd":"` + s.path("worktrees/feat/backend") + `"}`
+	pane := s.Pane("feat", "backend:terminal")
+	s.Write("b.jsonl", `{"type":"ai-title","aiTitle":"Older work"}`+"\n")
+	in := `{"session_id":"B","transcript_path":"` + s.Path("b.jsonl") + `","source":"resume","cwd":"` + s.Path("worktrees/feat/backend") + `"}`
 
-	s.startWispd()
-	hook := exec.Command(s.bin, "hook", "claude", "SessionStart")
-	hook.Env = append(append([]string{}, s.env...), "TMUX_PANE="+pane)
+	s.StartWispd()
+	hook := exec.Command(s.Bin, "hook", "claude", "SessionStart")
+	hook.Env = append(append([]string{}, s.Env...), "TMUX_PANE="+pane)
 	hook.Stdin = strings.NewReader(in)
 	if out, err := hook.CombinedOutput(); err != nil {
 		t.Fatalf("wisp hook: %v\n%s", err, out)
 	}
 	// wispd reads the transcript once it has answered the hook.
-	s.waitFor("the conversation's title", func() bool { return s.conversationColumn(pane, "name") != "" })
+	s.WaitFor("the conversation's title", func() bool { return s.conversationColumn(pane, "name") != "" })
 	if out := s.conversationColumn(pane, "name"); out != "Older work" {
 		t.Errorf("title = %q, want Older work", out)
 	}
@@ -350,7 +351,7 @@ func TestSessionStartReadsTheResumedConversationsTitle(t *testing.T) {
 // set-resume has no --pane: outside tmux it mustn't suggest one.
 func TestSetResumeOutsideTmuxDoesntSuggestAFlagItLacks(t *testing.T) {
 	s := newSandbox(t, "")
-	out, err := s.wisp(s.home, "pane", "set-resume", "--", "claude")
+	out, err := s.Wisp(s.Home, "pane", "set-resume", "--", "claude")
 	if err == nil {
 		t.Fatalf("set-resume outside tmux succeeded: %s", out)
 	}
@@ -362,27 +363,27 @@ func TestSetResumeOutsideTmuxDoesntSuggestAFlagItLacks(t *testing.T) {
 // inPane runs wisp as a program in the pane would, with its $TMUX and
 // $TMUX_PANE.
 func (s *sandbox) inPane(pane string, args ...string) {
-	s.t.Helper()
-	s.startWispd()
-	cmd := exec.Command(s.bin, args...)
-	cmd.Env = append(append([]string{}, s.env...), s.paneEnv(pane)...)
+	s.T.Helper()
+	s.StartWispd()
+	cmd := exec.Command(s.Bin, args...)
+	cmd.Env = append(append([]string{}, s.Env...), s.paneEnv(pane)...)
 	if out, err := cmd.CombinedOutput(); err != nil {
-		s.t.Fatalf("wisp %v: %v\n%s", args, err, out)
+		s.T.Fatalf("wisp %v: %v\n%s", args, err, out)
 	}
 }
 
 // agentColumn reads a column of the pane's open agent in the database.
 func (s *sandbox) agentColumn(tmuxPane, column string) string {
-	s.t.Helper()
-	return s.run(s.home, "sqlite3", s.path("state/wisp/wisp.db"), "SELECT COALESCE(a."+column+", '') FROM agent a "+
+	s.T.Helper()
+	return s.Run(s.Home, "sqlite3", s.Path("state/wisp/wisp.db"), "SELECT COALESCE(a."+column+", '') FROM agent a "+
 		"JOIN pane p ON p.id = a.pane_id WHERE a.ended_at IS NULL AND p.tmux_pane = '"+tmuxPane+"'")
 }
 
 // conversationColumn reads a column of the conversation the pane's open
 // agent is in.
 func (s *sandbox) conversationColumn(tmuxPane, column string) string {
-	s.t.Helper()
-	return s.run(s.home, "sqlite3", s.path("state/wisp/wisp.db"), "SELECT COALESCE(c."+column+", '') FROM conversation c "+
+	s.T.Helper()
+	return s.Run(s.Home, "sqlite3", s.Path("state/wisp/wisp.db"), "SELECT COALESCE(c."+column+", '') FROM conversation c "+
 		"JOIN agent a ON a.id = c.agent_id JOIN pane p ON p.id = a.pane_id "+
 		"WHERE a.ended_at IS NULL AND p.tmux_pane = '"+tmuxPane+"' ORDER BY c.started_at DESC LIMIT 1")
 }
@@ -406,12 +407,12 @@ func TestSessionStartKeepsOrReplacesThePanesAgent(t *testing.T) {
 	if second == "" || second == first {
 		t.Errorf("after a fresh start, the pane's agent = %q, want a new one", second)
 	}
-	db := s.path("state/wisp/wisp.db")
-	if got := s.run(s.home, "sqlite3", db, "SELECT COALESCE(ended_at, '') FROM agent WHERE id = '"+first+"'"); got == "" {
+	db := s.Path("state/wisp/wisp.db")
+	if got := s.Run(s.Home, "sqlite3", db, "SELECT COALESCE(ended_at, '') FROM agent WHERE id = '"+first+"'"); got == "" {
 		t.Errorf("the first agent didn't end")
 	}
 	// The new agent's history starts with it.
-	out, err := s.wisp(s.home, "explain", pane)
+	out, err := s.Wisp(s.Home, "explain", pane)
 	if n := strings.Count(out, " → "); err != nil || n != 1 {
 		t.Errorf("wisp explain after a fresh start = %v\n%s\nwant only the new agent's one change", err, out)
 	}
@@ -422,19 +423,19 @@ func TestSessionStartKeepsOrReplacesThePanesAgent(t *testing.T) {
 // nothing and starts none.
 func TestAReportInAPaneWithNoAgentStartsOne(t *testing.T) {
 	s := newSandbox(t, "")
-	s.noClaude()
-	s.repo("backend")
-	if out, err := s.wisp(s.path("src/backend"), "add", "feat", "--no-attach"); err != nil {
+	s.NoClaude()
+	s.Repo("backend")
+	if out, err := s.Wisp(s.Path("src/backend"), "add", "feat", "--no-attach"); err != nil {
 		t.Fatalf("wisp add: %v\n%s", err, out)
 	}
-	pane := s.pane("feat", "backend:terminal")
-	if out, err := s.wisp(s.home, "pane", "status", "none", "--pane", pane); err != nil {
+	pane := s.Pane("feat", "backend:terminal")
+	if out, err := s.Wisp(s.Home, "pane", "status", "none", "--pane", pane); err != nil {
 		t.Fatalf("wisp pane status none: %v\n%s", err, out)
 	}
 	if got := s.agentColumn(pane, "id"); got != "" {
 		t.Errorf("clearing the status started agent %s", got)
 	}
-	if out, err := s.wisp(s.home, "pane", "status", "working", "--pane", pane); err != nil {
+	if out, err := s.Wisp(s.Home, "pane", "status", "working", "--pane", pane); err != nil {
 		t.Fatalf("wisp pane status working: %v\n%s", err, out)
 	}
 	if s.agentColumn(pane, "id") == "" || s.paneStatus(pane) != "working" {
@@ -444,15 +445,15 @@ func TestAReportInAPaneWithNoAgentStartsOne(t *testing.T) {
 
 // openAgents counts a pane's open agents.
 func (s *sandbox) openAgents(paneID string) string {
-	s.t.Helper()
-	return s.run(s.home, "sqlite3", s.path("state/wisp/wisp.db"),
+	s.T.Helper()
+	return s.Run(s.Home, "sqlite3", s.Path("state/wisp/wisp.db"),
 		"SELECT COUNT(*) FROM agent WHERE ended_at IS NULL AND pane_id = '"+paneID+"'")
 }
 
 // agentRow reads columns of an agent by its id.
 func (s *sandbox) agentRow(id, columns string) string {
-	s.t.Helper()
-	return s.run(s.home, "sqlite3", s.path("state/wisp/wisp.db"), "SELECT "+columns+" FROM agent WHERE id = '"+id+"'")
+	s.T.Helper()
+	return s.Run(s.Home, "sqlite3", s.Path("state/wisp/wisp.db"), "SELECT "+columns+" FROM agent WHERE id = '"+id+"'")
 }
 
 // Quitting Claude ends its agent, keeping its resume record; /clear's
@@ -461,7 +462,7 @@ func TestSessionEndEndsTheAgentButClearDoesNot(t *testing.T) {
 	s, pane := titleSandbox(t, "")
 	id := s.agentColumn(pane, "id")
 	wsPane := s.agentColumn(pane, "pane_id")
-	s.sql(`UPDATE agent SET resume_command = '["claude","--resume","C"]' WHERE id = ?`, id)
+	s.SQL(`UPDATE agent SET resume_command = '["claude","--resume","C"]' WHERE id = ?`, id)
 
 	s.claudeHook(pane, "SessionEnd", `"reason":"clear"`)
 	if got := s.agentColumn(pane, "id"); got != id {
@@ -498,23 +499,23 @@ func TestResumeInAnotherPaneReopensTheQuitAgent(t *testing.T) {
 	s.claudeHook(p, "UserPromptSubmit", `"prompt":"go on"`) // a status change in p
 	s.claudeHook(p, "SessionEnd", `"reason":"prompt_input_exit"`)
 
-	q := s.tmux("split-window", "-d", "-P", "-F", "#{pane_id}", "-t", p)
+	q := s.Tmux("split-window", "-d", "-P", "-F", "#{pane_id}", "-t", p)
 	s.claudeHook(q, "SessionStart", `"source":"resume"`)
 
 	if got := s.agentColumn(q, "id"); got != id {
 		t.Fatalf("after resuming in another pane, its agent = %q, want %s", got, id)
 	}
-	qID := s.tmux("display-message", "-p", "-t", q, "#{@ws_pane}")
+	qID := s.Tmux("display-message", "-p", "-t", q, "#{@ws_pane}")
 	if got := s.agentRow(id, "pane_id || ' ' || started_at || ' ' || (ended_at IS NULL)"); got != qID+" "+started+" 1" {
 		t.Errorf("the agent: %q, want open in %s since %s", got, qID, started)
 	}
 	// Its history in p goes along: wisp explain shows it in q.
-	pID := s.tmux("display-message", "-p", "-t", p, "#{@ws_pane}")
-	db := s.path("state/wisp/wisp.db")
-	if got := s.run(s.home, "sqlite3", db, "SELECT COUNT(*) > 0 FROM status_history WHERE agent_id = '"+id+"' AND pane_id = '"+pID+"'"); got != "1" {
+	pID := s.Tmux("display-message", "-p", "-t", p, "#{@ws_pane}")
+	db := s.Path("state/wisp/wisp.db")
+	if got := s.Run(s.Home, "sqlite3", db, "SELECT COUNT(*) > 0 FROM status_history WHERE agent_id = '"+id+"' AND pane_id = '"+pID+"'"); got != "1" {
 		t.Errorf("the agent's history has no rows from the pane it left")
 	}
-	out, err := s.wisp(s.home, "explain", q)
+	out, err := s.Wisp(s.Home, "explain", q)
 	if err != nil || !strings.Contains(out, "hook   idle → working") {
 		t.Errorf("wisp explain %s = %v\n%s\nwant the history from the pane it left", q, err, out)
 	}
@@ -525,37 +526,37 @@ func TestResumeInAnotherPaneReopensTheQuitAgent(t *testing.T) {
 // too.
 func TestTheCheckEndsTheAgentOfAClaudeThatExited(t *testing.T) {
 	s := newSandbox(t, "")
-	s.repo("backend")
-	if out, err := s.wisp(s.path("src/backend"), "add", "feat", "--no-attach"); err != nil {
+	s.Repo("backend")
+	if out, err := s.Wisp(s.Path("src/backend"), "add", "feat", "--no-attach"); err != nil {
 		t.Fatalf("wisp add: %v\n%s", err, out)
 	}
-	pane := s.pane("feat", "backend:terminal")
-	if out, err := s.wisp(s.home, "pane", "status", "working", "--agent", "claude", "--pane", pane); err != nil {
+	pane := s.Pane("feat", "backend:terminal")
+	if out, err := s.Wisp(s.Home, "pane", "status", "working", "--agent", "claude", "--pane", pane); err != nil {
 		t.Fatalf("wisp pane status: %v\n%s", err, out)
 	}
 	id := s.agentColumn(pane, "id")
-	s.sql("UPDATE agent SET started_at = '2025-01-01T00:00:00.000000000Z' WHERE id = ?", id)
+	s.SQL("UPDATE agent SET started_at = '2025-01-01T00:00:00.000000000Z' WHERE id = ?", id)
 	// An agent started after the status the check reads isn't the one
 	// that exited.
-	later := s.tmux("split-window", "-d", "-P", "-F", "#{pane_id}", "-t", pane)
-	if out, err := s.wisp(s.home, "pane", "status", "working", "--agent", "claude", "--pane", later); err != nil {
+	later := s.Tmux("split-window", "-d", "-P", "-F", "#{pane_id}", "-t", pane)
+	if out, err := s.Wisp(s.Home, "pane", "status", "working", "--agent", "claude", "--pane", later); err != nil {
 		t.Fatalf("wisp pane status: %v\n%s", err, out)
 	}
 	laterID := s.agentColumn(later, "id")
 	taskID := "(SELECT id FROM task WHERE name = 'feat')"
 	session := "(SELECT id FROM session WHERE tmux_name = 'feat')"
 	gonePane, goneAgent := fakePane(2), fakeAgent(1)
-	s.sql("INSERT INTO pane (id, display_id, session_id, tmux_pane, window, created_at) VALUES (?, ?, "+session+", '%999', '@0', '2026-01-01T00:00:00.000000000Z')", gonePane, displayOf(gonePane))
-	s.sql("INSERT INTO agent (id, display_id, task_id, pane_id, harness, started_at) VALUES (?, ?, "+taskID+", ?, 'claude', '2026-01-01T00:00:00.000000000Z')", goneAgent, displayOf(goneAgent), gonePane)
-	s.sql("INSERT INTO status (agent_id, status, since) VALUES (?, 'working', '2026-01-01T00:00:00Z')", goneAgent)
-	s.run(s.home, "sqlite3", s.path("state/wisp/wisp.db"), "UPDATE status SET since = '2026-01-01T00:00:00Z'")
-	s.write("bin/claude", "#!/bin/sh\necho '[]'\n") // no Claude runs
+	s.SQL("INSERT INTO pane (id, display_id, session_id, tmux_pane, window, created_at) VALUES (?, ?, "+session+", '%999', '@0', '2026-01-01T00:00:00.000000000Z')", gonePane, displayOf(gonePane))
+	s.SQL("INSERT INTO agent (id, display_id, task_id, pane_id, harness, started_at) VALUES (?, ?, "+taskID+", ?, 'claude', '2026-01-01T00:00:00.000000000Z')", goneAgent, displayOf(goneAgent), gonePane)
+	s.SQL("INSERT INTO status (agent_id, status, since) VALUES (?, 'working', '2026-01-01T00:00:00Z')", goneAgent)
+	s.Run(s.Home, "sqlite3", s.Path("state/wisp/wisp.db"), "UPDATE status SET since = '2026-01-01T00:00:00Z'")
+	s.Write("bin/claude", "#!/bin/sh\necho '[]'\n") // no Claude runs
 
 	s.statusLine()
 	if got := s.agentRow(id, "ended_at IS NOT NULL"); got != "1" {
 		t.Errorf("the exited Claude's agent ended: %s, want 1", got)
 	}
-	wsPane := s.tmux("display-message", "-p", "-t", pane, "#{@ws_pane}")
+	wsPane := s.Tmux("display-message", "-p", "-t", pane, "#{@ws_pane}")
 	if got := s.openAgents(wsPane); got != "0" {
 		t.Errorf("the pane has %s open agents after the check, want none", got)
 	}
@@ -571,19 +572,19 @@ func TestTheCheckEndsTheAgentOfAClaudeThatExited(t *testing.T) {
 // A harness that reports by hand gets an agent in its pane, named by it.
 func TestAHarnessReportingByHandGetsAnAgent(t *testing.T) {
 	s := newSandbox(t, "")
-	s.repo("backend")
-	if out, err := s.wisp(s.path("src/backend"), "add", "feat", "--no-attach"); err != nil {
+	s.Repo("backend")
+	if out, err := s.Wisp(s.Path("src/backend"), "add", "feat", "--no-attach"); err != nil {
 		t.Fatalf("wisp add: %v\n%s", err, out)
 	}
-	pane := s.pane("feat", "backend:terminal")
-	if out, err := s.wisp(s.home, "pane", "status", "working", "--agent", "omp", "--pane", pane); err != nil {
+	pane := s.Pane("feat", "backend:terminal")
+	if out, err := s.Wisp(s.Home, "pane", "status", "working", "--agent", "omp", "--pane", pane); err != nil {
 		t.Fatalf("wisp pane status: %v\n%s", err, out)
 	}
 	id := s.agentColumn(pane, "id")
 	if id == "" || s.agentColumn(pane, "harness") != "omp" {
 		t.Fatalf("the pane's agent = %q (%s), want an omp agent", id, s.agentColumn(pane, "harness"))
 	}
-	if out, err := s.wisp(s.home, "pane", "status", "idle", "--agent", "omp", "--pane", pane); err != nil {
+	if out, err := s.Wisp(s.Home, "pane", "status", "idle", "--agent", "omp", "--pane", pane); err != nil {
 		t.Fatalf("wisp pane status: %v\n%s", err, out)
 	}
 	if got := s.agentColumn(pane, "id"); got != id {
@@ -595,10 +596,10 @@ func TestAHarnessReportingByHandGetsAnAgent(t *testing.T) {
 // to be resumed: the 5-second check mustn't record it again.
 func TestSetResumeClearStaysCleared(t *testing.T) {
 	s, pane := agentInPane(t, `\"status\": \"idle\", \"sessionId\": \"s1\"`)
-	if out, err := s.wisp(s.home, "pane", "status", "idle", "--agent", "claude", "--pane", pane); err != nil {
+	if out, err := s.Wisp(s.Home, "pane", "status", "idle", "--agent", "claude", "--pane", pane); err != nil {
 		t.Fatalf("wisp pane status: %v\n%s", err, out)
 	}
-	s.sql(`INSERT INTO conversation (agent_id, session_id, started_at) SELECT a.id, 's1', ? FROM agent a
+	s.SQL(`INSERT INTO conversation (agent_id, session_id, started_at) SELECT a.id, 's1', ? FROM agent a
 		JOIN pane p ON p.id = a.pane_id WHERE a.ended_at IS NULL AND p.tmux_pane = ?`, sqlite.Now(), pane)
 	s.inPane(pane, "pane", "set-resume", "--", "claude", "--resume", "s1")
 	s.inPane(pane, "pane", "set-resume", "--clear")
@@ -609,34 +610,30 @@ func TestSetResumeClearStaysCleared(t *testing.T) {
 	}
 }
 
-// noClaude makes `claude agents` fail in the sandbox, so the check runs
-// without asking a real Claude.
-func (s *sandbox) noClaude() { s.write("bin/claude", "#!/bin/sh\nexit 1\n") }
-
 // tmux reuses %N after a restart: a gone pane's row, with or without a
 // status, mustn't keep a %N that now belongs to another pane.
 func TestTheCheckForgetsTheTmuxPlaceOfGonePanes(t *testing.T) {
 	s := newSandbox(t, "")
-	s.noClaude()
-	s.repo("backend")
-	if out, err := s.wisp(s.path("src/backend"), "add", "feat", "--no-attach"); err != nil {
+	s.NoClaude()
+	s.Repo("backend")
+	if out, err := s.Wisp(s.Path("src/backend"), "add", "feat", "--no-attach"); err != nil {
 		t.Fatalf("wisp add: %v\n%s", err, out)
 	}
-	pane := s.pane("feat", "backend:terminal")
-	if _, err := s.wisp(s.home, "pane", "register", pane); err != nil {
+	pane := s.Pane("feat", "backend:terminal")
+	if _, err := s.Wisp(s.Home, "pane", "register", pane); err != nil {
 		t.Fatal(err)
 	}
 	session := "(SELECT id FROM session WHERE tmux_name = 'feat')"
 	oldPane, gonePane := fakePane(3), fakePane(2)
-	s.sql("INSERT INTO pane (id, display_id, session_id, tmux_pane, window, created_at) VALUES (?, ?, "+session+", ?, '@0', '2026-01-01T00:00:00.000000000Z')", oldPane, displayOf(oldPane), pane)
-	s.sql("INSERT INTO pane (id, display_id, session_id, tmux_pane, window, created_at) VALUES (?, ?, "+session+", '%999', '@0', '2026-01-01T00:00:00.000000000Z')", gonePane, displayOf(gonePane))
+	s.SQL("INSERT INTO pane (id, display_id, session_id, tmux_pane, window, created_at) VALUES (?, ?, "+session+", ?, '@0', '2026-01-01T00:00:00.000000000Z')", oldPane, displayOf(oldPane), pane)
+	s.SQL("INSERT INTO pane (id, display_id, session_id, tmux_pane, window, created_at) VALUES (?, ?, "+session+", '%999', '@0', '2026-01-01T00:00:00.000000000Z')", gonePane, displayOf(gonePane))
 
 	s.statusLine()
-	db := s.path("state/wisp/wisp.db")
-	if got := s.run(s.home, "sqlite3", db, "SELECT id FROM pane WHERE tmux_pane = '"+pane+"'"); got == oldPane || strings.Contains(got, "\n") {
+	db := s.Path("state/wisp/wisp.db")
+	if got := s.Run(s.Home, "sqlite3", db, "SELECT id FROM pane WHERE tmux_pane = '"+pane+"'"); got == oldPane || strings.Contains(got, "\n") {
 		t.Errorf("rows at %s: %q, want only the live pane's", pane, got)
 	}
-	if got := s.run(s.home, "sqlite3", db, "SELECT COALESCE(tmux_pane, '') FROM pane WHERE id = '"+gonePane+"'"); got != "" {
+	if got := s.Run(s.Home, "sqlite3", db, "SELECT COALESCE(tmux_pane, '') FROM pane WHERE id = '"+gonePane+"'"); got != "" {
 		t.Errorf("gone pane still at %s", got)
 	}
 }
@@ -645,24 +642,24 @@ func TestTheCheckForgetsTheTmuxPlaceOfGonePanes(t *testing.T) {
 // its icon along: the window it left doesn't keep it.
 func TestAWindowIconFollowsAMovedPane(t *testing.T) {
 	s := newSandbox(t, "")
-	s.noClaude()
-	s.repo("backend")
-	if out, err := s.wisp(s.path("src/backend"), "add", "feat", "--no-attach"); err != nil {
+	s.NoClaude()
+	s.Repo("backend")
+	if out, err := s.Wisp(s.Path("src/backend"), "add", "feat", "--no-attach"); err != nil {
 		t.Fatalf("wisp add: %v\n%s", err, out)
 	}
-	terminal := s.pane("feat", "backend:terminal")
-	agent := s.tmux("split-window", "-d", "-P", "-F", "#{pane_id}", "-t", terminal)
-	if out, err := s.wisp(s.home, "pane", "status", "working", "--pane", agent); err != nil {
+	terminal := s.Pane("feat", "backend:terminal")
+	agent := s.Tmux("split-window", "-d", "-P", "-F", "#{pane_id}", "-t", terminal)
+	if out, err := s.Wisp(s.Home, "pane", "status", "working", "--pane", agent); err != nil {
 		t.Fatalf("wisp pane status: %v\n%s", err, out)
 	}
-	from := s.tmux("display-message", "-p", "-t", agent, "#{window_id}")
-	icon := func(window string) string { return s.tmux("show-options", "-wqv", "-t", window, "@ws_icon") }
+	from := s.Tmux("display-message", "-p", "-t", agent, "#{window_id}")
+	icon := func(window string) string { return s.Tmux("show-options", "-wqv", "-t", window, "@ws_icon") }
 	if icon(from) == "" {
 		t.Fatal("no icon before the move")
 	}
 
-	s.tmux("break-pane", "-d", "-s", agent)
-	to := s.tmux("display-message", "-p", "-t", agent, "#{window_id}")
+	s.Tmux("break-pane", "-d", "-s", agent)
+	to := s.Tmux("display-message", "-p", "-t", agent, "#{window_id}")
 	s.statusLine()
 	if got := icon(from); got != "" {
 		t.Errorf("window %s it left shows %q", from, got)
@@ -677,20 +674,20 @@ func TestAWindowIconFollowsAMovedPane(t *testing.T) {
 // the pane's agent: they mustn't change its status or conversation.
 func TestAPrintRunInsideAPaneLeavesItsStatusAlone(t *testing.T) {
 	s := newSandbox(t, "")
-	s.repo("backend")
-	if out, err := s.wisp(s.path("src/backend"), "add", "feat", "--no-attach"); err != nil {
+	s.Repo("backend")
+	if out, err := s.Wisp(s.Path("src/backend"), "add", "feat", "--no-attach"); err != nil {
 		t.Fatalf("wisp add: %v\n%s", err, out)
 	}
-	pane := s.pane("feat", "backend:terminal")
-	if out, err := s.wisp(s.home, "pane", "status", "working", "--agent", "claude", "--pane", pane); err != nil {
+	pane := s.Pane("feat", "backend:terminal")
+	if out, err := s.Wisp(s.Home, "pane", "status", "working", "--agent", "claude", "--pane", pane); err != nil {
 		t.Fatalf("wisp pane status: %v\n%s", err, out)
 	}
 	// A claude whose turn ends at once: its Stop hook runs under it, as
 	// Claude Code runs hooks.
-	s.write("bin/claude", "#!/bin/sh\necho '{\"session_id\":\"inner\"}' | "+s.bin+" hook claude Stop\n")
+	s.Write("bin/claude", "#!/bin/sh\necho '{\"session_id\":\"inner\"}' | "+s.Bin+" hook claude Stop\n")
 	claudeRun := func(args ...string) {
-		cmd := exec.Command(s.path("bin/claude"), args...)
-		cmd.Env = append(append([]string{}, s.env...), "TMUX_PANE="+pane)
+		cmd := exec.Command(s.Path("bin/claude"), args...)
+		cmd.Env = append(append([]string{}, s.Env...), "TMUX_PANE="+pane)
 		if out, err := cmd.CombinedOutput(); err != nil {
 			t.Fatalf("claude %v: %v\n%s", args, err, out)
 		}
@@ -714,20 +711,20 @@ func TestAPrintRunInsideAPaneLeavesItsStatusAlone(t *testing.T) {
 // resuming its conversation in another pane reopens it there.
 func TestAGonePanesAgentIsReopenedByAResumeInAnotherPane(t *testing.T) {
 	s := newSandbox(t, "")
-	s.noClaude()
-	s.repo("backend")
-	if out, err := s.wisp(s.path("src/backend"), "add", "feat", "--no-attach"); err != nil {
+	s.NoClaude()
+	s.Repo("backend")
+	if out, err := s.Wisp(s.Path("src/backend"), "add", "feat", "--no-attach"); err != nil {
 		t.Fatalf("wisp add: %v\n%s", err, out)
 	}
-	p := s.pane("feat", "backend:terminal")
-	s.write("c.jsonl", "")
+	p := s.Pane("feat", "backend:terminal")
+	s.Write("c.jsonl", "")
 	s.claudeHook(p, "SessionStart", `"source":"startup"`)
 	id := s.agentColumn(p, "id")
 	if id == "" {
 		t.Fatal("no agent after SessionStart")
 	}
-	q := s.tmux("split-window", "-d", "-P", "-F", "#{pane_id}", "-t", p)
-	s.tmux("kill-pane", "-t", p)
+	q := s.Tmux("split-window", "-d", "-P", "-F", "#{pane_id}", "-t", p)
+	s.Tmux("kill-pane", "-t", p)
 
 	s.statusLine()
 	if got := s.agentRow(id, "ended_at IS NOT NULL"); got != "1" {
@@ -744,15 +741,15 @@ func TestAGonePanesAgentIsReopenedByAResumeInAnotherPane(t *testing.T) {
 // rather than start an empty one in its conversation.
 func TestTheCheckReopensTheEndedAgentOfTheConversationItSees(t *testing.T) {
 	s, pane := agentInPane(t, `\"status\": \"busy\", \"sessionId\": \"S\"`)
-	if out, err := s.wisp(s.home, "pane", "status", "working", "--agent", "claude", "--pane", pane); err != nil {
+	if out, err := s.Wisp(s.Home, "pane", "status", "working", "--agent", "claude", "--pane", pane); err != nil {
 		t.Fatalf("wisp pane status: %v\n%s", err, out)
 	}
 	id := s.agentColumn(pane, "id")
-	s.sql(`INSERT INTO conversation (agent_id, session_id, started_at) VALUES (?, 'S', ?)`, id, sqlite.Now())
-	if out, err := s.wisp(s.home, "pane", "status", "none", "--pane", pane); err != nil {
+	s.SQL(`INSERT INTO conversation (agent_id, session_id, started_at) VALUES (?, 'S', ?)`, id, sqlite.Now())
+	if out, err := s.Wisp(s.Home, "pane", "status", "none", "--pane", pane); err != nil {
 		t.Fatalf("wisp pane status none: %v\n%s", err, out)
 	}
-	s.sql(`UPDATE agent SET ended_at = ? WHERE id = ?`, sqlite.Now(), id)
+	s.SQL(`UPDATE agent SET ended_at = ? WHERE id = ?`, sqlite.Now(), id)
 
 	s.statusLine()
 	if got := s.agentColumn(pane, "id"); got != id {
@@ -836,20 +833,20 @@ func TestTouchTaskWithNoMembersChangesNothing(t *testing.T) {
 // A pane wisp registers for the first time is tagged with a new pane qid.
 func TestRegisterPaneTagsANewPaneWithAPaneQid(t *testing.T) {
 	s := newSandbox(t, "")
-	s.noClaude()
-	s.repo("backend")
-	if out, err := s.wisp(s.path("src/backend"), "add", "feat", "--no-attach"); err != nil {
+	s.NoClaude()
+	s.Repo("backend")
+	if out, err := s.Wisp(s.Path("src/backend"), "add", "feat", "--no-attach"); err != nil {
 		t.Fatalf("wisp add: %v\n%s", err, out)
 	}
-	fresh := s.tmux("split-window", "-d", "-P", "-F", "#{pane_id}", "-t", s.pane("feat", "backend:terminal"))
-	if out, err := s.wisp(s.home, "pane", "register", fresh); err != nil {
+	fresh := s.Tmux("split-window", "-d", "-P", "-F", "#{pane_id}", "-t", s.Pane("feat", "backend:terminal"))
+	if out, err := s.Wisp(s.Home, "pane", "register", fresh); err != nil {
 		t.Fatalf("wisp pane register: %v\n%s", err, out)
 	}
-	tag := s.tmux("show-options", "-pqv", "-t", fresh, "@ws_pane")
+	tag := s.Tmux("show-options", "-pqv", "-t", fresh, "@ws_pane")
 	if _, err := qid.ParseOf[qid.Pane](tag); err != nil {
 		t.Errorf("@ws_pane = %q: %v", tag, err)
 	}
-	if got := s.run(s.home, "sqlite3", s.path("state/wisp/wisp.db"), "SELECT display_id FROM pane WHERE id = '"+tag+"'"); got != qid.Qid(tag).DisplayID() {
+	if got := s.Run(s.Home, "sqlite3", s.Path("state/wisp/wisp.db"), "SELECT display_id FROM pane WHERE id = '"+tag+"'"); got != qid.Qid(tag).DisplayID() {
 		t.Errorf("the pane's display_id = %q, want %q", got, qid.Qid(tag).DisplayID())
 	}
 }
@@ -857,7 +854,7 @@ func TestRegisterPaneTagsANewPaneWithAPaneQid(t *testing.T) {
 // agentStatus is the status of a before16 sandbox's agent: status and seen,
 // "" when it has none.
 func (b *before16) agentStatus() string {
-	b.t.Helper()
+	b.T.Helper()
 	return b.read("SELECT status || '|' || seen FROM status WHERE agent_id = '" + b.agentQid + "'")
 }
 
@@ -865,7 +862,7 @@ func (b *before16) agentStatus() string {
 // through the tags' display ids.
 func TestHookInAPaneTaggedBefore16RecordsItsStatus(t *testing.T) {
 	b := newBefore16(t, "", true, nil)
-	if out, err := b.wisp(b.home, "pane", "status", "working", "--pane", b.tmuxPane); err != nil {
+	if out, err := b.Wisp(b.Home, "pane", "status", "working", "--pane", b.tmuxPane); err != nil {
 		t.Fatalf("wisp pane status: %v\n%s", err, out)
 	}
 	if got := b.agentStatus(); got != "working|1" {
@@ -885,8 +882,8 @@ func TestFocusInAPaneTaggedBefore16MarksItSeen(t *testing.T) {
 	b := newBefore16(t, "", true, func(*before16) []string {
 		return []string{`INSERT INTO status (agent_id, status, since, seen) VALUES ('a3a3a3a3', 'done', '2026-11-01T09:00:03Z', 0)`}
 	})
-	b.attach("feat")
-	if out, err := b.wisp(b.home, "pane", "seen", b.tmuxPane); err != nil {
+	b.Attach("feat")
+	if out, err := b.Wisp(b.Home, "pane", "seen", b.tmuxPane); err != nil {
 		t.Fatalf("wisp pane seen: %v\n%s", err, out)
 	}
 	if got := b.agentStatus(); got != "idle|1" {
@@ -928,7 +925,7 @@ func TestTheCheckKeepsTheAgentOfAPaneTaggedBefore16(t *testing.T) {
 func TestExplainShowsTheDisplayID(t *testing.T) {
 	b := newBefore16(t, "", true, nil)
 	for _, arg := range []string{"77777777", b.paneQid, b.tmuxPane} {
-		out, err := b.wisp(b.home, "explain", arg)
+		out, err := b.Wisp(b.Home, "explain", arg)
 		if err != nil || !strings.HasPrefix(out, "pane 77777777 (") {
 			t.Errorf("wisp explain %s = %v\n%s\nwant a line starting \"pane 77777777 (\"", arg, err, out)
 		}
@@ -1206,31 +1203,31 @@ func TestASymlinkedClaudeEnvFileIsLeftAlone(t *testing.T) {
 // however often tmux redraws.
 func TestTheStatusLineOnlyReads(t *testing.T) {
 	s, pane := featPane(t)
-	if out, err := s.wisp(s.home, "pane", "status", "needs_you", "--agent", "claude", "--pane", pane); err != nil {
+	if out, err := s.Wisp(s.Home, "pane", "status", "needs_you", "--agent", "claude", "--pane", pane); err != nil {
 		t.Fatalf("wisp pane status: %v\n%s", err, out)
 	}
 	forbid := []string{"WISP_FORBID_STORE=1"}
-	q, err := client.New(s.socket()).Queue(context.Background(), 5*time.Second)
+	q, err := client.New(s.Socket()).Queue(context.Background(), 5*time.Second)
 	if err != nil {
 		t.Fatal(err)
 	}
-	out, errOut, code := s.wispSplit("status-line", s.home, forbid, "", "status-line")
+	out, errOut, code := s.WispSplit("status-line", s.Home, forbid, "", "status-line")
 	if code != 0 || out != q.Line || !strings.Contains(out, "feat") || errOut != "" {
 		t.Errorf("status-line = %q, %q, exit %d; want the queue's line %q", out, errOut, code, q.Line)
 	}
 
-	s.stopWispd()
-	s.withoutDaemon()
-	before := len(s.launchctl.Calls())
+	s.StopWispd()
+	s.WithoutDaemon()
+	before := len(s.Launchctl.Calls())
 	for range 3 {
-		out, errOut, code := s.wispSplit("status-line", s.home, forbid, "", "status-line")
+		out, errOut, code := s.WispSplit("status-line", s.Home, forbid, "", "status-line")
 		if code != 0 || out != "" || errOut != "" {
 			t.Errorf("with wispd down: %q, %q, exit %d; want nothing, exit 0", out, errOut, code)
 		}
 	}
-	s.launchctl.WaitCalls(before + 1) // the kick doesn't wait for launchctl
+	s.Launchctl.WaitCalls(before + 1) // the kick doesn't wait for launchctl
 	time.Sleep(100 * time.Millisecond)
-	if n := s.launchctl.Kicked(); n != 1 {
+	if n := s.Launchctl.Kicked(); n != 1 {
 		t.Errorf("launchctl kickstart ran %d times, want once", n)
 	}
 }
@@ -1239,20 +1236,20 @@ func TestTheStatusLineOnlyReads(t *testing.T) {
 // With wispd down it says so and fails.
 func TestJumpGoesToThePaneWaitingLongest(t *testing.T) {
 	s, pane := featPane(t)
-	s.attach("keep")
-	if out, err := s.wisp(s.home, "pane", "status", "needs_you", "--agent", "claude", "--pane", pane); err != nil {
+	s.Attach("keep")
+	if out, err := s.Wisp(s.Home, "pane", "status", "needs_you", "--agent", "claude", "--pane", pane); err != nil {
 		t.Fatalf("wisp pane status: %v\n%s", err, out)
 	}
-	if out, errOut, code := s.wispSplit("jump", s.home, []string{"WISP_FORBID_STORE=1"}, "", "jump"); code != 0 {
+	if out, errOut, code := s.WispSplit("jump", s.Home, []string{"WISP_FORBID_STORE=1"}, "", "jump"); code != 0 {
 		t.Fatalf("wisp jump: exit %d\n%s%s", code, out, errOut)
 	}
-	if got := s.tmux("list-clients", "-F", "#{client_session}"); got != "feat" {
+	if got := s.Tmux("list-clients", "-F", "#{client_session}"); got != "feat" {
 		t.Errorf("the client is in %q, want feat", got)
 	}
 
-	s.stopWispd()
-	s.withoutDaemon()
-	_, errOut, code := s.wispSplit("jump", s.home, nil, "", "jump")
+	s.StopWispd()
+	s.WithoutDaemon()
+	_, errOut, code := s.WispSplit("jump", s.Home, nil, "", "jump")
 	if code != 1 || !strings.Contains(errOut, "wisp: wispd isn't answering") {
 		t.Errorf("wisp jump with wispd down: exit %d, %q; want 1 and wispd isn't answering", code, errOut)
 	}

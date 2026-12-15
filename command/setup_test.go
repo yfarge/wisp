@@ -21,6 +21,7 @@ import (
 	setupruns "wisp/lib/domain-setup/runs"
 	"wisp/lib/domain-task/task"
 	"wisp/lib/gateway/sqlite"
+	"wisp/lib/testkit"
 )
 
 // A failing database's error says whose number was being read.
@@ -95,23 +96,23 @@ func TestSetupStillGetsItsNumber(t *testing.T) {
 // another run in the same worktree.
 func TestSetupWithNoSessionRunsOnceAtATime(t *testing.T) {
 	s := newSandbox(t, "setup = [\"sleep 3\"]\n[[windows]]\nname = \"terminal\"\ncommand = \"\"\n")
-	s.repo("backend")
-	if out, err := s.wisp(s.path("src/backend"), "add", "feat", "--no-attach"); err != nil {
+	s.Repo("backend")
+	if out, err := s.Wisp(s.Path("src/backend"), "add", "feat", "--no-attach"); err != nil {
 		t.Fatalf("wisp add: %v\n%s", err, out)
 	}
-	s.tmux("kill-session", "-t", "=feat")
+	s.Tmux("kill-session", "-t", "=feat")
 
-	first := exec.Command(s.bin, "setup", "feat/backend")
-	first.Env = s.env
+	first := exec.Command(s.Bin, "setup", "feat/backend")
+	first.Env = s.Env
 	if err := first.Start(); err != nil {
 		t.Fatal(err)
 	}
 	defer func() { _ = first.Wait() }() // it was killed; its exit status is irrelevant
-	s.waitFor("the first setup running", func() bool {
-		out, _ := s.wisp(s.home, "info", "feat/backend")
+	s.WaitFor("the first setup running", func() bool {
+		out, _ := s.Wisp(s.Home, "info", "feat/backend")
 		return strings.Contains(out, "running since")
 	})
-	out, err := s.wisp(s.home, "setup", "feat/backend")
+	out, err := s.Wisp(s.Home, "setup", "feat/backend")
 	if err == nil || !strings.Contains(out, "already running") {
 		t.Errorf("a second wisp setup: err %v, output %q; want it refused", err, out)
 	}
@@ -181,14 +182,14 @@ func TestTmuxInitRemovesTheOldWsPicker(t *testing.T) {
 // wisp setup <task> reruns every worktree's setup; <task>/<repo> one.
 func TestSetupOfATaskRerunsEachWorktree(t *testing.T) {
 	s := taskSandbox(t, "setup = [\"echo set up in $PWD; echo display id $WISP_TASK_DISPLAY_ID; echo task qid $WISP_TASK_QID\"]\n[[windows]]\nname = \"terminal\"\ncommand = \"\"\n")
-	s.tmux("kill-session", "-t", "=ENG-1")
+	s.Tmux("kill-session", "-t", "=ENG-1")
 
-	out, err := s.wisp(s.home, "setup", "ENG-1")
+	out, err := s.Wisp(s.Home, "setup", "ENG-1")
 	if err != nil {
 		t.Fatalf("wisp setup ENG-1: %v\n%s", err, out)
 	}
 	for _, repo := range []string{"backend", "frontend"} {
-		if !strings.Contains(out, "set up in "+s.path("worktrees/ENG-1/"+repo)) {
+		if !strings.Contains(out, "set up in "+s.Path("worktrees/ENG-1/"+repo)) {
 			t.Errorf("%s's setup didn't run:\n%s", repo, out)
 		}
 	}
@@ -209,7 +210,7 @@ func TestSetupOfATaskRerunsEachWorktree(t *testing.T) {
 		t.Errorf("setup didn't see WISP_TASK_QID=%s:\n%s", id, out)
 	}
 
-	out, err = s.wisp(s.home, "setup", "ENG-1/frontend")
+	out, err = s.Wisp(s.Home, "setup", "ENG-1/frontend")
 	if err != nil {
 		t.Fatalf("wisp setup ENG-1/frontend: %v\n%s", err, out)
 	}
@@ -223,32 +224,32 @@ func TestSetupOfATaskRerunsEachWorktree(t *testing.T) {
 // history.
 func TestSetupStatusIsKeyedToTheRun(t *testing.T) {
 	s := newSandbox(t, "setup = [\"exit 3\"]\n[[windows]]\nname = \"terminal\"\ncommand = \"\"\n")
-	s.noClaude()
-	s.repo("backend")
-	if out, err := s.wisp(s.path("src/backend"), "add", "feat", "--no-attach"); err != nil {
+	s.NoClaude()
+	s.Repo("backend")
+	if out, err := s.Wisp(s.Path("src/backend"), "add", "feat", "--no-attach"); err != nil {
 		t.Fatalf("wisp add: %v\n%s", err, out)
 	}
-	s.waitFor("the failed setup to need you", func() bool {
-		out, _ := s.wisp(s.home, "info", "feat")
+	s.WaitFor("the failed setup to need you", func() bool {
+		out, _ := s.Wisp(s.Home, "info", "feat")
 		return strings.Contains(out, "setup needs you (setup failed) in %")
 	})
 
-	db := s.path("state/wisp/wisp.db")
-	run := s.run(s.home, "sqlite3", db, "SELECT id FROM setup_run ORDER BY seq DESC LIMIT 1")
-	if got := s.run(s.home, "sqlite3", db, "SELECT COALESCE(agent_id, '-') || ' ' || setup_run_id || ' ' || status FROM status"); got != "- "+run+" needs_you" {
+	db := s.Path("state/wisp/wisp.db")
+	run := s.Run(s.Home, "sqlite3", db, "SELECT id FROM setup_run ORDER BY seq DESC LIMIT 1")
+	if got := s.Run(s.Home, "sqlite3", db, "SELECT COALESCE(agent_id, '-') || ' ' || setup_run_id || ' ' || status FROM status"); got != "- "+run+" needs_you" {
 		t.Errorf("status rows = %q, want run %s's needs_you, with no agent", got, run)
 	}
-	if got := s.run(s.home, "sqlite3", db, "SELECT COUNT(*) FROM agent"); got != "0" {
+	if got := s.Run(s.Home, "sqlite3", db, "SELECT COUNT(*) FROM agent"); got != "0" {
 		t.Errorf("the setup window has %s agents, want none", got)
 	}
-	if got := s.run(s.home, "sqlite3", db, "SELECT COUNT(*) FROM setup_run r JOIN pane p ON p.id = r.pane_id "+
+	if got := s.Run(s.Home, "sqlite3", db, "SELECT COUNT(*) FROM setup_run r JOIN pane p ON p.id = r.pane_id "+
 		"WHERE r.id = '"+run+"' AND p.tmux_pane IS NOT NULL"); got != "1" {
 		t.Errorf("run %s recorded %s live panes, want the setup window's", run, got)
 	}
-	if out, err := s.wisp(s.home, "status-line"); err != nil || !strings.Contains(out, "✗") || !strings.Contains(out, "feat") {
+	if out, err := s.Wisp(s.Home, "status-line"); err != nil || !strings.Contains(out, "✗") || !strings.Contains(out, "feat") {
 		t.Errorf("the queue = %q, %v; want feat needing you", out, err)
 	}
-	out, err := s.wisp(s.home, "explain", "feat")
+	out, err := s.Wisp(s.Home, "explain", "feat")
 	if err != nil || !strings.Contains(out, "setup): needs you (setup failed)") || !strings.Contains(out, "working → needs you (setup failed)") {
 		t.Errorf("wisp explain feat = %v\n%s\nwant the setup window and its run's history", err, out)
 	}
@@ -258,17 +259,17 @@ func TestSetupStatusIsKeyedToTheRun(t *testing.T) {
 // process exits 1, and the run's needs you goes.
 func TestClosingAFailedSetupWindowExitsOneAndClearsItsStatus(t *testing.T) {
 	s := newSandbox(t, "setup = [\"exit 3\"]\n[[windows]]\nname = \"terminal\"\ncommand = \"\"\n")
-	s.noClaude()
-	s.repo("backend")
-	if out, err := s.wisp(s.path("src/backend"), "add", "feat", "--no-attach"); err != nil {
+	s.NoClaude()
+	s.Repo("backend")
+	if out, err := s.Wisp(s.Path("src/backend"), "add", "feat", "--no-attach"); err != nil {
 		t.Fatalf("wisp add: %v\n%s", err, out)
 	}
-	s.waitFor("the failed setup to need you", func() bool {
-		out, _ := s.wisp(s.home, "info", "feat")
+	s.WaitFor("the failed setup to need you", func() bool {
+		out, _ := s.Wisp(s.Home, "info", "feat")
 		return strings.Contains(out, "setup needs you (setup failed) in %")
 	})
 	paneID := ""
-	for _, line := range strings.Split(s.tmux("list-panes", "-s", "-t", "=feat", "-F", "#{pane_id} #{window_name}"), "\n") {
+	for _, line := range strings.Split(s.Tmux("list-panes", "-s", "-t", "=feat", "-F", "#{pane_id} #{window_name}"), "\n") {
 		if id, name, _ := strings.Cut(line, " "); name == "backend:setup" {
 			paneID = id
 		}
@@ -277,17 +278,17 @@ func TestClosingAFailedSetupWindowExitsOneAndClearsItsStatus(t *testing.T) {
 		t.Fatal("no backend:setup window")
 	}
 	// Keep the pane after its process exits, to read how it exited.
-	s.tmux("set-option", "-w", "-t", paneID, "remain-on-exit", "on")
-	s.tmux("send-keys", "-t", paneID, "q")
+	s.Tmux("set-option", "-w", "-t", paneID, "remain-on-exit", "on")
+	s.Tmux("send-keys", "-t", paneID, "q")
 	var dead string
-	s.waitFor("the setup window's process to exit", func() bool {
-		dead = s.tmux("display-message", "-p", "-t", paneID, "#{pane_dead} #{pane_dead_status}")
+	s.WaitFor("the setup window's process to exit", func() bool {
+		dead = s.Tmux("display-message", "-p", "-t", paneID, "#{pane_dead} #{pane_dead_status}")
 		return strings.HasPrefix(dead, "1 ")
 	})
 	if dead != "1 1" {
 		t.Errorf("pane_dead pane_dead_status = %q, want 1 1", dead)
 	}
-	screen := s.tmux("capture-pane", "-p", "-t", paneID)
+	screen := s.Tmux("capture-pane", "-p", "-t", paneID)
 	_, after, found := strings.Cut(screen, "q close")
 	if !found {
 		t.Fatalf("the window never showed \"q close\":\n%s", screen)
@@ -295,8 +296,8 @@ func TestClosingAFailedSetupWindowExitsOneAndClearsItsStatus(t *testing.T) {
 	if strings.Contains(after, "wisp:") {
 		t.Errorf("the window said more after q:\n%s", screen)
 	}
-	db := s.path("state/wisp/wisp.db")
-	if got := s.run(s.home, "sqlite3", db, "SELECT COUNT(*) FROM status WHERE status = 'needs_you'"); got != "0" {
+	db := s.Path("state/wisp/wisp.db")
+	if got := s.Run(s.Home, "sqlite3", db, "SELECT COUNT(*) FROM status WHERE status = 'needs_you'"); got != "0" {
 		t.Errorf("%s needs_you statuses after q, want none", got)
 	}
 }
@@ -306,9 +307,7 @@ func TestClosingAFailedSetupWindowExitsOneAndClearsItsStatus(t *testing.T) {
 // private server started without -f must report it. If it doesn't, the
 // server read the real config, which runs wisp's hooks against the real state.
 func TestPrivateTmuxServerReadsTheTestConfig(t *testing.T) {
-	if _, err := exec.LookPath("tmux"); err != nil {
-		t.Skip("no tmux")
-	}
+	testkit.SkipWithoutTmux(t)
 	sock := fmt.Sprintf("ws-test-conf-%d", os.Getpid())
 	t.Cleanup(func() {
 		// tmux leaves the socket file when the server exits.

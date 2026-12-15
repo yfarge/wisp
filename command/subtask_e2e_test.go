@@ -4,17 +4,19 @@ import (
 	"os"
 	"strings"
 	"testing"
+
+	"wisp/lib/testkit"
 )
 
 // An agent's wisp add of a new task, from inside its task, makes a sub
 // task of its own.
 func TestAgentAddFromInsideATaskMakesASubTask(t *testing.T) {
-	s := newSandbox(t, agentShell)
-	s.repo("backend")
-	if out, err := s.wisp(s.path("src/backend"), "add", "P", "--no-attach"); err != nil {
+	s := newSandbox(t, testkit.AgentShell)
+	s.Repo("backend")
+	if out, err := s.Wisp(s.Path("src/backend"), "add", "P", "--no-attach"); err != nil {
 		t.Fatalf("wisp add P: %v\n%s", err, out)
 	}
-	if out, err := s.asAgentIn(s.pane("P", "agent"), "", nil, "add", "C", "--repos", "backend", "--no-attach"); err != nil {
+	if out, err := s.AsAgentIn(s.Pane("P", "agent"), "", nil, "add", "C", "--repos", "backend", "--no-attach"); err != nil {
 		t.Fatalf("P's agent's wisp add C: %v\n%s", err, out)
 	}
 	st := s.store()
@@ -47,14 +49,14 @@ func TestAgentAddFromInsideATaskMakesASubTask(t *testing.T) {
 // An agent's task is the one its own process's pane belongs to, whatever
 // its $TMUX_PANE says: A's agent with B's pane in $TMUX_PANE acts as A's.
 func TestAnAgentsTaskIsItsPanesNotTMUX_PANEs(t *testing.T) {
-	s := newSandbox(t, agentShell)
-	s.repo("backend")
+	s := newSandbox(t, testkit.AgentShell)
+	s.Repo("backend")
 	for _, args := range [][]string{{"add", "A", "--no-attach"}, {"add", "B", "--no-attach"}, {"about", "B", "B's line"}} {
-		if out, err := s.wisp(s.path("src/backend"), args...); err != nil {
+		if out, err := s.Wisp(s.Path("src/backend"), args...); err != nil {
 			t.Fatalf("wisp %v: %v\n%s", args, err, out)
 		}
 	}
-	if out, err := s.asAgentIn(s.pane("A", "agent"), "", []string{"TMUX_PANE=" + s.pane("B", "agent")}, "about", "x"); err != nil {
+	if out, err := s.AsAgentIn(s.Pane("A", "agent"), "", []string{"TMUX_PANE=" + s.Pane("B", "agent")}, "about", "x"); err != nil {
 		t.Fatalf("A's agent's wisp about x: %v\n%s", err, out)
 	}
 	if got := s.aboutOf("A"); got != "x" {
@@ -69,15 +71,15 @@ func TestAnAgentsTaskIsItsPanesNotTMUX_PANEs(t *testing.T) {
 // says, so it has no scope: it can't set a task's outcome line. It can
 // still start a new task, which then has no parent.
 func TestAnAgentOutsideAnyPaneHasNoScope(t *testing.T) {
-	s := newSandbox(t, agentShell)
-	s.repo("backend")
-	if out, err := s.wisp(s.path("src/backend"), "add", "A", "--no-attach"); err != nil {
+	s := newSandbox(t, testkit.AgentShell)
+	s.Repo("backend")
+	if out, err := s.Wisp(s.Path("src/backend"), "add", "A", "--no-attach"); err != nil {
 		t.Fatalf("wisp add A: %v\n%s", err, out)
 	}
 	const refusal = "agents can't set another task's outcome line: it belongs to that task's agents; ask the user"
-	inA := "TMUX_PANE=" + s.pane("A", "agent")
+	inA := "TMUX_PANE=" + s.Pane("A", "agent")
 	for _, env := range [][]string{asAgent(nil), asAgent([]string{inA})} {
-		if out, err := s.wispWith(env, s.home, "about", "A", "x"); err == nil || !strings.Contains(out, refusal) {
+		if out, err := s.WispWith(env, s.Home, "about", "A", "x"); err == nil || !strings.Contains(out, refusal) {
 			t.Errorf("%v wisp about A x from outside any pane: err = %v, want %q\n%s", env, err, refusal, out)
 		}
 	}
@@ -85,7 +87,7 @@ func TestAnAgentOutsideAnyPaneHasNoScope(t *testing.T) {
 		t.Errorf("A's about = %q, want none", got)
 	}
 
-	if out, err := s.wispWith(asAgent([]string{inA}), s.path("src/backend"), "add", "N", "--no-attach"); err != nil {
+	if out, err := s.WispWith(asAgent([]string{inA}), s.Path("src/backend"), "add", "N", "--no-attach"); err != nil {
 		t.Fatalf("wisp add N from outside any pane: %v\n%s", err, out)
 	}
 	st := s.store()
@@ -103,32 +105,32 @@ func TestAnAgentOutsideAnyPaneHasNoScope(t *testing.T) {
 // session (its $TMUX_PANE is C's pane), so the remove goes on in wispd,
 // unwatched, as P's agent: the run its caller started finishes.
 func TestAnAgentsRemoveOfItsSubTaskGoesOnInWispdAndFinishes(t *testing.T) {
-	s := newSandbox(t, agentShell)
-	s.repo("backend")
-	if out, err := s.wisp(s.path("src/backend"), "add", "P", "--no-attach"); err != nil {
+	s := newSandbox(t, testkit.AgentShell)
+	s.Repo("backend")
+	if out, err := s.Wisp(s.Path("src/backend"), "add", "P", "--no-attach"); err != nil {
 		t.Fatalf("wisp add P: %v\n%s", err, out)
 	}
-	agent := s.pane("P", "agent")
-	if out, err := s.asAgentIn(agent, "", nil, "add", "C", "--repos", "backend", "--no-attach"); err != nil {
+	agent := s.Pane("P", "agent")
+	if out, err := s.AsAgentIn(agent, "", nil, "add", "C", "--repos", "backend", "--no-attach"); err != nil {
 		t.Fatalf("P's agent's wisp add C: %v\n%s", err, out)
 	}
-	s.attach("C")
+	s.Attach("C")
 	// A shell script named claude, which the claude adapter recognises,
 	// runs wisp, as Claude runs its commands: env runs it after the
 	// variables, and it runs the rest.
-	harness := s.path("bin/claude")
-	s.write("bin/claude", "#!/bin/sh\n\"$@\"\n")
+	harness := s.Path("bin/claude")
+	s.Write("bin/claude", "#!/bin/sh\n\"$@\"\n")
 	if err := os.Chmod(harness, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	out, err := s.asAgentIn(agent, "", []string{"TMUX_PANE=" + s.pane("C", "agent"), harness}, "remove", "C")
+	out, err := s.AsAgentIn(agent, "", []string{"TMUX_PANE=" + s.Pane("C", "agent"), harness}, "remove", "C")
 	if err != nil || !strings.Contains(out, "wisp: remove goes on in wispd: wisp workflow show ") {
 		t.Fatalf("P's agent's wisp remove C: %v, want it to go on in wispd\n%s", err, out)
 	}
-	s.waitFor("the remove to complete", func() bool {
+	s.WaitFor("the remove to complete", func() bool {
 		return s.query("SELECT state FROM workflow_run WHERE workflow = 'remove'") == "completed"
 	})
-	if s.hasRecord(s.path("worktrees/C/backend")) || s.hasSession("C") {
+	if s.HasRecord(s.Path("worktrees/C/backend")) || s.HasSession("C") {
 		t.Error("C is still there")
 	}
 	got := s.events("task_removed", "C", "")

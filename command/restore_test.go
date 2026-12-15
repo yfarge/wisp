@@ -22,19 +22,20 @@ import (
 	"wisp/lib/domain-status/status"
 	"wisp/lib/domain-task/task"
 	"wisp/lib/gateway/sqlite"
+	"wisp/lib/testkit"
 )
 
 func TestResumeAllRestoresOnlyWhatTheLastCrashLost(t *testing.T) {
 	s := newSandbox(t, "")
-	t.Setenv("WISP_TMUX_SOCKET", s.sock)
-	s.repo("backend")
+	t.Setenv("WISP_TMUX_SOCKET", s.Sock)
+	s.Repo("backend")
 	for _, name := range []string{"a", "b", "c"} {
-		if out, err := s.wisp(s.path("src/backend"), "add", name, "--no-attach"); err != nil {
+		if out, err := s.Wisp(s.Path("src/backend"), "add", name, "--no-attach"); err != nil {
 			t.Fatalf("wisp add: %v\n%s", err, out)
 		}
-		s.tmux("kill-session", "-t", "="+name)
+		s.Tmux("kill-session", "-t", "="+name)
 	}
-	st, err := sqlite.Open(s.path("state/wisp/wisp.db"))
+	st, err := sqlite.Open(s.Path("state/wisp/wisp.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -65,20 +66,20 @@ func TestResumeAllRestoresOnlyWhatTheLastCrashLost(t *testing.T) {
 // archived. A task with one worktree archived and one not isn't.
 func TestResumeAllSkipsOnlyArchivedTasks(t *testing.T) {
 	s := newSandbox(t, "")
-	t.Setenv("WISP_TMUX_SOCKET", s.sock)
-	s.repo("backend")
-	s.repo("frontend")
+	t.Setenv("WISP_TMUX_SOCKET", s.Sock)
+	s.Repo("backend")
+	s.Repo("frontend")
 	for _, name := range []string{"part", "whole"} {
-		if out, err := s.wisp(s.path("src/backend"), "add", name, "--repos", "backend,frontend", "--no-attach"); err != nil {
+		if out, err := s.Wisp(s.Path("src/backend"), "add", name, "--repos", "backend,frontend", "--no-attach"); err != nil {
 			t.Fatalf("wisp add: %v\n%s", err, out)
 		}
-		s.tmux("kill-session", "-t", "="+name)
+		s.Tmux("kill-session", "-t", "="+name)
 	}
 	archive := `UPDATE worktree SET archived = 1 WHERE id = (SELECT m.worktree_id FROM task_member m
 		JOIN task t ON t.id = m.task_id JOIN worktree w ON w.id = m.worktree_id WHERE t.name = ? AND w.repo_name = ?)`
-	s.sql(archive, "part", "backend")
-	s.sql(archive, "whole", "backend")
-	s.sql(archive, "whole", "frontend")
+	s.SQL(archive, "part", "backend")
+	s.SQL(archive, "whole", "backend")
+	s.SQL(archive, "whole", "frontend")
 	st := s.store()
 	defer st.Close()
 	for _, name := range []string{"part", "whole"} {
@@ -113,7 +114,7 @@ func TestResumeStartsTheAgentsEvenWhenBuildingFails(t *testing.T) {
 	}
 	// Every call goes to the real tmux on the sandbox's server, except
 	// tagging a session once $HOME/fail-tmux exists.
-	s.write("bin/tmux", `#!/bin/sh
+	s.Write("bin/tmux", `#!/bin/sh
 if [ -e "$HOME/fail-tmux" ]; then
 	set=; tag=
 	for a in "$@"; do
@@ -129,21 +130,21 @@ if [ -e "$HOME/fail-tmux" ]; then
 fi
 exec `+realTmux+` "$@"
 `)
-	if err := os.Chmod(s.path("bin/tmux"), 0o755); err != nil {
+	if err := os.Chmod(s.Path("bin/tmux"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	s.repo("backend")
-	if out, err := s.wisp(s.path("src/backend"), "add", "feat", "--no-attach"); err != nil {
+	s.Repo("backend")
+	if out, err := s.Wisp(s.Path("src/backend"), "add", "feat", "--no-attach"); err != nil {
 		t.Fatalf("wisp add: %v\n%s", err, out)
 	}
-	s.tmux("kill-session", "-t", "=feat")
-	s.write("fail-tmux", "")
-	s.restartWispd("PATH=" + s.path("bin") + ":" + os.Getenv("PATH")) // wispd runs tmux, and the shim
-	marker := s.path("agent-started")
-	agentBin := s.path("bin/agentx")
-	s.write("bin/agentx", "#!/bin/sh\ntouch "+marker+"\n")
+	s.Tmux("kill-session", "-t", "=feat")
+	s.Write("fail-tmux", "")
+	s.RestartWispd("PATH=" + s.Path("bin") + ":" + os.Getenv("PATH")) // wispd runs tmux, and the shim
+	marker := s.Path("agent-started")
+	agentBin := s.Path("bin/agentx")
+	s.Write("bin/agentx", "#!/bin/sh\ntouch "+marker+"\n")
 
-	st, err := sqlite.Open(s.path("state/wisp/wisp.db"))
+	st, err := sqlite.Open(s.Path("state/wisp/wisp.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -166,9 +167,9 @@ exec `+realTmux+` "$@"
 	}
 	st.Close()
 
-	resume := exec.Command(s.bin, "resume", "--no-attach", "feat")
-	resume.Dir = s.home
-	resume.Env = slices.Concat(s.env, []string{"PATH=" + s.path("bin") + ":" + os.Getenv("PATH")}, forbidStoreFor(resume.Args[1:]))
+	resume := exec.Command(s.Bin, "resume", "--no-attach", "feat")
+	resume.Dir = s.Home
+	resume.Env = slices.Concat(s.Env, []string{"PATH=" + s.Path("bin") + ":" + os.Getenv("PATH")}, testkit.ForbidStoreFor(resume.Args[1:]))
 	out, err := resume.CombinedOutput()
 	if err == nil {
 		t.Fatalf("the failed build went unreported:\n%s", out)
@@ -176,7 +177,7 @@ exec `+realTmux+` "$@"
 	if !strings.Contains(string(out), "refusing to tag") {
 		t.Fatalf("resume failed, but not where the shim fails it:\n%s", out)
 	}
-	s.waitFor("the agent to start", func() bool { return exists(marker) })
+	s.WaitFor("the agent to start", func() bool { return testkit.Exists(marker) })
 }
 
 // Two panes on one conversation: the one you used last resumes it. After
@@ -184,8 +185,8 @@ exec `+realTmux+` "$@"
 // mustn't decide. And a conversation a running pane is in stays there.
 func TestLoadRecordsResumesAConversationInThePaneUsedLast(t *testing.T) {
 	s := newSandbox(t, "")
-	t.Setenv("WISP_TMUX_SOCKET", s.sock)
-	st, err := sqlite.Open(s.path("state/wisp/wisp.db"))
+	t.Setenv("WISP_TMUX_SOCKET", s.Sock)
+	st, err := sqlite.Open(s.Path("state/wisp/wisp.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -234,8 +235,8 @@ func TestLoadRecordsResumesAConversationInThePaneUsedLast(t *testing.T) {
 	// p3 (being restored) and p4 (running now, in s2) share conversation d.
 	record(p3, s1, "d")
 	record(p4, s2, "d")
-	live := s.tmux("display-message", "-p", "-t", "keep", "#{pane_id}")
-	s.tmux("set-option", "-p", "-t", live, "@ws_pane", p4)
+	live := s.Tmux("display-message", "-p", "-t", "keep", "#{pane_id}")
+	s.Tmux("set-option", "-p", "-t", live, "@ws_pane", p4)
 	if _, err := st.DB.Exec("UPDATE pane SET tmux_pane = ? WHERE id = ?", live, p4); err != nil {
 		t.Fatal(err)
 	}
@@ -254,15 +255,15 @@ func TestLoadRecordsResumesAConversationInThePaneUsedLast(t *testing.T) {
 // snapshot's: each pane is registered once, under its old id.
 func TestRebuildRegistersEachPaneOnceUnderItsOldID(t *testing.T) {
 	s := newSandbox(t, "")
-	s.repo("backend")
-	if out, err := s.wisp(s.path("src/backend"), "add", "feat", "--no-attach"); err != nil {
+	s.Repo("backend")
+	if out, err := s.Wisp(s.Path("src/backend"), "add", "feat", "--no-attach"); err != nil {
 		t.Fatalf("wisp add: %v\n%s", err, out)
 	}
-	s.tmux("kill-session", "-t", "=feat")
-	if out, err := s.wisp(s.home, "tmux-init"); err != nil {
+	s.Tmux("kill-session", "-t", "=feat")
+	if out, err := s.Wisp(s.Home, "tmux-init"); err != nil {
 		t.Fatalf("wisp tmux-init: %v\n%s", err, out)
 	}
-	st, err := sqlite.Open(s.path("state/wisp/wisp.db"))
+	st, err := sqlite.Open(s.Path("state/wisp/wisp.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -283,13 +284,13 @@ func TestRebuildRegistersEachPaneOnceUnderItsOldID(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if out, err := s.wisp(s.home, "resume", "--no-attach", "feat"); err != nil {
+	if out, err := s.Wisp(s.Home, "resume", "--no-attach", "feat"); err != nil {
 		t.Fatalf("wisp resume: %v\n%s", err, out)
 	}
-	s.waitForDetached() // the hooks' wisp processes
+	s.WaitForDetached() // the hooks' wisp processes
 
 	live := map[string]bool{}
-	for _, p := range strings.Split(s.tmux("list-panes", "-s", "-t", "=feat", "-F", "#{pane_id}"), "\n") {
+	for _, p := range strings.Split(s.Tmux("list-panes", "-s", "-t", "=feat", "-F", "#{pane_id}"), "\n") {
 		live[p] = true
 	}
 	rows, err := st.DB.Query("SELECT id, tmux_pane FROM pane WHERE session_id = ? AND tmux_pane IS NOT NULL", w.TaskID)
@@ -313,15 +314,15 @@ func TestRebuildRegistersEachPaneOnceUnderItsOldID(t *testing.T) {
 // than build a second one.
 func TestARenamedSessionIsStillTheWorktrees(t *testing.T) {
 	s := newSandbox(t, "")
-	s.repo("backend")
-	if out, err := s.wisp(s.path("src/backend"), "add", "feat", "--no-attach"); err != nil {
+	s.Repo("backend")
+	if out, err := s.Wisp(s.Path("src/backend"), "add", "feat", "--no-attach"); err != nil {
 		t.Fatalf("wisp add: %v\n%s", err, out)
 	}
-	s.tmux("rename-session", "-t", "=feat", "mine")
-	if out, err := s.wisp(s.home, "status-line"); err != nil {
+	s.Tmux("rename-session", "-t", "=feat", "mine")
+	if out, err := s.Wisp(s.Home, "status-line"); err != nil {
 		t.Fatalf("wisp status-line: %v\n%s", err, out)
 	}
-	st, err := sqlite.Open(s.path("state/wisp/wisp.db"))
+	st, err := sqlite.Open(s.Path("state/wisp/wisp.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -335,10 +336,10 @@ func TestARenamedSessionIsStillTheWorktrees(t *testing.T) {
 		t.Error("the check marked the renamed session stopped")
 	}
 
-	if out, err := s.wisp(s.home, "resume", "--no-attach", "feat"); err != nil {
+	if out, err := s.Wisp(s.Home, "resume", "--no-attach", "feat"); err != nil {
 		t.Fatalf("wisp resume: %v\n%s", err, out)
 	}
-	if s.hasSession("feat") {
+	if s.HasSession("feat") {
 		t.Error("wisp resume built a second session beside the renamed one")
 	}
 }
@@ -347,16 +348,16 @@ func TestARenamedSessionIsStillTheWorktrees(t *testing.T) {
 // Restore reopens each pane's agent, so it goes on with its history.
 func TestRestoreAfterARebootReopensEachPanesAgent(t *testing.T) {
 	s := newSandbox(t, "[[windows]]\nname = \"terminal\"\ncommand = \"\"\n[restore]\nallow = [\"agentx\"]\n")
-	s.noClaude()
-	s.repo("backend")
-	if out, err := s.wisp(s.path("src/backend"), "add", "feat", "--no-attach"); err != nil {
+	s.NoClaude()
+	s.Repo("backend")
+	if out, err := s.Wisp(s.Path("src/backend"), "add", "feat", "--no-attach"); err != nil {
 		t.Fatalf("wisp add: %v\n%s", err, out)
 	}
-	s.tmux("kill-session", "-t", "=feat")
-	agentBin := s.path("bin/agentx")
-	s.write("bin/agentx", "#!/bin/sh\nexit 0\n")
+	s.Tmux("kill-session", "-t", "=feat")
+	agentBin := s.Path("bin/agentx")
+	s.Write("bin/agentx", "#!/bin/sh\nexit 0\n")
 
-	st, err := sqlite.Open(s.path("state/wisp/wisp.db"))
+	st, err := sqlite.Open(s.Path("state/wisp/wisp.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -397,9 +398,9 @@ func TestRestoreAfterARebootReopensEachPanesAgent(t *testing.T) {
 		}
 	}
 
-	resume := exec.Command(s.bin, "resume", "--no-attach", "feat")
-	resume.Dir = s.home
-	resume.Env = slices.Concat(s.env, []string{"PATH=" + s.path("bin") + ":" + os.Getenv("PATH")}, forbidStoreFor(resume.Args[1:]))
+	resume := exec.Command(s.Bin, "resume", "--no-attach", "feat")
+	resume.Dir = s.Home
+	resume.Env = slices.Concat(s.Env, []string{"PATH=" + s.Path("bin") + ":" + os.Getenv("PATH")}, testkit.ForbidStoreFor(resume.Args[1:]))
 	if out, err := resume.CombinedOutput(); err != nil {
 		t.Fatalf("wisp resume: %v\n%s", err, out)
 	}
@@ -418,12 +419,12 @@ func TestRestoreAfterARebootReopensEachPanesAgent(t *testing.T) {
 // stopped: the check finds it running.
 func TestCaptureSnapshotsKeepsSessionsTaggedBefore16Running(t *testing.T) {
 	b := newBefore16(t, "", true, func(b *before16) []string {
-		server := b.tmux("display-message", "-p", "#{start_time}")
+		server := b.Tmux("display-message", "-p", "#{start_time}")
 		return []string{`INSERT INTO snapshot (session_id, layout, taken_at) VALUES ('k7wq2m3x',
 			'{"server":"` + server + `","windows":[{"name":"closed","layout":"","panes":[{"id":"77777777","dir":"/"}]}]}',
 			'2026-11-01T09:00:03.000000000Z')`}
 	})
-	t.Setenv("WISP_TMUX_SOCKET", b.sock)
+	t.Setenv("WISP_TMUX_SOCKET", b.Sock)
 	st, err := sqlite.Open(b.db)
 	if err != nil {
 		t.Fatal(err)
@@ -447,27 +448,27 @@ func TestCaptureSnapshotsKeepsSessionsTaggedBefore16Running(t *testing.T) {
 // tagged with the pane's qid, and its agent resumes in it.
 func TestRestoreFromASnapshotTakenBefore16(t *testing.T) {
 	b := newBefore16(t, "[[windows]]\nname = \"terminal\"\ncommand = \"\"\n[restore]\nallow = [\"agentx\"]\n", false, func(b *before16) []string {
-		path := b.path("worktrees/feat/backend")
+		path := b.Path("worktrees/feat/backend")
 		return []string{
 			`INSERT INTO snapshot (session_id, layout, taken_at) VALUES ('k7wq2m3x',
 				'{"server":"100","windows":[{"name":"backend:terminal","layout":"","panes":[{"id":"77777777","dir":"` + path + `"}]}]}',
 				'2026-11-01T09:00:03.000000000Z')`,
-			`UPDATE agent SET resume_command = '["` + b.path("bin/agentx") + `","--resume","c"]', resume_cwd = '` + path + `',
+			`UPDATE agent SET resume_command = '["` + b.Path("bin/agentx") + `","--resume","c"]', resume_cwd = '` + path + `',
 				ended_at = '2026-11-01T10:00:00.000000000Z'`,
 			`INSERT INTO conversation (agent_id, session_id, started_at) VALUES ('a3a3a3a3', 'c', '2026-11-01T09:00:02.000000000Z')`,
 		}
 	})
-	b.write("bin/agentx", "#!/bin/sh\nexec sleep 600\n") // runs until tmux goes
+	b.Write("bin/agentx", "#!/bin/sh\nexec sleep 600\n") // runs until tmux goes
 
-	b.startWispd() // resume runs below without s.wisp
-	resume := exec.Command(b.bin, "resume", "--no-attach", "feat")
-	resume.Dir = b.home
-	resume.Env = slices.Concat(b.env, []string{"PATH=" + b.path("bin") + ":" + os.Getenv("PATH")}, forbidStoreFor(resume.Args[1:]))
+	b.StartWispd() // resume runs below without s.Wisp
+	resume := exec.Command(b.Bin, "resume", "--no-attach", "feat")
+	resume.Dir = b.Home
+	resume.Env = slices.Concat(b.Env, []string{"PATH=" + b.Path("bin") + ":" + os.Getenv("PATH")}, testkit.ForbidStoreFor(resume.Args[1:]))
 	if out, err := resume.CombinedOutput(); err != nil {
 		t.Fatalf("wisp resume: %v\n%s", err, out)
 	}
-	tp := b.pane("feat", "backend:terminal")
-	if got := b.tmux("show-options", "-pqv", "-t", tp, "@ws_pane"); got != b.paneQid {
+	tp := b.Pane("feat", "backend:terminal")
+	if got := b.Tmux("show-options", "-pqv", "-t", tp, "@ws_pane"); got != b.paneQid {
 		t.Errorf("the rebuilt pane's @ws_pane = %q, want %s", got, b.paneQid)
 	}
 	if got := b.read("SELECT pane_id || ' ' || restore_state || ' ' || (ended_at IS NULL) FROM agent WHERE id = '" + b.agentQid + "'"); got != b.paneQid+" tried 1" {
@@ -507,13 +508,13 @@ func noSetupRuns(t *testing.T, st *sqlite.Store) {
 // any window is made.
 func TestResumeAllSkipsATaskWhoseSetupRunCantBegin(t *testing.T) {
 	s := newSandbox(t, "setup = [\"true\"]\n")
-	t.Setenv("WISP_TMUX_SOCKET", s.sock)
-	s.repo("backend")
+	t.Setenv("WISP_TMUX_SOCKET", s.Sock)
+	s.Repo("backend")
 	for _, name := range []string{"a", "b"} {
-		if out, err := s.wisp(s.path("src/backend"), "add", name, "--no-attach"); err != nil {
+		if out, err := s.Wisp(s.Path("src/backend"), "add", name, "--no-attach"); err != nil {
 			t.Fatalf("wisp add: %v\n%s", err, out)
 		}
-		s.tmux("kill-session", "-t", "="+name)
+		s.Tmux("kill-session", "-t", "="+name)
 	}
 	st := s.store()
 	for _, name := range []string{"a", "b"} {
@@ -530,7 +531,7 @@ func TestResumeAllSkipsATaskWhoseSetupRunCantBegin(t *testing.T) {
 	noSetupRuns(t, st)
 	st.Close()
 
-	out, err := s.wisp(s.home, "resume", "--all", "--no-attach")
+	out, err := s.Wisp(s.Home, "resume", "--all", "--no-attach")
 	if err != nil {
 		t.Errorf("resume --all: %v, want the tasks skipped and no error\n%s", err, out)
 	}
@@ -547,7 +548,7 @@ func TestResumeAllSkipsATaskWhoseSetupRunCantBegin(t *testing.T) {
 		if why, ok := skipped[name]; !ok || !strings.Contains(why, "no setup runs") {
 			t.Errorf("%s skipped for %q, want no setup runs; resume --all printed:\n%s", name, why, out)
 		}
-		if s.hasSession(name) {
+		if s.HasSession(name) {
 			t.Errorf("resume --all built %s, want no window made", name)
 		}
 	}
@@ -558,9 +559,9 @@ func TestResumeAllSkipsATaskWhoseSetupRunCantBegin(t *testing.T) {
 // says why.
 func TestAResumeWhoseSetupCantRunAgainFails(t *testing.T) {
 	s := newSandbox(t, "setup = [\"true\"]\n")
-	t.Setenv("WISP_TMUX_SOCKET", s.sock)
-	s.repo("backend")
-	if out, err := s.wisp(s.path("src/backend"), "add", "feat", "--no-attach"); err != nil {
+	t.Setenv("WISP_TMUX_SOCKET", s.Sock)
+	s.Repo("backend")
+	if out, err := s.Wisp(s.Path("src/backend"), "add", "feat", "--no-attach"); err != nil {
 		t.Fatalf("wisp add: %v\n%s", err, out)
 	}
 	st := s.store()
@@ -569,12 +570,12 @@ func TestAResumeWhoseSetupCantRunAgainFails(t *testing.T) {
 		t.Fatal(err)
 	}
 	window := setupruns.WindowName(w.RepoName, w.InTask)
-	_, _ = s.try(s.home, "tmux", "-L", s.sock, "kill-window", "-t", "=feat:"+window) // gone or never opened
+	_, _ = s.Try(s.Home, "tmux", "-L", s.Sock, "kill-window", "-t", "=feat:"+window) // gone or never opened
 	failSetup(t, st, w)
 	noSetupRuns(t, st)
 	st.Close()
 
-	out, err := s.wisp(s.home, "resume", "feat", "--no-attach")
+	out, err := s.Wisp(s.Home, "resume", "feat", "--no-attach")
 	var ee *exec.ExitError
 	// The setup run's error, as the store gives it: the trigger's message
 	// and SQLite's code for a trigger's RAISE.

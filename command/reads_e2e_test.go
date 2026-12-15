@@ -61,9 +61,9 @@ var fixedCreated = time.Date(2026, 11, 1, 10, 0, 0, 0, time.UTC)
 func readSandbox(t *testing.T) *sandbox {
 	t.Helper()
 	s := newSandbox(t, "")
-	s.env = append(s.env, "TZ=UTC")
-	s.repo("backend")
-	s.repo("frontend")
+	s.Env = append(s.Env, "TZ=UTC")
+	s.Repo("backend")
+	s.Repo("frontend")
 	return s
 }
 
@@ -78,38 +78,38 @@ func readsFixture(t *testing.T, s *sandbox) (fixNow time.Time) {
 	}
 	add := func(dir string, args ...string) {
 		t.Helper()
-		if out, err := s.wisp(dir, append([]string{"add"}, append(args, "--no-attach")...)...); err != nil {
+		if out, err := s.Wisp(dir, append([]string{"add"}, append(args, "--no-attach")...)...); err != nil {
 			t.Fatalf("wisp add %v: %v\n%s", args, err, out)
 		}
 	}
 	window := func(task string) string {
 		t.Helper()
-		return s.tmux("display-message", "-p", "-t", "="+task+":", "#{window_id}")
+		return s.Tmux("display-message", "-p", "-t", "="+task+":", "#{window_id}")
 	}
-	stop := func(task string) { s.tmux("kill-session", "-t", "="+task+":") }
+	stop := func(task string) { s.Tmux("kill-session", "-t", "="+task+":") }
 	commitAt := func(task, repo string, d time.Duration) { t.Helper(); commitIn(t, s, task, repo, fixNow.Add(-d)) }
 
-	add(s.path("src/backend"), "P", "--about", "ship the importer")
-	add(s.home, "P", "--repos", "frontend")
-	add(s.home, "Q", "--repos", "backend")
-	add(s.home, "S", "--repos", "backend")
+	add(s.Path("src/backend"), "P", "--about", "ship the importer")
+	add(s.Home, "P", "--repos", "frontend")
+	add(s.Home, "Q", "--repos", "backend")
+	add(s.Home, "S", "--repos", "backend")
 	for _, name := range []string{"R", "D", "G", "I", "A"} {
-		add(s.home, name, "--repos", "backend")
+		add(s.Home, name, "--repos", "backend")
 	}
-	add(s.home, "M", "--repos", "backend,frontend")
-	if out, err := s.wisp(s.home, "archive", "A"); err != nil {
+	add(s.Home, "M", "--repos", "backend,frontend")
+	if out, err := s.Wisp(s.Home, "archive", "A"); err != nil {
 		t.Fatalf("wisp archive A: %v\n%s", err, out)
 	}
 	pWindow, qWindow, rWindow := window("P"), window("Q"), window("R")
 	for _, name := range []string{"R", "D", "G", "I", "M"} {
 		stop(name)
 	}
-	if err := os.RemoveAll(s.path("worktrees/G")); err != nil {
+	if err := os.RemoveAll(s.Path("worktrees/G")); err != nil {
 		t.Fatal(err)
 	}
 	// S's setup window is open, with its latest run unfinished: setup
 	// running.
-	s.tmux("new-window", "-d", "-t", "=S:", "-n", "backend:setup")
+	s.Tmux("new-window", "-d", "-t", "=S:", "-n", "backend:setup")
 
 	// HEAD commits, which the picker reads for a task with no session.
 	commitAt("R", "backend", 48*time.Hour)
@@ -128,17 +128,17 @@ func readsFixture(t *testing.T, s *sandbox) (fixNow time.Time) {
 	// worktree's path, outside the tasks folder, as tasktest.MustAddOldLayout
 	// records it. Its folder is gone.
 	oldTask, oldWorktree := "qid::task:01937000-0000-7000-8000-0000000000a1", "qid::worktree:01937000-0000-7000-8000-0000000000a1"
-	oldPath := s.path("old/backend/old")
-	s.sql(`INSERT INTO task (id, display_id, name, folder, created_at) VALUES (?, ?, 'backend/old', ?, ?)`,
+	oldPath := s.Path("old/backend/old")
+	s.SQL(`INSERT INTO task (id, display_id, name, folder, created_at) VALUES (?, ?, 'backend/old', ?, ?)`,
 		oldTask, qid.Qid(oldTask).DisplayID(), oldPath, sqlite.Stamp(fixedCreated))
-	s.sql(`INSERT INTO worktree (id, display_id, repo, repo_name, name, path, archived, adopted, missing, created_at)
+	s.SQL(`INSERT INTO worktree (id, display_id, repo, repo_name, name, path, archived, adopted, missing, created_at)
 		SELECT ?, ?, repo, repo_name, 'old', ?, 0, 0, 0, ? FROM worktree WHERE id = `+worktreeOf,
 		oldWorktree, qid.Qid(oldWorktree).DisplayID(), oldPath, sqlite.Stamp(fixedCreated), "P", "backend")
-	s.sql(`INSERT INTO task_member (worktree_id, task_id) VALUES (?, ?)`, oldWorktree, oldTask)
+	s.SQL(`INSERT INTO task_member (worktree_id, task_id) VALUES (?, ?)`, oldWorktree, oldTask)
 
 	// Every worktree was created at one fixed time, and was last active a
 	// while before fixNow, so no age is drawn from created_at.
-	s.sql(`UPDATE worktree SET created_at = ?`, sqlite.Stamp(fixedCreated))
+	s.SQL(`UPDATE worktree SET created_at = ?`, sqlite.Stamp(fixedCreated))
 	for _, a := range []struct {
 		task, repo string
 		ago        time.Duration
@@ -154,12 +154,12 @@ func readsFixture(t *testing.T, s *sandbox) (fixNow time.Time) {
 		{"I", "backend", 6 * 24 * time.Hour},
 		{"backend/old", "backend", 9 * 24 * time.Hour},
 	} {
-		s.sql(`UPDATE worktree SET last_activity_at = ? WHERE id = `+worktreeOf, ago(a.ago), a.task, a.repo)
+		s.SQL(`UPDATE worktree SET last_activity_at = ? WHERE id = `+worktreeOf, ago(a.ago), a.task, a.repo)
 	}
-	s.sql(`UPDATE worktree SET archived = 1 WHERE id = `+worktreeOf, "M", "backend")
-	s.sql(`UPDATE worktree SET missing = 1 WHERE id = `+worktreeOf, "I", "backend")
-	s.sql(`INSERT INTO port_block (task_id, number, assigned_at) VALUES (`+taskID+`, 3, ?)`, "P", fixed(10, 1, 0))
-	s.sql(`UPDATE task SET parent_id = `+taskID+`, done_reason = 'merged', done_at = ? WHERE name = 'Q'`, "P", ago(3*time.Hour))
+	s.SQL(`UPDATE worktree SET archived = 1 WHERE id = `+worktreeOf, "M", "backend")
+	s.SQL(`UPDATE worktree SET missing = 1 WHERE id = `+worktreeOf, "I", "backend")
+	s.SQL(`INSERT INTO port_block (task_id, number, assigned_at) VALUES (`+taskID+`, 3, ?)`, "P", fixed(10, 1, 0))
+	s.SQL(`UPDATE task SET parent_id = `+taskID+`, done_reason = 'merged', done_at = ? WHERE name = 'Q'`, "P", ago(3*time.Hour))
 
 	// Panes, in the order they were registered, each with its agent, its
 	// status and its conversation.
@@ -170,7 +170,7 @@ func readsFixture(t *testing.T, s *sandbox) (fixNow time.Time) {
 	addPane := func(n int, task, window string) string {
 		t.Helper()
 		id, display := ids("pane", n)
-		s.sql(`INSERT INTO pane (id, display_id, session_id, tmux_pane, window, created_at) VALUES (?, ?, `+sessionID+`, ?, ?, ?)`,
+		s.SQL(`INSERT INTO pane (id, display_id, session_id, tmux_pane, window, created_at) VALUES (?, ?, `+sessionID+`, ?, ?, ?)`,
 			id, display, task, fmt.Sprintf("%%%d", n), window, fixed(10, 0, n))
 		return id
 	}
@@ -178,19 +178,19 @@ func readsFixture(t *testing.T, s *sandbox) (fixNow time.Time) {
 		t.Helper()
 		pane := addPane(n, task, window)
 		id, display := ids("agent", n)
-		s.sql(`INSERT INTO agent (id, display_id, task_id, pane_id, harness, started_at) VALUES (?, ?, `+taskID+`, ?, 'claude', ?)`,
+		s.SQL(`INSERT INTO agent (id, display_id, task_id, pane_id, harness, started_at) VALUES (?, ?, `+taskID+`, ?, 'claude', ?)`,
 			id, display, task, pane, fixed(10, 0, n))
-		s.sql(`INSERT INTO status (agent_id, status, reason, since) VALUES (?, ?, NULLIF(?, ''), ?)`, id, state, reason, ago(since))
+		s.SQL(`INSERT INTO status (agent_id, status, reason, since) VALUES (?, ?, NULLIF(?, ''), ?)`, id, state, reason, ago(since))
 		return id
 	}
 	addAgent(90, "P", pWindow, "working", "", 5*time.Minute)
 	a91 := addAgent(91, "P", pWindow, "needs_you", "approval", 20*time.Minute)
-	s.sql(`INSERT INTO conversation (agent_id, session_id, name, recap, recap_at, started_at) VALUES (?, 'conversation-91', 'fix the parser', ?, ?, ?)`,
+	s.SQL(`INSERT INTO conversation (agent_id, session_id, name, recap, recap_at, started_at) VALUES (?, 'conversation-91', 'fix the parser', ?, ?, ?)`,
 		a91, "Found the parser drops the last field of a quoted row; the fix is ready and wants approval to run the importer's tests.",
 		ago(10*time.Minute), fixed(10, 0, 91))
 	p92 := addPane(92, "P", pWindow)
 	a93 := addAgent(93, "Q", qWindow, "done", "", time.Hour)
-	s.sql(`INSERT INTO conversation (agent_id, session_id, name, started_at) VALUES (?, 'conversation-93', 'write the tests', ?)`,
+	s.SQL(`INSERT INTO conversation (agent_id, session_id, name, started_at) VALUES (?, 'conversation-93', 'write the tests', ?)`,
 		a93, fixed(10, 0, 93))
 	addAgent(94, "R", rWindow, "done", "", 48*time.Hour) // left over: R has no session
 
@@ -199,7 +199,7 @@ func readsFixture(t *testing.T, s *sandbox) (fixNow time.Time) {
 	// and its earlier success hashed lockfiles its worktree doesn't have:
 	// stale.
 	logPath := func(task, repo, started string) string {
-		return s.path(fmt.Sprintf("state/wisp/logs/setup-%s--%s-20261101-%s-fixedlog.log", repo, task, started))
+		return s.Path(fmt.Sprintf("state/wisp/logs/setup-%s--%s-20261101-%s-fixedlog.log", repo, task, started))
 	}
 	// Each run's id is a setup run's qid; its seq is the order they began.
 	runN := 0
@@ -209,14 +209,14 @@ func readsFixture(t *testing.T, s *sandbox) (fixNow time.Time) {
 		return []any{string(id), id.DisplayID(), runN}
 	}
 	const runCols = "id, display_id, seq, "
-	s.sql(`INSERT INTO setup_run (`+runCols+`worktree_id, started_at, finished_at, exit_code, log_path, lockfile_hashes, pane_id)
+	s.SQL(`INSERT INTO setup_run (`+runCols+`worktree_id, started_at, finished_at, exit_code, log_path, lockfile_hashes, pane_id)
 		VALUES (?, ?, ?, `+worktreeOf+`, ?, ?, 0, ?, '{}', ?)`, append(run(), "P", "backend", fixed(10, 1, 0), fixed(10, 1, 42), logPath("P", "backend", "100100"), p92)...)
-	s.sql(`INSERT INTO setup_run (`+runCols+`worktree_id, started_at, finished_at, exit_code, log_path)
+	s.SQL(`INSERT INTO setup_run (`+runCols+`worktree_id, started_at, finished_at, exit_code, log_path)
 		VALUES (?, ?, ?, `+worktreeOf+`, ?, ?, 2, ?)`, append(run(), "P", "frontend", fixed(10, 2, 0), fixed(10, 2, 9), logPath("P", "frontend", "100200"))...)
-	s.sql(`INSERT INTO setup_run (`+runCols+`worktree_id, started_at, finished_at, exit_code, log_path, lockfile_hashes)
+	s.SQL(`INSERT INTO setup_run (`+runCols+`worktree_id, started_at, finished_at, exit_code, log_path, lockfile_hashes)
 		VALUES (?, ?, ?, `+worktreeOf+`, ?, ?, 0, ?, ?)`, append(run(), "S", "backend", fixed(10, 3, 0), fixed(10, 3, 30), logPath("S", "backend", "100300"),
 		`{"pnpm-lock.yaml":"`+strings.Repeat("0", 64)+`"}`)...)
-	s.sql(`INSERT INTO setup_run (`+runCols+`worktree_id, started_at, log_path) VALUES (?, ?, ?, `+worktreeOf+`, ?, ?)`,
+	s.SQL(`INSERT INTO setup_run (`+runCols+`worktree_id, started_at, log_path) VALUES (?, ?, ?, `+worktreeOf+`, ?, ?)`,
 		append(run(), "S", "backend", fixed(10, 5, 0), logPath("S", "backend", "100500"))...)
 	return fixNow
 }
@@ -227,8 +227,8 @@ func commitIn(t *testing.T, s *sandbox, task, repo string, at time.Time) {
 	t.Helper()
 	stamp := at.UTC().Format(time.RFC3339)
 	cmd := exec.Command("git", "commit", "-q", "--allow-empty", "-m", "work")
-	cmd.Dir = s.path(filepath.Join("worktrees", task, repo))
-	cmd.Env = append(slices.Clone(s.env), "GIT_COMMITTER_DATE="+stamp, "GIT_AUTHOR_DATE="+stamp)
+	cmd.Dir = s.Path(filepath.Join("worktrees", task, repo))
+	cmd.Env = append(slices.Clone(s.Env), "GIT_COMMITTER_DATE="+stamp, "GIT_AUTHOR_DATE="+stamp)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("committing in %s/%s: %v\n%s", task, repo, err, out)
 	}
@@ -243,21 +243,21 @@ func commitIn(t *testing.T, s *sandbox, task, repo string, at time.Time) {
 // again (WISP_TEST_RESUME=manual). The runs' ids and times are fixed.
 func runsFixture(t *testing.T, s *sandbox) (fixNow time.Time) {
 	t.Helper()
-	s.env = append(s.env, "WISP_TEST_RESUME=manual")
+	s.Env = append(s.Env, "WISP_TEST_RESUME=manual")
 	fixNow = time.Now().Truncate(time.Minute)
 	fixed := func(minute int) string {
 		return sqlite.Stamp(time.Date(2026, 11, 2, 10, minute, 0, 0, time.UTC))
 	}
 	for _, name := range []string{"W", "V"} {
-		if out, err := s.wisp(s.path("src/backend"), "add", name, "--no-attach"); err != nil {
+		if out, err := s.Wisp(s.Path("src/backend"), "add", name, "--no-attach"); err != nil {
 			t.Fatalf("wisp add %s: %v\n%s", name, err, out)
 		}
-		s.tmux("kill-session", "-t", "="+name+":")
+		s.Tmux("kill-session", "-t", "="+name+":")
 	}
 	// Each was last active, and last committed, a while before fixNow.
-	s.sql(`UPDATE worktree SET created_at = ?`, sqlite.Stamp(fixedCreated))
+	s.SQL(`UPDATE worktree SET created_at = ?`, sqlite.Stamp(fixedCreated))
 	for name, d := range map[string]time.Duration{"W": 2 * time.Hour, "V": 3 * time.Hour} {
-		s.sql(`UPDATE worktree SET last_activity_at = ? WHERE name = ?`, sqlite.Stamp(fixNow.Add(-d)), name)
+		s.SQL(`UPDATE worktree SET last_activity_at = ? WHERE name = ?`, sqlite.Stamp(fixNow.Add(-d)), name)
 		commitIn(t, s, name, "backend", fixNow.Add(-d))
 	}
 
@@ -275,7 +275,7 @@ func runsFixture(t *testing.T, s *sandbox) (fixNow time.Time) {
 		if ownerPID != 0 {
 			owner, ownerStarted = ownerPID, "Mon Nov  2 10:00:00 2026"
 		}
-		s.sql(`INSERT INTO workflow_run (id, display_id, workflow, version, task_id, task, caller, state, pivot, reason, parked_seq,
+		s.SQL(`INSERT INTO workflow_run (id, display_id, workflow, version, task_id, task, caller, state, pivot, reason, parked_seq,
 				owner_pid, owner_started, epoch, started_at, updated_at)
 			VALUES (?, ?, ?, 1, (SELECT id FROM task WHERE name = ?), ?, '{"kind":"user"}', ?, NULLIF(?, 0), NULLIF(?, ''), NULLIF(?, 0),
 				?, ?, 1, ?, ?)`,
@@ -285,7 +285,7 @@ func runsFixture(t *testing.T, s *sandbox) (fixNow time.Time) {
 			if a.state == "pending" {
 				attempts = 0
 			}
-			s.sql(`INSERT INTO workflow_activity (run_id, seq, name, kind, state, attempts) VALUES (?, ?, ?, ?, ?, ?)`,
+			s.SQL(`INSERT INTO workflow_activity (run_id, seq, name, kind, state, attempts) VALUES (?, ?, ?, ?, ?, ?)`,
 				id, i+1, a.name, a.kind, a.state, attempts)
 		}
 	}
@@ -334,9 +334,9 @@ var readCases = []exitCase{
 // assembles are the ones drawn at fixNow.
 func pickerFrames(t *testing.T, s *sandbox, fixNow time.Time, label string) []string {
 	t.Helper()
-	t.Setenv("WISP_TMUX_SOCKET", s.sock)
-	t.Setenv("HOME", s.home)
-	t.Setenv("XDG_STATE_HOME", s.path("state"))
+	t.Setenv("WISP_TMUX_SOCKET", s.Sock)
+	t.Setenv("HOME", s.Home)
+	t.Setenv("XDG_STATE_HOME", s.Path("state"))
 	// The frames are text: no colour, whatever the terminal.
 	profile := lipgloss.ColorProfile()
 	lipgloss.SetColorProfile(termenv.Ascii)
@@ -346,11 +346,11 @@ func pickerFrames(t *testing.T, s *sandbox, fixNow time.Time, label string) []st
 	// day each day. An Item's since comes from it only when it has no
 	// agent, and none of its worktrees has activity or a commit. The test
 	// reads the store itself to check; the picker doesn't.
-	st, err := sqlite.OpenCurrent(s.path("state/wisp/wisp.db"))
+	st, err := sqlite.OpenCurrent(s.Path("state/wisp/wisp.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	cfg, err := config.LoadFromPath(s.path(".config/wisp/config.toml"))
+	cfg, err := config.LoadFromPath(s.Path(".config/wisp/config.toml"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -371,7 +371,7 @@ func pickerFrames(t *testing.T, s *sandbox, fixNow time.Time, label string) []st
 		}
 	}
 
-	s.restartWispd("WISP_TEST_NOW=" + fixNow.Format(time.RFC3339))
+	s.RestartWispd("WISP_TEST_NOW=" + fixNow.Format(time.RFC3339))
 	r, err := defaultReach()
 	if err != nil {
 		t.Fatal(err)
@@ -420,7 +420,7 @@ func TestReadsMatchTheGoldenFile(t *testing.T) {
 	s := readSandbox(t)
 	fixNow := readsFixture(t, s)
 	// Every case through wispd: the commands never open the store.
-	s.cliEnv = []string{"WISP_FORBID_STORE=1"}
+	s.CLIEnv = []string{"WISP_FORBID_STORE=1"}
 	var got []string
 	for _, c := range readCases {
 		got = append(got, doneAtToken(s.runExitCase(c), fixNow))
@@ -429,7 +429,7 @@ func TestReadsMatchTheGoldenFile(t *testing.T) {
 
 	second := readSandbox(t)
 	secondNow := runsFixture(t, second)
-	second.cliEnv = []string{"WISP_FORBID_STORE=1"}
+	second.CLIEnv = []string{"WISP_FORBID_STORE=1"}
 	for _, c := range runsCases {
 		got = append(got, second.runExitCase(c))
 	}
@@ -476,13 +476,13 @@ func TestReadsMatchTheGoldenFile(t *testing.T) {
 func TestWorkflowReadsShowAnInterruptedRunAsWispdSendsIt(t *testing.T) {
 	s := readSandbox(t)
 	runsFixture(t, s)
-	s.cliEnv = []string{"WISP_FORBID_STORE=1"}
+	s.CLIEnv = []string{"WISP_FORBID_STORE=1"}
 
-	out, stderr, code := s.wispSplit("workflow show", s.home, nil, "", "workflow", "show", "aaaaaafs")
+	out, stderr, code := s.WispSplit("workflow show", s.Home, nil, "", "workflow", "show", "aaaaaafs")
 	if code != 0 || !strings.Contains(out, "state     interrupted\n") || !strings.Contains(out, "at        checkout:backend\n") {
 		t.Errorf("workflow show aaaaaafs exited %d, want V interrupted at checkout:backend:\n%s%s", code, out, stderr)
 	}
-	out, stderr, code = s.wispSplit("workflow list", s.home, nil, "", "workflow", "list")
+	out, stderr, code = s.WispSplit("workflow list", s.Home, nil, "", "workflow", "list")
 	if code != 0 || !regexp.MustCompile(`(?m)^aaaaaafs +add +V +interrupted +checkout:backend `).MatchString(out) {
 		t.Errorf("workflow list exited %d, want V's row interrupted at checkout:backend:\n%s%s", code, out, stderr)
 	}
@@ -497,7 +497,7 @@ const listJSONGolden = "testdata/list-json.golden"
 func TestListJSONIsUnchanged(t *testing.T) {
 	s := readSandbox(t)
 	readsFixture(t, s)
-	stdout, stderr, code := s.wispSplit("list --json", s.home, []string{"WISP_FORBID_STORE=1"}, "", "list", "--json")
+	stdout, stderr, code := s.WispSplit("list --json", s.Home, []string{"WISP_FORBID_STORE=1"}, "", "list", "--json")
 	if code != 0 || stderr != "" {
 		t.Fatalf("wisp list --json exited %d:\n%s", code, stderr)
 	}

@@ -23,29 +23,29 @@ import (
 // list, wisp info and the picker, which doesn't offer to start it.
 func TestAWorktreeDeletedByHandShowsAsGone(t *testing.T) {
 	s := newSandbox(t, "")
-	t.Setenv("WISP_TMUX_SOCKET", s.sock)
-	s.repo("backend")
-	if out, err := s.wisp(s.path("src/backend"), "add", "gone", "--no-attach"); err != nil {
+	t.Setenv("WISP_TMUX_SOCKET", s.Sock)
+	s.Repo("backend")
+	if out, err := s.Wisp(s.Path("src/backend"), "add", "gone", "--no-attach"); err != nil {
 		t.Fatalf("wisp add: %v\n%s", err, out)
 	}
-	if out, err := s.wisp(s.home, "archive", "gone"); err != nil {
+	if out, err := s.Wisp(s.Home, "archive", "gone"); err != nil {
 		t.Fatalf("wisp archive: %v\n%s", err, out)
 	}
-	if err := os.RemoveAll(s.path("worktrees/gone/backend")); err != nil {
+	if err := os.RemoveAll(s.Path("worktrees/gone/backend")); err != nil {
 		t.Fatal(err)
 	}
 
-	if out, _ := s.wisp(s.home, "list", "--all"); !strings.Contains(out, "worktree gone") {
+	if out, _ := s.Wisp(s.Home, "list", "--all"); !strings.Contains(out, "worktree gone") {
 		t.Errorf("wisp list --all doesn't say the worktree is gone:\n%s", out)
 	}
-	if out, _ := s.wisp(s.home, "info", "gone"); !strings.Contains(out, "worktree missing") {
+	if out, _ := s.Wisp(s.Home, "info", "gone"); !strings.Contains(out, "worktree missing") {
 		t.Errorf("wisp info doesn't say the worktree is missing:\n%s", out)
 	}
-	if out, _ := s.wisp(s.home, "list", "--all", "--json"); !strings.Contains(out, `"missing": true`) {
+	if out, _ := s.Wisp(s.Home, "list", "--all", "--json"); !strings.Contains(out, `"missing": true`) {
 		t.Errorf("wisp list --all --json doesn't say the worktree is missing:\n%s", out)
 	}
 
-	p := client.PathsIn(s.path("state/wisp"))
+	p := client.PathsIn(s.Path("state/wisp"))
 	m := pickerWithFirstList(t, client.New(p.Socket, client.WithKind("picker")), p, time.Now)
 	m.Update(tea.WindowSizeMsg{Width: 120, Height: 30})
 	m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(".")}) // it's archived
@@ -195,18 +195,18 @@ func TestListKeepsATaskWithNoWorktreeButARun(t *testing.T) {
 // with a repos array.
 func TestListShowsOneRowPerTaskWithItsRepos(t *testing.T) {
 	s := newSandbox(t, "")
-	s.repo("backend")
-	s.repo("frontend")
-	if out, err := s.wisp(s.path("src/backend"), "add", "feat", "--repos", "backend,frontend", "--no-attach"); err != nil {
+	s.Repo("backend")
+	s.Repo("frontend")
+	if out, err := s.Wisp(s.Path("src/backend"), "add", "feat", "--repos", "backend,frontend", "--no-attach"); err != nil {
 		t.Fatalf("wisp add: %v\n%s", err, out)
 	}
 
-	out, err := s.wisp(s.home, "list")
+	out, err := s.Wisp(s.Home, "list")
 	if err != nil || !strings.Contains(out, "feat  backend, frontend") {
 		t.Errorf("wisp list: %v, want a row feat  backend, frontend\n%s", err, out)
 	}
 
-	out, err = s.wisp(s.home, "list", "--json")
+	out, err = s.Wisp(s.Home, "list", "--json")
 	if err != nil {
 		t.Fatalf("wisp list --json: %v\n%s", err, out)
 	}
@@ -223,7 +223,7 @@ func TestListShowsOneRowPerTaskWithItsRepos(t *testing.T) {
 			t.Errorf("no %q in %v", k, tk)
 		}
 	}
-	if tk["name"] != "feat" || tk["folder"] != s.path("worktrees/feat") || tk["live"] != true {
+	if tk["name"] != "feat" || tk["folder"] != s.Path("worktrees/feat") || tk["live"] != true {
 		t.Errorf("task: %v", tk)
 	}
 	repos, _ := tk["repos"].([]any)
@@ -232,7 +232,7 @@ func TestListShowsOneRowPerTaskWithItsRepos(t *testing.T) {
 	}
 	for i, name := range []string{"backend", "frontend"} {
 		r, _ := repos[i].(map[string]any)
-		if r["repo"] != name || r["path"] != s.path("worktrees/feat/"+name) || r["branch"] != "feat" || r["missing"] != false {
+		if r["repo"] != name || r["path"] != s.Path("worktrees/feat/"+name) || r["branch"] != "feat" || r["missing"] != false {
 			t.Errorf("repo %d: %v", i, r)
 		}
 	}
@@ -324,8 +324,8 @@ func TestListAndInfoLogATmuxErrorWhenVerboseAndThePickerDoesNot(t *testing.T) {
 			}
 		}
 	}
-	if n := strings.Count(w.log(), "tmux failed; tasks read as not running"); n != 1 {
-		t.Errorf("wispd logged tmux's failure %d times, want once:\n%s", n, w.log())
+	if n := strings.Count(w.Log(), "tmux failed; tasks read as not running"); n != 1 {
+		t.Errorf("wispd logged tmux's failure %d times, want once:\n%s", n, w.Log())
 	}
 }
 

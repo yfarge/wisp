@@ -13,12 +13,13 @@ import (
 	"wisp/lib/common/errs"
 	"wisp/lib/gateway/launchd/launchdtest"
 	"wisp/lib/gateway/sqlite/sqlitetest"
+	"wisp/lib/testkit"
 )
 
 // A command waits for wispd, which migrated the store when it started.
 // wispd answering, nothing kicks launchd.
 func TestACommandWaitsForWispd(t *testing.T) {
-	d := testDaemon(t)
+	d := testkit.Daemon(t)
 	if _, err := daemon(context.Background()); err != nil {
 		t.Fatalf("daemon: %v", err)
 	}
@@ -30,7 +31,7 @@ func TestACommandWaitsForWispd(t *testing.T) {
 // With wispd down, a command kicks launchd once, waits, and fails with the
 // end of wispd's log (Decision 1). It never makes the store.
 func TestACommandWithWispdDownKicksAndFails(t *testing.T) {
-	state, p := daemonState(t)
+	state, p := testkit.DaemonState(t)
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("XDG_STATE_HOME", state)
 	f := launchdtest.NewFake(t)
@@ -59,9 +60,9 @@ func TestACommandWithWispdDownKicksAndFails(t *testing.T) {
 // down it spools its event and kicks wispd, which migrates the store when
 // it starts, and stops quietly: exit 0, no output, the store as it was.
 func TestAHookWithADatabaseBehindStopsQuietly(t *testing.T) {
-	s := newSandbox(t, "").withoutDaemon()
+	s := newSandbox(t, "").WithoutDaemon()
 	pane := s.wispSessionPane()
-	db := s.path("state/wisp/wisp.db")
+	db := s.Path("state/wisp/wisp.db")
 	if err := os.MkdirAll(filepath.Dir(db), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -71,13 +72,13 @@ func TestAHookWithADatabaseBehindStopsQuietly(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	stdout, stderr, code := s.wispSplit("hook", s.home, append([]string{"TMUX_PANE=" + pane}, realBudget...), `{"session_id":"C"}`, "hook", "claude", "Stop")
+	stdout, stderr, code := s.WispSplit("hook", s.Home, append([]string{"TMUX_PANE=" + pane}, realBudget...), `{"session_id":"C"}`, "hook", "claude", "Stop")
 	if code != 0 || stdout != "" || stderr != "" {
 		t.Errorf("wisp hook claude Stop = %d, stdout %q, stderr %q; want 0 and nothing", code, stdout, stderr)
 	}
-	s.launchctl.WaitCalls(1)
-	if n := s.launchctl.Kicked(); n != 1 {
-		t.Errorf("launchctl kickstart ran %d times, want once: %v", n, s.launchctl.Calls())
+	s.Launchctl.WaitCalls(1)
+	if n := s.Launchctl.Kicked(); n != 1 {
+		t.Errorf("launchctl kickstart ran %d times, want once: %v", n, s.Launchctl.Calls())
 	}
 	if n := len(s.spooled()); n != 1 {
 		t.Errorf("spool/new holds %d envelopes, want the hook's", n)
@@ -85,10 +86,10 @@ func TestAHookWithADatabaseBehindStopsQuietly(t *testing.T) {
 	if after, err := os.ReadFile(db); err != nil || string(after) != string(before) {
 		t.Errorf("the hook changed wisp.db (%v)", err)
 	}
-	if got := s.run(s.home, "sqlite3", db, "SELECT MAX(id) FROM migration"); got != "19" {
+	if got := s.Run(s.Home, "sqlite3", db, "SELECT MAX(id) FROM migration"); got != "19" {
 		t.Errorf("wisp.db is at %s, want 19", got)
 	}
-	if _, err := os.Stat(s.path("state/wisp/backups")); !errors.Is(err, os.ErrNotExist) {
+	if _, err := os.Stat(s.Path("state/wisp/backups")); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("the hook made backups: %v", err)
 	}
 }
@@ -100,12 +101,12 @@ func TestAHookWithADatabaseBehindStopsQuietly(t *testing.T) {
 func TestForbidStoreFailsEveryOpen(t *testing.T) {
 	const forbidden = "wisp test: this process may not open the store"
 	home := t.TempDir()
-	state, _ := daemonState(t)
-	d := startDaemon(t, append(wispdEnv(home, state), "WISP_FORBID_STORE=1"))
-	if code := d.exitCode(t); code != 1 {
+	state, _ := testkit.DaemonState(t)
+	d := testkit.StartDaemon(t, append(testkit.WispdEnv(home, state), "WISP_FORBID_STORE=1"))
+	if code := d.ExitCode(t); code != 1 {
 		t.Errorf("wisp _daemon with the store forbidden exited %d, want 1", code)
 	}
-	if log := d.stderr.String(); !strings.Contains(log, forbidden) {
+	if log := d.Log(); !strings.Contains(log, forbidden) {
 		t.Errorf("wisp _daemon's log lacks %q:\n%s", forbidden, log)
 	}
 }
@@ -113,15 +114,15 @@ func TestForbidStoreFailsEveryOpen(t *testing.T) {
 // wisp explain reads through wispd (GET /v1/explain/{ref}): with the store
 // forbidden to it, it says wispd's answer, and wispd goes on serving.
 func TestExplainReadsThroughWispd(t *testing.T) {
-	w := testDaemon(t)
-	cmd := exec.Command(builtWisp(t), "explain", "nosuch")
-	cmd.Env = append(os.Environ(), "WISP_FORBID_STORE=1") // testDaemon's HOME, XDG_STATE_HOME and PATH
+	w := testkit.Daemon(t)
+	cmd := exec.Command(testkit.Wisp(t), "explain", "nosuch")
+	cmd.Env = append(os.Environ(), "WISP_FORBID_STORE=1") // testkit.Daemon's HOME, XDG_STATE_HOME and PATH
 	out, err := cmd.CombinedOutput()
 	var exit interface{ ExitCode() int }
 	if !errors.As(err, &exit) || exit.ExitCode() != 1 || strings.TrimSpace(string(out)) != "wisp: no task called nosuch" {
 		t.Errorf("wisp explain nosuch with the store forbidden: %v\n%s\nwant exit 1 and wisp: no task called nosuch", err, out)
 	}
-	if !healthy(w.Socket) {
+	if !testkit.Healthy(w.Socket) {
 		t.Error("wispd stopped answering")
 	}
 }

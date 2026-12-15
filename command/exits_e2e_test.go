@@ -38,11 +38,11 @@ type exitCase struct {
 // folder is there, and the file wisp.moving stands where the move makes a
 // folder.
 func wsMoveFails(s *sandbox) {
-	s.t.Helper()
-	if err := os.MkdirAll(s.path("wsstate/ws"), 0o755); err != nil {
-		s.t.Fatal(err)
+	s.T.Helper()
+	if err := os.MkdirAll(s.Path("wsstate/ws"), 0o755); err != nil {
+		s.T.Fatal(err)
 	}
-	s.write("wsstate/wisp.moving", "")
+	s.Write("wsstate/wisp.moving", "")
 }
 
 var wsMoveEnv = []string{"XDG_STATE_HOME=$HOME/wsstate"}
@@ -86,7 +86,7 @@ var exitCases = []exitCase{
 	{name: "usage: more than one worktree", args: []string{"setup", "--wait", "P"}},
 	{
 		name: "usage: brief for an existing task",
-		prep: func(s *sandbox) { s.write("brief.md", "Do the thing.\n") },
+		prep: func(s *sandbox) { s.Write("brief.md", "Do the thing.\n") },
 		args: []string{"add", "P", "--repos", "backend", "--brief", "$HOME/brief.md", "--no-attach"},
 	},
 	{name: "not found: title outside an agent's pane", args: []string{"title", "x"}},
@@ -96,8 +96,8 @@ var exitCases = []exitCase{
 	{
 		name: "conflict: folder exists",
 		prep: func(s *sandbox) {
-			if err := os.Mkdir(s.path("worktrees/Z"), 0o755); err != nil {
-				s.t.Fatal(err)
+			if err := os.Mkdir(s.Path("worktrees/Z"), 0o755); err != nil {
+				s.T.Fatal(err)
 			}
 		},
 		args: []string{"add", "Z", "--repos", "backend", "--no-attach"},
@@ -119,8 +119,8 @@ var exitCases = []exitCase{
 	{
 		name: "install-hooks fails after trusting",
 		prep: func(s *sandbox) {
-			if err := os.MkdirAll(s.path(".claude/settings.json.wisp-tmp"), 0o755); err != nil {
-				s.t.Fatal(err)
+			if err := os.MkdirAll(s.Path(".claude/settings.json.wisp-tmp"), 0o755); err != nil {
+				s.T.Fatal(err)
 			}
 		},
 		args: []string{"install-hooks"},
@@ -143,9 +143,9 @@ var exitCases = []exitCase{
 	{
 		name: "conflict: worktree folder exists",
 		prep: func(s *sandbox) {
-			s.repo("api")
-			if err := os.MkdirAll(s.path("worktrees/P/api"), 0o755); err != nil {
-				s.t.Fatal(err)
+			s.Repo("api")
+			if err := os.MkdirAll(s.Path("worktrees/P/api"), 0o755); err != nil {
+				s.T.Fatal(err)
 			}
 		},
 		args: []string{"add", "P", "--repos", "api", "--no-attach"},
@@ -172,7 +172,7 @@ var exitCases = []exitCase{
 	},
 	{
 		name: "conflict: a busy task",
-		prep: func(s *sandbox) { s.taskWithRun(2, "B", "running", thisTest(s.t)) },
+		prep: func(s *sandbox) { s.taskWithRun(2, "B", "running", thisTest(s.T)) },
 		args: []string{"add", "B", "--repos", "frontend", "--no-attach"},
 	},
 }
@@ -192,14 +192,14 @@ func thisTest(t *testing.T) run.Owner {
 // starts the run, reads its own config, the fixture's: it gets the setup
 // command too, until withoutSetup takes it away.
 func setupHome(s *sandbox) {
-	s.t.Helper()
-	s.write("setuphome/.config/wisp/config.toml", fmt.Sprintf("tasks_dir = %q\nsetup = [\"true\"]\n", s.path("worktrees"))+
+	s.T.Helper()
+	s.Write("setuphome/.config/wisp/config.toml", fmt.Sprintf("tasks_dir = %q\nsetup = [\"true\"]\n", s.Path("worktrees"))+
 		"[[windows]]\nname = \"terminal\"\ncommand = \"\"\n")
-	cfg, err := os.ReadFile(s.path(".config/wisp/config.toml"))
+	cfg, err := os.ReadFile(s.Path(".config/wisp/config.toml"))
 	if err != nil {
-		s.t.Fatal(err)
+		s.T.Fatal(err)
 	}
-	s.write(".config/wisp/config.toml", setupHomeLine+string(cfg))
+	s.Write(".config/wisp/config.toml", setupHomeLine+string(cfg))
 }
 
 // setupHomeLine is the setup command setupHome gives wispd's config.
@@ -208,12 +208,12 @@ const setupHomeLine = "setup = [\"true\"]\n"
 // withoutSetup takes setupHome's setup command out of wispd's config, so
 // the cases after it add tasks with no setup, as the fixture does.
 func withoutSetup(s *sandbox) {
-	s.t.Helper()
-	cfg, err := os.ReadFile(s.path(".config/wisp/config.toml"))
+	s.T.Helper()
+	cfg, err := os.ReadFile(s.Path(".config/wisp/config.toml"))
 	if err != nil {
-		s.t.Fatal(err)
+		s.T.Fatal(err)
 	}
-	s.write(".config/wisp/config.toml", strings.TrimPrefix(string(cfg), setupHomeLine))
+	s.Write(".config/wisp/config.toml", strings.TrimPrefix(string(cfg), setupHomeLine))
 }
 
 var setupHomeEnv = []string{"HOME=$HOME/setuphome"}
@@ -223,14 +223,14 @@ var setupHomeEnv = []string{"HOME=$HOME/setuphome"}
 // test, so the case's output shows the display id as <display id>.
 func latestSetupRun(taskName, repo string) func(s *sandbox) {
 	return func(s *sandbox) {
-		s.t.Helper()
+		s.T.Helper()
 		st := s.store()
 		defer st.Close()
 		if err := st.DB.QueryRow(`SELECT r.id, r.display_id FROM setup_run r
 			JOIN task_member m ON m.worktree_id = r.worktree_id JOIN task t ON t.id = m.task_id
 			JOIN worktree w ON w.id = r.worktree_id
-			WHERE t.name = ? AND w.repo_name = ? ORDER BY r.seq DESC LIMIT 1`, taskName, repo).Scan(&s.setupRun, &s.setupRunDisplay); err != nil {
-			s.t.Fatalf("%s/%s's latest setup run: %v", taskName, repo, err)
+			WHERE t.name = ? AND w.repo_name = ? ORDER BY r.seq DESC LIMIT 1`, taskName, repo).Scan(&s.SetupRun, &s.SetupRunDisplay); err != nil {
+			s.T.Fatalf("%s/%s's latest setup run: %v", taskName, repo, err)
 		}
 	}
 }
@@ -240,15 +240,15 @@ func latestSetupRun(taskName, repo string) func(s *sandbox) {
 func exitSandbox(t *testing.T) *sandbox {
 	t.Helper()
 	s := newSandbox(t, "")
-	s.repo("backend")
-	s.repo("frontend")
-	if out, err := s.wisp(s.path("src/backend"), "add", "P", "--no-attach"); err != nil {
+	s.Repo("backend")
+	s.Repo("frontend")
+	if out, err := s.Wisp(s.Path("src/backend"), "add", "P", "--no-attach"); err != nil {
 		t.Fatalf("wisp add: %v\n%s", err, out)
 	}
-	if out, err := s.wisp(s.home, "add", "P", "--repos", "frontend", "--no-attach"); err != nil {
+	if out, err := s.Wisp(s.Home, "add", "P", "--repos", "frontend", "--no-attach"); err != nil {
 		t.Fatalf("wisp add --repos frontend: %v\n%s", err, out)
 	}
-	if !s.hasSession("P") {
+	if !s.HasSession("P") {
 		t.Fatal("P's session isn't running")
 	}
 	return s
@@ -298,27 +298,27 @@ func TestExitsMatchTheGoldenFile(t *testing.T) {
 
 // runExitCase runs one case and renders it as the golden file holds it.
 func (s *sandbox) runExitCase(c exitCase) string {
-	s.t.Helper()
+	s.T.Helper()
 	if c.prep != nil {
 		c.prep(s)
 	}
 	expand := func(words []string) []string {
 		out := make([]string, len(words))
 		for i, w := range words {
-			out[i] = strings.ReplaceAll(w, "$HOME", s.home)
-			if s.setupRun != "" {
-				out[i] = strings.ReplaceAll(out[i], "$SETUP_RUN", s.setupRun)
+			out[i] = strings.ReplaceAll(w, "$HOME", s.Home)
+			if s.SetupRun != "" {
+				out[i] = strings.ReplaceAll(out[i], "$SETUP_RUN", s.SetupRun)
 			}
 		}
 		return out
 	}
-	dir := s.home
+	dir := s.Home
 	switch c.dir {
 	case "", "home":
 	default:
-		s.t.Fatalf("case %q: unknown dir %q", c.name, c.dir)
+		s.T.Fatalf("case %q: unknown dir %q", c.name, c.dir)
 	}
-	stdout, stderr, code := s.wispSplit(c.name, dir, expand(c.env), c.stdin, expand(c.args)...)
+	stdout, stderr, code := s.WispSplit(c.name, dir, expand(c.env), c.stdin, expand(c.args)...)
 
 	command := strings.Join(append([]string{"$ wisp"}, c.args...), " ")
 	if len(c.env) > 0 {
@@ -355,16 +355,16 @@ func (s *sandbox) caseText(name, command string, code int, stdout, stderr string
 // another.
 func (s *sandbox) normalise(text string) string {
 	pairs := [][2]string{
-		{s.home, "$HOME"},
-		{strings.TrimPrefix(s.home, "/private"), "$HOME"},
-		{s.bin, "$WISP"},
-		{strings.TrimPrefix(s.bin, "/private"), "$WISP"},
-		{s.sock, "$SOCK"},
+		{s.Home, "$HOME"},
+		{strings.TrimPrefix(s.Home, "/private"), "$HOME"},
+		{s.Bin, "$WISP"},
+		{strings.TrimPrefix(s.Bin, "/private"), "$WISP"},
+		{s.Sock, "$SOCK"},
 		// A run this test owns names it: conflict: a busy task.
 		{fmt.Sprintf("(pid %d)", os.Getpid()), "(pid $PID)"},
 	}
-	if s.setupRunDisplay != "" {
-		pairs = append(pairs, [2]string{s.setupRunDisplay, "<display id>"})
+	if s.SetupRunDisplay != "" {
+		pairs = append(pairs, [2]string{s.SetupRunDisplay, "<display id>"})
 	}
 	slices.SortStableFunc(pairs, func(a, b [2]string) int { return len(b[0]) - len(a[0]) })
 	for _, p := range pairs {

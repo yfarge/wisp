@@ -6,19 +6,21 @@ import (
 	"os/exec"
 	"strings"
 	"testing"
+
+	"wisp/lib/testkit"
 )
 
 // titleSandbox is a task whose pane holds an agent's conversation, C, with
 // the given transcript.
 func titleSandbox(t *testing.T, transcript string) (*sandbox, string) {
 	t.Helper()
-	s := newSandbox(t, agentShell)
-	s.repo("backend")
-	if out, err := s.wisp(s.path("src/backend"), "add", "feat", "--no-attach"); err != nil {
+	s := newSandbox(t, testkit.AgentShell)
+	s.Repo("backend")
+	if out, err := s.Wisp(s.Path("src/backend"), "add", "feat", "--no-attach"); err != nil {
 		t.Fatalf("wisp add: %v\n%s", err, out)
 	}
-	pane := s.pane("feat", "agent")
-	s.write("c.jsonl", transcript)
+	pane := s.Pane("feat", "agent")
+	s.Write("c.jsonl", transcript)
 	s.claudeHook(pane, "SessionStart", `"source":"startup"`)
 	return s, pane
 }
@@ -26,16 +28,16 @@ func titleSandbox(t *testing.T, transcript string) (*sandbox, string) {
 // claudeHook runs wisp's Claude Code hook for event in the pane, for
 // conversation C, and returns what it answers Claude Code.
 func (s *sandbox) claudeHook(pane, event, more string) string {
-	s.t.Helper()
-	in := `{"session_id":"C","transcript_path":"` + s.path("c.jsonl") + `","cwd":"` + s.path("worktrees/feat/backend") + `",` + more + `}`
-	s.startWispd() // the hook hands its event to wispd
-	cmd := exec.Command(s.bin, "hook", "claude", event)
-	cmd.Env = append(append([]string{}, s.env...), "TMUX_PANE="+pane)
+	s.T.Helper()
+	in := `{"session_id":"C","transcript_path":"` + s.Path("c.jsonl") + `","cwd":"` + s.Path("worktrees/feat/backend") + `",` + more + `}`
+	s.StartWispd() // the hook hands its event to wispd
+	cmd := exec.Command(s.Bin, "hook", "claude", event)
+	cmd.Env = append(append([]string{}, s.Env...), "TMUX_PANE="+pane)
 	cmd.Stdin = strings.NewReader(in)
 	var out, errOut bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errOut
 	if err := cmd.Run(); err != nil {
-		s.t.Fatalf("wisp hook claude %s: %v\n%s", event, err, errOut.String())
+		s.T.Fatalf("wisp hook claude %s: %v\n%s", event, err, errOut.String())
 	}
 	return strings.TrimSpace(out.String())
 }
@@ -63,7 +65,7 @@ func sessionTitle(t *testing.T, answer string) string {
 func TestAnAgentNamesItsConversationOnTheUsersNextMessage(t *testing.T) {
 	s, pane := titleSandbox(t, `{"type":"ai-title","aiTitle":"Wayfinder map"}`+"\n")
 
-	out, err := s.asAgentIn(pane, s.home, nil, "title", "Notification layout")
+	out, err := s.AsAgentIn(pane, s.Home, nil, "title", "Notification layout")
 	if err != nil || !strings.Contains(out, "next message") {
 		t.Fatalf("wisp title: %v\n%s", err, out)
 	}
@@ -84,7 +86,7 @@ func TestAnAgentsNameReplacesARename(t *testing.T) {
 	s, pane := titleSandbox(t, `{"type":"custom-title","customTitle":"fix-redis-flag-server-setup"}`+"\n")
 	s.claudeHook(pane, "UserPromptSubmit", `"prompt":"go on"`) // the first message's reminder
 
-	out, err := s.asAgentIn(pane, s.home, nil, "title", "Notification layout")
+	out, err := s.AsAgentIn(pane, s.Home, nil, "title", "Notification layout")
 	if err != nil || !strings.Contains(out, "next message") {
 		t.Fatalf("wisp title: %v\n%s", err, out)
 	}
@@ -125,7 +127,7 @@ func TestWispRemindsTheAgentToNameItsConversation(t *testing.T) {
 		t.Errorf("reminded twice: %s", again)
 	}
 
-	if out, err := s.asAgentIn(pane, s.home, nil, "about", "feat", "Fix export timeouts · exploring"); err != nil {
+	if out, err := s.AsAgentIn(pane, s.Home, nil, "about", "feat", "Fix export timeouts · exploring"); err != nil {
 		t.Fatalf("wisp about: %v\n%s", err, out)
 	}
 	changed := reminder(t, s.claudeHook(pane, "UserPromptSubmit", `"prompt":"go on"`))
@@ -133,7 +135,7 @@ func TestWispRemindsTheAgentToNameItsConversation(t *testing.T) {
 		t.Errorf("the reminder after the goal changed: %q", changed)
 	}
 
-	if out, err := s.asAgentIn(pane, s.home, nil, "about", "feat", "Fix export timeouts · PR open"); err != nil {
+	if out, err := s.AsAgentIn(pane, s.Home, nil, "about", "feat", "Fix export timeouts · PR open"); err != nil {
 		t.Fatalf("wisp about: %v\n%s", err, out)
 	}
 	if again := s.claudeHook(pane, "UserPromptSubmit", `"prompt":"go on"`); again != "" {
@@ -144,18 +146,18 @@ func TestWispRemindsTheAgentToNameItsConversation(t *testing.T) {
 // paneEnv is what tmux puts in the environment of a process in pane:
 // $TMUX, naming the sandbox's server, and $TMUX_PANE.
 func (s *sandbox) paneEnv(pane string) []string {
-	s.t.Helper()
-	return []string{"TMUX=" + s.tmux("display-message", "-p", "#{socket_path}") + ",1,0", "TMUX_PANE=" + pane}
+	s.T.Helper()
+	return []string{"TMUX=" + s.Tmux("display-message", "-p", "#{socket_path}") + ",1,0", "TMUX_PANE=" + pane}
 }
 
 // asUserIn runs wisp as you would in the pane, with its $TMUX and
 // $TMUX_PANE.
 func (s *sandbox) asUserIn(pane string, args ...string) (string, error) {
-	s.t.Helper()
-	s.startWispd()
-	cmd := exec.Command(s.bin, args...)
-	cmd.Dir = s.home
-	cmd.Env = append(append(append([]string{}, s.env...), forbidStoreFor(args)...), s.paneEnv(pane)...)
+	s.T.Helper()
+	s.StartWispd()
+	cmd := exec.Command(s.Bin, args...)
+	cmd.Dir = s.Home
+	cmd.Env = append(append(append([]string{}, s.Env...), testkit.ForbidStoreFor(args)...), s.paneEnv(pane)...)
 	out, err := cmd.CombinedOutput()
 	return string(out), err
 }
@@ -176,13 +178,13 @@ func TestTitleNamesYourConversation(t *testing.T) {
 func TestTitleOutsideAnAgentsPane(t *testing.T) {
 	s, _ := titleSandbox(t, "")
 	want := "wisp title names the conversation of an agent in a wisp task's pane; this isn't one"
-	if out, err := s.wisp(s.home, "title", "Mine"); err == nil || !strings.Contains(out, want) {
+	if out, err := s.Wisp(s.Home, "title", "Mine"); err == nil || !strings.Contains(out, want) {
 		t.Errorf("you, outside a pane: %v\n%s", err, out)
 	}
-	if out, err := s.asAgent(s.home, "title", "Mine"); err == nil || !strings.Contains(out, want) {
+	if out, err := s.asAgent(s.Home, "title", "Mine"); err == nil || !strings.Contains(out, want) {
 		t.Errorf("an agent outside a task's pane: %v\n%s", err, out)
 	}
-	other := s.tmux("split-window", "-d", "-P", "-F", "#{pane_id}", "-t", s.pane("feat", "backend:terminal"))
+	other := s.Tmux("split-window", "-d", "-P", "-F", "#{pane_id}", "-t", s.Pane("feat", "backend:terminal"))
 	if out, err := s.asUserIn(other, "title", "Mine"); err == nil || !strings.Contains(out, want) {
 		t.Errorf("you, in a pane with no agent: %v\n%s", err, out)
 	}
@@ -192,7 +194,7 @@ func TestTitleOutsideAnAgentsPane(t *testing.T) {
 // wisp title says that, not that the pane has no agent.
 func TestTitleBeforeTheAgentsFirstConversation(t *testing.T) {
 	s, pane := inAgentPane(t)
-	s.startWispd()
+	s.StartWispd()
 	s.wrapped(pane, "true") // wisp agent starts the pane's agent; Claude hasn't started a conversation
 	if s.agentColumn(pane, "id") == "" {
 		t.Fatal("wisp agent started no agent in the pane")

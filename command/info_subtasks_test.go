@@ -51,9 +51,9 @@ func rowsKeyed(out, k string) []string {
 func subTaskSandbox(t *testing.T, names []string, parentOf map[string]string) *sandbox {
 	t.Helper()
 	s := newSandbox(t, "")
-	s.repo("backend")
+	s.Repo("backend")
 	for _, name := range names {
-		if out, err := s.wisp(s.path("src/backend"), "add", name, "--no-attach"); err != nil {
+		if out, err := s.Wisp(s.Path("src/backend"), "add", name, "--no-attach"); err != nil {
 			t.Fatalf("wisp add %s: %v\n%s", name, err, out)
 		}
 	}
@@ -68,10 +68,10 @@ func subTaskSandbox(t *testing.T, names []string, parentOf map[string]string) *s
 }
 
 func (s *sandbox) info(name string) string {
-	s.t.Helper()
-	out, err := s.wisp(s.home, "info", name)
+	s.T.Helper()
+	out, err := s.Wisp(s.Home, "info", name)
 	if err != nil {
-		s.t.Fatalf("wisp info %s: %v\n%s", name, err, out)
+		s.T.Fatalf("wisp info %s: %v\n%s", name, err, out)
 	}
 	return out
 }

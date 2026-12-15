@@ -5,6 +5,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"wisp/lib/testkit"
 )
 
 // Two clients racing for one task through wispd: two wisp add feat-x at
@@ -17,9 +19,9 @@ import (
 // archive completes.
 func TestTwoClientsRacingOneTaskThroughWispd(t *testing.T) {
 	s := newSandbox(t, "")
-	src := s.repo("backend")
+	src := s.Repo("backend")
 	// The database is made first: two wisps making it at once is another race.
-	if out, err := s.wisp(s.home, "list"); err != nil {
+	if out, err := s.Wisp(s.Home, "list"); err != nil {
 		t.Fatalf("wisp list: %v\n%s", err, out)
 	}
 
@@ -33,7 +35,7 @@ func TestTwoClientsRacingOneTaskThroughWispd(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			_, stderr, code := s.wispSplit("add feat-x", src, nil, "", "add", "feat-x", "--no-attach")
+			_, stderr, code := s.WispSplit("add feat-x", src, nil, "", "add", "feat-x", "--no-attach")
 			results[i] = result{stderr, code}
 		}()
 	}
@@ -52,20 +54,20 @@ func TestTwoClientsRacingOneTaskThroughWispd(t *testing.T) {
 	if won != 1 {
 		t.Fatalf("%d adds completed, want one: %+v", won, results)
 	}
-	wt := s.path("worktrees/feat-x/backend")
-	if !s.hasRecord(wt) || !exists(wt) {
+	wt := s.Path("worktrees/feat-x/backend")
+	if !s.HasRecord(wt) || !testkit.Exists(wt) {
 		t.Fatalf("the winner's worktree or record is gone: %v", s.listAll())
 	}
 	if n := s.countWhere("task", "feat-x"); n != "1" {
 		t.Errorf("%s tasks feat-x, want 1", n)
 	}
-	if !s.hasSession("feat-x") {
+	if !s.HasSession("feat-x") {
 		t.Error("the winner's session isn't running")
 	}
 
 	archive := s.start([]string{"WISP_FAIL_ACTIVITY=archive/snapshot=pause"}, "archive", "feat-x")
 	pause := s.waitForPause()
-	_, stderr, code := s.wispSplit("remove feat-x", s.home, nil, "", "remove", "feat-x", "--force")
+	_, stderr, code := s.WispSplit("remove feat-x", s.Home, nil, "", "remove", "feat-x", "--force")
 	if code != 1 || !strings.HasPrefix(stderr, "wisp: feat-x is busy: archive run ") {
 		t.Errorf("wisp remove during the archive exited %d, said:\n%s\nwant exit 1: feat-x is busy with the archive", code, stderr)
 	}
@@ -74,7 +76,7 @@ func TestTwoClientsRacingOneTaskThroughWispd(t *testing.T) {
 		t.Fatalf("wisp archive exited %d:\n%s", code, out)
 	}
 	s.archivedWhole("feat-x", true)
-	if !s.hasRecord(wt) {
+	if !s.HasRecord(wt) {
 		t.Error("the remove took feat-x's backend")
 	}
 	if got := s.query("SELECT group_concat(workflow || ' ' || state) FROM workflow_run WHERE task = 'feat-x' AND workflow != 'add'"); got != "archive completed" {

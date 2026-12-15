@@ -3,7 +3,6 @@ package command
 import (
 	"errors"
 	"os"
-	"os/exec"
 	"reflect"
 	"slices"
 	"strings"
@@ -16,6 +15,7 @@ import (
 	"wisp/lib/domain-session/snapshot"
 	"wisp/lib/gateway/sqlite"
 	"wisp/lib/gateway/tmux"
+	"wisp/lib/testkit"
 	"wisp/lib/wire"
 )
 
@@ -136,9 +136,7 @@ func TestAnAgentWhosePsFailsIsStillAnAgent(t *testing.T) {
 // TestMain points tmux at a socket where no server runs, so a test that
 // runs tmux in this process never reaches the developer's server.
 func TestInProcessTmuxReachesNoServer(t *testing.T) {
-	if _, err := exec.LookPath("tmux"); err != nil {
-		t.Skip("no tmux")
-	}
+	testkit.SkipWithoutTmux(t)
 	if _, err := tmux.ListPanes(); !errors.Is(err, tmux.ErrNoServer) {
 		t.Errorf("tmux list-panes: %v, want no server", err)
 	}
@@ -171,34 +169,26 @@ func TestIsAgent(t *testing.T) {
 
 // events reads the sandbox's event log.
 func (s *sandbox) events(kind, taskName, repo string) []eventlog.Event {
-	s.t.Helper()
-	st, err := sqlite.Open(s.path("state/wisp/wisp.db"))
+	s.T.Helper()
+	st, err := sqlite.Open(s.Path("state/wisp/wisp.db"))
 	if err != nil {
-		s.t.Fatal(err)
+		s.T.Fatal(err)
 	}
 	defer st.Close()
 	got, err := eventlog.Find(st.DB, kind, taskName, repo, "")
 	if err != nil {
-		s.t.Fatal(err)
+		s.T.Fatal(err)
 	}
 	return got
 }
 
-// wispWith runs wisp with extra environment variables.
-func (s *sandbox) wispWith(env []string, dir string, args ...string) (string, error) {
-	saved := s.env
-	s.env = append(append([]string{}, saved...), env...)
-	defer func() { s.env = saved }()
-	return s.wisp(dir, args...)
-}
-
 func TestEventsOutliveTheTask(t *testing.T) {
 	s := newSandbox(t, "")
-	s.repo("backend")
-	if out, err := s.wisp(s.path("src/backend"), "add", "feat", "--no-attach"); err != nil {
+	s.Repo("backend")
+	if out, err := s.Wisp(s.Path("src/backend"), "add", "feat", "--no-attach"); err != nil {
 		t.Fatalf("wisp add: %v\n%s", err, out)
 	}
-	if out, err := s.wisp(s.home, "remove", "feat"); err != nil {
+	if out, err := s.Wisp(s.Home, "remove", "feat"); err != nil {
 		t.Fatalf("wisp remove: %v\n%s", err, out)
 	}
 
@@ -223,20 +213,20 @@ func TestEventsOutliveTheTask(t *testing.T) {
 }
 
 func TestAnAgentsAddIsRecordedAsTheAgents(t *testing.T) {
-	s := newSandbox(t, agentShell)
-	s.repo("backend")
-	s.repo("frontend")
-	if out, err := s.wisp(s.path("src/backend"), "add", "other", "--no-attach"); err != nil {
+	s := newSandbox(t, testkit.AgentShell)
+	s.Repo("backend")
+	s.Repo("frontend")
+	if out, err := s.Wisp(s.Path("src/backend"), "add", "other", "--no-attach"); err != nil {
 		t.Fatalf("wisp add other: %v\n%s", err, out)
 	}
-	pane := s.pane("other", "agent")
-	wsPane := s.tmux("show-options", "-p", "-v", "-t", pane, "@ws_pane")
+	pane := s.Pane("other", "agent")
+	wsPane := s.Tmux("show-options", "-p", "-v", "-t", pane, "@ws_pane")
 	if wsPane == "" {
 		t.Fatal("other's agent pane isn't tagged")
 	}
 
 	// As other's agent would run it from its pane.
-	if out, err := s.asAgentIn(pane, s.path("src/frontend"), nil, "add", "feat", "--no-attach"); err != nil {
+	if out, err := s.AsAgentIn(pane, s.Path("src/frontend"), nil, "add", "feat", "--no-attach"); err != nil {
 		t.Fatalf("wisp add feat: %v\n%s", err, out)
 	}
 
@@ -251,13 +241,13 @@ func TestAnAgentsAddIsRecordedAsTheAgents(t *testing.T) {
 
 func TestSetupFinishedRecordsExitAndDuration(t *testing.T) {
 	s := newSandbox(t, "setup = [\"sleep 1; exit 3\"]\n[[windows]]\nname = \"terminal\"\ncommand = \"\"\n")
-	s.repo("backend")
-	if out, err := s.wisp(s.path("src/backend"), "add", "feat", "--no-attach"); err != nil {
+	s.Repo("backend")
+	if out, err := s.Wisp(s.Path("src/backend"), "add", "feat", "--no-attach"); err != nil {
 		t.Fatalf("wisp add: %v\n%s", err, out)
 	}
 
 	var got []eventlog.Event
-	s.waitFor("setup to finish", func() bool {
+	s.WaitFor("setup to finish", func() bool {
 		got = s.events(eventlog.SetupFinished, "feat", "backend")
 		return len(got) > 0
 	})
@@ -275,14 +265,14 @@ func TestSetupFinishedRecordsExitAndDuration(t *testing.T) {
 
 func TestArchiveRenameAndResumeAreRecorded(t *testing.T) {
 	s := newSandbox(t, "")
-	s.repo("backend")
+	s.Repo("backend")
 	for _, args := range [][]string{
 		{"add", "feat", "--no-attach"},
 		{"archive", "feat"},
 		{"rename", "feat", "feat2"},
 		{"resume", "feat2", "--no-attach"},
 	} {
-		if out, err := s.wisp(s.path("src/backend"), args...); err != nil {
+		if out, err := s.Wisp(s.Path("src/backend"), args...); err != nil {
 			t.Fatalf("wisp %v: %v\n%s", args, err, out)
 		}
 	}
@@ -309,17 +299,17 @@ func TestArchiveRenameAndResumeAreRecorded(t *testing.T) {
 
 func TestRefusedRenameRecordsNoEvent(t *testing.T) {
 	s := newSandbox(t, "")
-	s.repo("backend")
+	s.Repo("backend")
 	for _, name := range []string{"feat", "other"} {
-		if out, err := s.wisp(s.path("src/backend"), "add", name, "--no-attach"); err != nil {
+		if out, err := s.Wisp(s.Path("src/backend"), "add", name, "--no-attach"); err != nil {
 			t.Fatalf("wisp add %s: %v\n%s", name, err, out)
 		}
 	}
 	// Stopped, so the rename gets as far as its collision check.
-	if out, err := s.wisp(s.path("src/backend"), "archive", "feat"); err != nil {
+	if out, err := s.Wisp(s.Path("src/backend"), "archive", "feat"); err != nil {
 		t.Fatalf("wisp archive feat: %v\n%s", err, out)
 	}
-	out, err := s.wisp(s.path("src/backend"), "rename", "feat", "other")
+	out, err := s.Wisp(s.Path("src/backend"), "rename", "feat", "other")
 	if err == nil {
 		t.Fatalf("wisp rename feat other succeeded, want a refusal\n%s", out)
 	}

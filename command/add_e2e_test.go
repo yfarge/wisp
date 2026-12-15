@@ -13,18 +13,19 @@ import (
 	"wisp/lib/common/qid"
 	"wisp/lib/domain-platform-workflow/run"
 	"wisp/lib/gateway/sqlite"
+	"wisp/lib/testkit"
 )
 
 // listAll is `wisp list --all --json`: every task.
 func (s *sandbox) listAll() []listTask {
-	s.t.Helper()
-	out, err := s.wisp(s.home, "list", "--all", "--json")
+	s.T.Helper()
+	out, err := s.Wisp(s.Home, "list", "--all", "--json")
 	if err != nil {
-		s.t.Fatalf("wisp list: %v\n%s", err, out)
+		s.T.Fatalf("wisp list: %v\n%s", err, out)
 	}
 	var tasks []listTask
 	if err := json.Unmarshal([]byte(out), &tasks); err != nil {
-		s.t.Fatalf("wisp list --json: %v\n%s", err, out)
+		s.T.Fatalf("wisp list --json: %v\n%s", err, out)
 	}
 	return tasks
 }
@@ -33,16 +34,16 @@ func (s *sandbox) listAll() []listTask {
 // to it brings all of it back.
 func TestAddingARepoToAnArchivedTaskUnarchivesIt(t *testing.T) {
 	s := taskSandbox(t, "")
-	s.repo("tools")
-	if out, err := s.wisp(s.home, "archive", "ENG-1"); err != nil {
+	s.Repo("tools")
+	if out, err := s.Wisp(s.Home, "archive", "ENG-1"); err != nil {
 		t.Fatalf("wisp archive: %v\n%s", err, out)
 	}
 
-	if out, err := s.wisp(s.path("src/tools"), "add", "ENG-1", "--no-attach"); err != nil {
+	if out, err := s.Wisp(s.Path("src/tools"), "add", "ENG-1", "--no-attach"); err != nil {
 		t.Fatalf("wisp add: %v\n%s", err, out)
 	}
 
-	if !s.hasSession("ENG-1") {
+	if !s.HasSession("ENG-1") {
 		t.Fatal("the task's session isn't running")
 	}
 	// Archived is kept per worktree: each record is checked, since the
@@ -60,17 +61,17 @@ func TestAddingARepoToAnArchivedTaskUnarchivesIt(t *testing.T) {
 
 // archivedByRepo reads each worktree record of a task: repo → archived.
 func (s *sandbox) archivedByRepo(taskName string) map[string]bool {
-	s.t.Helper()
-	st, err := sqlite.Open(s.path("state/wisp/wisp.db"))
+	s.T.Helper()
+	st, err := sqlite.Open(s.Path("state/wisp/wisp.db"))
 	if err != nil {
-		s.t.Fatal(err)
+		s.T.Fatal(err)
 	}
 	defer st.Close()
 	rows, err := st.DB.Query(`SELECT w.repo_name, w.archived FROM worktree w
 		JOIN task_member m ON m.worktree_id = w.id
 		WHERE m.task_id = (SELECT id FROM task WHERE name = ?)`, taskName)
 	if err != nil {
-		s.t.Fatal(err)
+		s.T.Fatal(err)
 	}
 	defer rows.Close()
 	out := map[string]bool{}
@@ -78,7 +79,7 @@ func (s *sandbox) archivedByRepo(taskName string) map[string]bool {
 		var repo string
 		var archived bool
 		if err := rows.Scan(&repo, &archived); err != nil {
-			s.t.Fatal(err)
+			s.T.Fatal(err)
 		}
 		out[repo] = archived
 	}
@@ -89,28 +90,28 @@ func (s *sandbox) archivedByRepo(taskName string) map[string]bool {
 // made by hand) is never recorded as the new worktree.
 func TestAddRefusesAFolderAlreadyAtTheWorktreePath(t *testing.T) {
 	s := newSandbox(t, "")
-	src := s.repo("backend")
-	wt := s.path("worktrees/feat/backend")
-	s.run(src, "git", "worktree", "add", "-q", "-b", "by-hand", wt)
+	src := s.Repo("backend")
+	wt := s.Path("worktrees/feat/backend")
+	s.Run(src, "git", "worktree", "add", "-q", "-b", "by-hand", wt)
 
-	out, err := s.wisp(src, "add", "feat", "--no-attach")
+	out, err := s.Wisp(src, "add", "feat", "--no-attach")
 	if err == nil || !strings.Contains(out, "exists") {
 		t.Errorf("wisp add feat: err = %v, want a refusal saying the folder exists\n%s", err, out)
 	}
-	if s.hasRecord(wt) {
+	if s.HasRecord(wt) {
 		t.Error("the folder already there was recorded as feat's backend")
 	}
-	if s.hasSession("feat") {
+	if s.HasSession("feat") {
 		t.Error("a session was opened on it")
 	}
 }
 
 // localRepo makes src/<name>, a repo with one commit and no origin.
 func (s *sandbox) localRepo(name string) string {
-	s.t.Helper()
-	dir := s.path("src/" + name)
-	s.run(s.home, "git", "init", "-q", "-b", "main", dir)
-	s.run(dir, "git", "commit", "-q", "--allow-empty", "-m", "first")
+	s.T.Helper()
+	dir := s.Path("src/" + name)
+	s.Run(s.Home, "git", "init", "-q", "-b", "main", dir)
+	s.Run(dir, "git", "commit", "-q", "--allow-empty", "-m", "first")
 	return dir
 }
 
@@ -119,14 +120,14 @@ func (s *sandbox) localRepo(name string) string {
 func TestAddInTwoReposWithNoOriginKeepsThemApart(t *testing.T) {
 	s := newSandbox(t, "")
 	foo, bar := s.localRepo("foo"), s.localRepo("bar")
-	if out, err := s.wisp(foo, "add", "X", "--no-attach"); err != nil {
+	if out, err := s.Wisp(foo, "add", "X", "--no-attach"); err != nil {
 		t.Fatalf("wisp add X in foo: %v\n%s", err, out)
 	}
-	if out, err := s.wisp(bar, "add", "X", "--no-attach"); err != nil {
+	if out, err := s.Wisp(bar, "add", "X", "--no-attach"); err != nil {
 		t.Fatalf("wisp add X in bar: %v\n%s", err, out)
 	}
 	for _, repo := range []string{"foo", "bar"} {
-		if !s.hasRecord(s.path("worktrees/X/" + repo)) {
+		if !s.HasRecord(s.Path("worktrees/X/" + repo)) {
 			t.Errorf("no record for X's %s", repo)
 		}
 	}
@@ -137,21 +138,21 @@ func TestAddInTwoReposWithNoOriginKeepsThemApart(t *testing.T) {
 // worktree or branch.
 func TestAnAddThatCantBeRecordedLeavesNoWorktree(t *testing.T) {
 	s := newSandbox(t, "")
-	s.repo("backend")
-	other := s.path("src/backend-copy")
-	s.run(s.home, "git", "clone", "-q", s.path("origin/backend.git"), other)
-	if out, err := s.wisp(s.path("src/backend"), "add", "X", "--no-attach"); err != nil {
+	s.Repo("backend")
+	other := s.Path("src/backend-copy")
+	s.Run(s.Home, "git", "clone", "-q", s.Path("origin/backend.git"), other)
+	if out, err := s.Wisp(s.Path("src/backend"), "add", "X", "--no-attach"); err != nil {
 		t.Fatalf("wisp add X: %v\n%s", err, out)
 	}
 
-	out, err := s.wisp(other, "add", "X", "--no-attach")
+	out, err := s.Wisp(other, "add", "X", "--no-attach")
 	if err == nil {
 		t.Fatalf("wisp add X in a second clone of the same origin succeeded\n%s", out)
 	}
-	if exists(s.path("worktrees/X/backend-copy")) {
+	if testkit.Exists(s.Path("worktrees/X/backend-copy")) {
 		t.Error("a worktree was left behind with no record")
 	}
-	if b := s.run(other, "git", "branch", "--list", "X"); b != "" {
+	if b := s.Run(other, "git", "branch", "--list", "X"); b != "" {
 		t.Errorf("branch X was left behind: %q", b)
 	}
 }
@@ -162,15 +163,15 @@ func TestAnAddThatCantBeRecordedLeavesNoWorktree(t *testing.T) {
 // windows and leaves the others; removing the task stops its session.
 func TestRemoveClosesTheWindowsOfARepoWithADotInItsName(t *testing.T) {
 	s := newSandbox(t, "")
-	s.repo("next.js")
-	s.repo("backend")
-	if out, err := s.wisp(s.path("src/next.js"), "add", "feat", "--repos", "next.js,backend", "--no-attach"); err != nil {
+	s.Repo("next.js")
+	s.Repo("backend")
+	if out, err := s.Wisp(s.Path("src/next.js"), "add", "feat", "--repos", "next.js,backend", "--no-attach"); err != nil {
 		t.Fatalf("wisp add: %v\n%s", err, out)
 	}
 	if _, ok := s.windowsOf("feat")["next.js:terminal"]; !ok {
 		t.Fatalf("no window next.js:terminal in feat after add: %v", s.windowsOf("feat"))
 	}
-	if out, err := s.wisp(s.home, "remove", "--force", "feat/next.js"); err != nil {
+	if out, err := s.Wisp(s.Home, "remove", "--force", "feat/next.js"); err != nil {
 		t.Fatalf("wisp remove feat/next.js: %v\n%s", err, out)
 	}
 	windows := s.windowsOf("feat")
@@ -180,10 +181,10 @@ func TestRemoveClosesTheWindowsOfARepoWithADotInItsName(t *testing.T) {
 	if _, ok := windows["backend:terminal"]; !ok {
 		t.Errorf("backend:terminal closed too: %v", windows)
 	}
-	if out, err := s.wisp(s.home, "remove", "--force", "feat"); err != nil {
+	if out, err := s.Wisp(s.Home, "remove", "--force", "feat"); err != nil {
 		t.Fatalf("wisp remove feat: %v\n%s", err, out)
 	}
-	if s.hasSession("feat") {
+	if s.HasSession("feat") {
 		t.Error("remove left the session running")
 	}
 }
@@ -196,8 +197,8 @@ const agentAndShell = "[restore]\nallow = [\"sleep\"]\n" +
 
 // windowsOf maps a session's window names to their pane's folder.
 func (s *sandbox) windowsOf(session string) map[string]string {
-	s.t.Helper()
-	out := s.tmux("list-panes", "-s", "-t", "="+session+":", "-F", "#{window_name}\t#{pane_current_path}")
+	s.T.Helper()
+	out := s.Tmux("list-panes", "-s", "-t", "="+session+":", "-F", "#{window_name}\t#{pane_current_path}")
 	got := map[string]string{}
 	for _, line := range strings.Split(out, "\n") {
 		if name, dir, ok := strings.Cut(line, "\t"); ok {
@@ -209,23 +210,23 @@ func (s *sandbox) windowsOf(session string) map[string]string {
 
 func TestAddFromARepoMakesATaskWithOneWorktree(t *testing.T) {
 	s := newSandbox(t, agentAndShell)
-	s.repo("backend")
+	s.Repo("backend")
 
-	if out, err := s.wisp(s.path("src/backend"), "add", "feat", "--no-attach"); err != nil {
+	if out, err := s.Wisp(s.Path("src/backend"), "add", "feat", "--no-attach"); err != nil {
 		t.Fatalf("wisp add: %v\n%s", err, out)
 	}
 
-	wt := s.path("worktrees/feat/backend")
-	if !s.hasRecord(wt) {
+	wt := s.Path("worktrees/feat/backend")
+	if !s.HasRecord(wt) {
 		t.Fatalf("no record at %s: %v", wt, s.listAll())
 	}
-	if b := s.run(wt, "git", "branch", "--show-current"); b != "feat" {
+	if b := s.Run(wt, "git", "branch", "--show-current"); b != "feat" {
 		t.Errorf("the worktree is on %q, want feat", b)
 	}
-	if !s.hasSession("feat") {
+	if !s.HasSession("feat") {
 		t.Fatal("no session feat")
 	}
-	want := map[string]string{"agent": s.path("worktrees/feat"), "backend:terminal": wt}
+	want := map[string]string{"agent": s.Path("worktrees/feat"), "backend:terminal": wt}
 	if got := s.windowsOf("feat"); fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Errorf("windows %v, want %v", got, want)
 	}
@@ -233,26 +234,26 @@ func TestAddFromARepoMakesATaskWithOneWorktree(t *testing.T) {
 
 func TestAddFromAnotherRepoJoinsTheTask(t *testing.T) {
 	s := newSandbox(t, agentAndShell)
-	s.repo("backend")
-	s.repo("frontend")
-	if out, err := s.wisp(s.path("src/backend"), "add", "feat", "--no-attach"); err != nil {
+	s.Repo("backend")
+	s.Repo("frontend")
+	if out, err := s.Wisp(s.Path("src/backend"), "add", "feat", "--no-attach"); err != nil {
 		t.Fatalf("wisp add in backend: %v\n%s", err, out)
 	}
 
-	if out, err := s.wisp(s.path("src/frontend"), "add", "feat", "--no-attach"); err != nil {
+	if out, err := s.Wisp(s.Path("src/frontend"), "add", "feat", "--no-attach"); err != nil {
 		t.Fatalf("wisp add in frontend: %v\n%s", err, out)
 	}
 
-	front := s.path("worktrees/feat/frontend")
-	if !s.hasRecord(front) {
+	front := s.Path("worktrees/feat/frontend")
+	if !s.HasRecord(front) {
 		t.Fatalf("no record at %s: %v", front, s.listAll())
 	}
-	if b := s.run(front, "git", "branch", "--show-current"); b != "feat" {
+	if b := s.Run(front, "git", "branch", "--show-current"); b != "feat" {
 		t.Errorf("the frontend worktree is on %q, want feat", b)
 	}
 	want := map[string]string{
-		"agent":             s.path("worktrees/feat"),
-		"backend:terminal":  s.path("worktrees/feat/backend"),
+		"agent":             s.Path("worktrees/feat"),
+		"backend:terminal":  s.Path("worktrees/feat/backend"),
 		"frontend:terminal": front,
 	}
 	if got := s.windowsOf("feat"); fmt.Sprint(got) != fmt.Sprint(want) {
@@ -262,21 +263,21 @@ func TestAddFromAnotherRepoJoinsTheTask(t *testing.T) {
 
 func TestAddReposFromTheTaskFolderAddsToThatTask(t *testing.T) {
 	s := newSandbox(t, agentAndShell)
-	s.repo("backend")
-	s.repo("frontend")
-	if out, err := s.wisp(s.path("src/backend"), "add", "feat", "--no-attach"); err != nil {
+	s.Repo("backend")
+	s.Repo("frontend")
+	if out, err := s.Wisp(s.Path("src/backend"), "add", "feat", "--no-attach"); err != nil {
 		t.Fatalf("wisp add: %v\n%s", err, out)
 	}
 
-	if out, err := s.wisp(s.path("worktrees/feat"), "add", "--repos", "frontend", "--no-attach"); err != nil {
+	if out, err := s.Wisp(s.Path("worktrees/feat"), "add", "--repos", "frontend", "--no-attach"); err != nil {
 		t.Fatalf("wisp add --repos in the task folder: %v\n%s", err, out)
 	}
 
-	front := s.path("worktrees/feat/frontend")
-	if !s.hasRecord(front) {
+	front := s.Path("worktrees/feat/frontend")
+	if !s.HasRecord(front) {
 		t.Fatalf("no record at %s: %v", front, s.listAll())
 	}
-	if b := s.run(front, "git", "branch", "--show-current"); b != "feat" {
+	if b := s.Run(front, "git", "branch", "--show-current"); b != "feat" {
 		t.Errorf("the frontend worktree is on %q, want feat", b)
 	}
 	if got := s.windowsOf("feat"); got["frontend:terminal"] != front {
@@ -286,8 +287,8 @@ func TestAddReposFromTheTaskFolderAddsToThatTask(t *testing.T) {
 
 func TestAddReposWithNoTaskOutsideATaskStillNeedsAName(t *testing.T) {
 	s := newSandbox(t, agentAndShell)
-	s.repo("frontend")
-	out, err := s.wisp(s.home, "add", "--repos", "frontend", "--no-attach")
+	s.Repo("frontend")
+	out, err := s.Wisp(s.Home, "add", "--repos", "frontend", "--no-attach")
 	if err == nil || !strings.Contains(out, "usage: wisp add") {
 		t.Errorf("want the usage error, got %v\n%s", err, out)
 	}
@@ -298,9 +299,9 @@ func TestAddReposWithNoTaskOutsideATaskStillNeedsAName(t *testing.T) {
 // making a worktree, branch or folder, and leaves the winner's record.
 func TestTwoAddsToOneTaskLeaveOneWorktreeEach(t *testing.T) {
 	s := newSandbox(t, agentAndShell)
-	s.repo("backend")
-	s.repo("frontend")
-	if out, err := s.wisp(s.path("src/backend"), "add", "feat", "--no-attach"); err != nil {
+	s.Repo("backend")
+	s.Repo("frontend")
+	if out, err := s.Wisp(s.Path("src/backend"), "add", "feat", "--no-attach"); err != nil {
 		t.Fatalf("wisp add: %v\n%s", err, out)
 	}
 
@@ -314,7 +315,7 @@ func TestTwoAddsToOneTaskLeaveOneWorktreeEach(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			out, err := s.wisp(s.path("worktrees/feat"), "add", "--repos", "frontend", "--no-attach")
+			out, err := s.Wisp(s.Path("worktrees/feat"), "add", "--repos", "frontend", "--no-attach")
 			results[i] = result{out, err}
 		}()
 	}
@@ -339,8 +340,8 @@ func TestTwoAddsToOneTaskLeaveOneWorktreeEach(t *testing.T) {
 		t.Fatalf("no add succeeded: %+v", results)
 	}
 
-	front := s.path("worktrees/feat/frontend")
-	if !s.hasRecord(front) {
+	front := s.Path("worktrees/feat/frontend")
+	if !s.HasRecord(front) {
 		t.Fatalf("the winner's record is gone: %v", s.listAll())
 	}
 	count := 0
@@ -354,13 +355,13 @@ func TestTwoAddsToOneTaskLeaveOneWorktreeEach(t *testing.T) {
 	if count != 1 {
 		t.Errorf("%d records at %s, want 1", count, front)
 	}
-	if b := s.run(front, "git", "branch", "--show-current"); b != "feat" {
+	if b := s.Run(front, "git", "branch", "--show-current"); b != "feat" {
 		t.Errorf("the worktree is on %q, want feat", b)
 	}
-	if wts := s.run(s.path("src/frontend"), "git", "worktree", "list", "--porcelain"); strings.Count(wts, "worktree ") != 2 {
+	if wts := s.Run(s.Path("src/frontend"), "git", "worktree", "list", "--porcelain"); strings.Count(wts, "worktree ") != 2 {
 		t.Errorf("want the main checkout and one worktree:\n%s", wts)
 	}
-	entries, _ := os.ReadDir(s.path("worktrees/feat"))
+	entries, _ := os.ReadDir(s.Path("worktrees/feat"))
 	var names []string
 	for _, e := range entries {
 		if e.Name() != ".claude" { // the task's settings
@@ -377,9 +378,9 @@ func TestTwoAddsToOneTaskLeaveOneWorktreeEach(t *testing.T) {
 // pin: it passes before and after add returns its errors.
 func TestAFailedWorktreeLeavesNoRecord(t *testing.T) {
 	s := newSandbox(t, "")
-	src := s.repo("backend")
+	src := s.Repo("backend")
 
-	_, stderr, code := s.wispSplit("add from a missing base ref", src, nil, "", "add", "X", "nosuchref", "--no-attach")
+	_, stderr, code := s.WispSplit("add from a missing base ref", src, nil, "", "add", "X", "nosuchref", "--no-attach")
 	if code != 1 {
 		t.Errorf("exit code %d, want 1\n%s", code, stderr)
 	}
@@ -387,7 +388,7 @@ func TestAFailedWorktreeLeavesNoRecord(t *testing.T) {
 	if last := lines[len(lines)-1]; !strings.HasPrefix(last, "wisp: creating the backend worktree: ") {
 		t.Errorf("last line %q, want it to start wisp: creating the backend worktree: ", last)
 	}
-	st, err := sqlite.Open(s.path("state/wisp/wisp.db"))
+	st, err := sqlite.Open(s.Path("state/wisp/wisp.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -401,7 +402,7 @@ func TestAFailedWorktreeLeavesNoRecord(t *testing.T) {
 			t.Errorf("%d %s rows for X, want none", n, table)
 		}
 	}
-	if exists(s.path("worktrees/X")) {
+	if testkit.Exists(s.Path("worktrees/X")) {
 		t.Error("the task folder was left behind")
 	}
 }
@@ -411,7 +412,7 @@ func pauseAdd(step string) string { return "WISP_FAIL_ACTIVITY=add/" + step + "=
 
 // countWhere counts the rows of table whose name is name.
 func (s *sandbox) countWhere(table, name string) string {
-	s.t.Helper()
+	s.T.Helper()
 	return s.query("SELECT count(*) FROM " + table + " WHERE name = '" + name + "'")
 }
 
@@ -421,14 +422,14 @@ func (s *sandbox) countWhere(table, name string) string {
 // isn't deleted with it (ruling 156).
 func TestCtrlCDuringAddUndoesIt(t *testing.T) {
 	s := newSandbox(t, "")
-	src := s.repo("backend")
+	src := s.Repo("backend")
 	w := s.startIn(src, []string{pauseAdd("windows")}, "add", "X", "--no-attach")
 	pause := s.waitForPause()
-	if !s.hasSession("X") {
+	if !s.HasSession("X") {
 		t.Fatal("paused after windows, but X's session isn't running")
 	}
-	s.write("src/backend/.git/info/exclude", "node_modules/\n")
-	s.write("worktrees/X/backend/node_modules/dep.js", "mine\n")
+	s.Write("src/backend/.git/info/exclude", "node_modules/\n")
+	s.Write("worktrees/X/backend/node_modules/dep.js", "mine\n")
 	w.signal(os.Interrupt)
 	w.waitForLine("wisp: cancelling: finishing windows, then undoing")
 	os.Remove(pause)
@@ -436,10 +437,10 @@ func TestCtrlCDuringAddUndoesIt(t *testing.T) {
 	if code != 1 || !strings.HasSuffix(out, "wisp: cancelled: add of X undone\n") {
 		t.Errorf("exit %d, want 1 ending with the cancelled line:\n%s", code, out)
 	}
-	if exists(s.path("worktrees/X/backend")) {
+	if testkit.Exists(s.Path("worktrees/X/backend")) {
 		t.Error("the worktree is still there")
 	}
-	if b := s.run(src, "git", "branch", "--list", "X"); b != "" {
+	if b := s.Run(src, "git", "branch", "--list", "X"); b != "" {
 		t.Errorf("branch X is still there: %q", b)
 	}
 	for _, table := range []string{"task", "worktree"} {
@@ -450,16 +451,16 @@ func TestCtrlCDuringAddUndoesIt(t *testing.T) {
 	if n := s.query("SELECT count(*) FROM session WHERE tmux_name = 'X'"); n != "0" {
 		t.Errorf("%s session rows for X, want none", n)
 	}
-	if exists(s.path("worktrees/X")) {
+	if testkit.Exists(s.Path("worktrees/X")) {
 		t.Error("the task folder is still there")
 	}
-	if s.hasSession("X") {
+	if s.HasSession("X") {
 		t.Error("X's session is still running")
 	}
 	if got := s.query("SELECT state FROM workflow_run"); got != "cancelled" {
 		t.Errorf("the run is %q, want cancelled", got)
 	}
-	if kept, _ := filepath.Glob(s.path("worktrees/.trash/backend-X-*/node_modules/dep.js")); len(kept) != 1 {
+	if kept, _ := filepath.Glob(s.Path("worktrees/.trash/backend-X-*/node_modules/dep.js")); len(kept) != 1 {
 		t.Errorf("the trash holds %q of the ignored file, want it once", kept)
 	}
 }
@@ -469,29 +470,29 @@ func TestCtrlCDuringAddUndoesIt(t *testing.T) {
 // the run does. The next add then finds the task as that run left it.
 func TestAnAddCutShortIsFinishedByTheNextWispd(t *testing.T) {
 	s := newSandbox(t, "")
-	src := s.repo("backend")
-	s.repo("frontend")
-	s.startWispd()
-	old := s.wispd
+	src := s.Repo("backend")
+	s.Repo("frontend")
+	s.StartWispd()
+	old := s.Wispd
 	w := s.startIn(src, []string{"WISP_FAIL_ACTIVITY=add/checkout:backend=die"}, "add", "X", "--no-attach")
-	if code := old.exitCode(t); code != -1 {
+	if code := old.ExitCode(t); code != -1 {
 		t.Fatalf("wispd exited %d, want -1: killed at X's checkout", code)
 	}
 	if got := s.query("SELECT state FROM workflow_run"); got != "running" {
 		t.Fatalf("the add is %q, want running: cut short", got)
 	}
 	id := s.query("SELECT display_id FROM workflow_run")
-	s.restartWispd() // what launchd does
+	s.RestartWispd() // what launchd does
 	if out, code := w.wait(); code != 0 {
 		t.Fatalf("wisp add exited %d once the next wispd finished its run:\n%s", code, out)
 	}
 	// wispd, not the next command, finishes it now (F3): its log says so,
 	// and no command says it finished one cut short.
-	if want := "wispd: resuming " + id + " (add of X)"; !strings.Contains(s.wispd.stderr.String(), want) {
-		t.Errorf("wispd's log doesn't say %q:\n%s", want, s.wispd.stderr.String())
+	if want := "wispd: resuming " + id + " (add of X)"; !strings.Contains(s.Wispd.Log(), want) {
+		t.Errorf("wispd's log doesn't say %q:\n%s", want, s.Wispd.Log())
 	}
 
-	_, stderr, code := s.wispSplit("the next add", s.home, nil, "", "add", "X", "--repos", "frontend", "--no-attach")
+	_, stderr, code := s.WispSplit("the next add", s.Home, nil, "", "add", "X", "--repos", "frontend", "--no-attach")
 	if code != 0 {
 		t.Fatalf("the next add exited %d:\n%s", code, stderr)
 	}
@@ -499,11 +500,11 @@ func TestAnAddCutShortIsFinishedByTheNextWispd(t *testing.T) {
 		t.Errorf("the next add says it finished one cut short:\n%s", stderr)
 	}
 	for _, repo := range []string{"backend", "frontend"} {
-		if !s.hasRecord(s.path("worktrees/X/" + repo)) {
+		if !s.HasRecord(s.Path("worktrees/X/" + repo)) {
 			t.Errorf("no record for X's %s: %v", repo, s.listAll())
 		}
 	}
-	if !s.hasSession("X") {
+	if !s.HasSession("X") {
 		t.Error("X's session isn't running")
 	}
 	windows := s.windowsOf("X")
@@ -519,7 +520,7 @@ func TestAnAddCutShortIsFinishedByTheNextWispd(t *testing.T) {
 // as one cut short would leave it: n numbers its fixed id, and owner is
 // its owner (zero for none). It returns the run's display id.
 func (s *sandbox) addRunOn(n int, name, state string, owner run.Owner) string {
-	s.t.Helper()
+	s.T.Helper()
 	id := fmt.Sprintf("qid::run:01937000-0000-7000-8000-0000000000c%d", n)
 	reason, parkedSeq := any(nil), any(nil)
 	if state == "parked" {
@@ -530,24 +531,24 @@ func (s *sandbox) addRunOn(n int, name, state string, owner run.Owner) string {
 		pid, started = owner.PID, owner.Started
 	}
 	at := sqlite.Stamp(time.Date(2026, 11, 2, 10, 0, 0, 0, time.UTC))
-	s.sql(`INSERT INTO workflow_run (id, display_id, workflow, version, task_id, task, caller, state, reason, parked_seq,
+	s.SQL(`INSERT INTO workflow_run (id, display_id, workflow, version, task_id, task, caller, state, reason, parked_seq,
 			owner_pid, owner_started, epoch, started_at, updated_at)
 		VALUES (?, ?, 'add', 1, (SELECT id FROM task WHERE name = ?), ?, '{"kind":"user"}', ?, ?, ?, ?, ?, 1, ?, ?)`,
 		id, qid.Qid(id).DisplayID(), name, name, state, reason, parkedSeq, pid, started, at, at)
 	for i, step := range []string{"records", "windows"} {
-		s.sql(`INSERT INTO workflow_activity (run_id, seq, name, kind, state, attempts) VALUES (?, ?, ?, 'local', ?, ?)`,
+		s.SQL(`INSERT INTO workflow_activity (run_id, seq, name, kind, state, attempts) VALUES (?, ?, ?, 'local', ?, ?)`,
 			id, i+1, step, map[int]string{0: "done", 1: "pending"}[i], 1-i)
 	}
-	s.sql(`INSERT INTO workflow_lock (key, run_id) VALUES ((SELECT id FROM task WHERE name = ?), ?)`, name, id)
+	s.SQL(`INSERT INTO workflow_lock (key, run_id) VALUES ((SELECT id FROM task WHERE name = ?), ?)`, name, id)
 	return qid.Qid(id).DisplayID()
 }
 
 // taskWithRun makes the task name with a worktree of backend, and gives it
 // an add run in state, owned by owner; it gives the run's display id.
 func (s *sandbox) taskWithRun(n int, name, state string, owner run.Owner) string {
-	s.t.Helper()
-	if out, err := s.wisp(s.path("src/backend"), "add", name, "--no-attach"); err != nil {
-		s.t.Fatalf("wisp add %s: %v\n%s", name, err, out)
+	s.T.Helper()
+	if out, err := s.Wisp(s.Path("src/backend"), "add", name, "--no-attach"); err != nil {
+		s.T.Fatalf("wisp add %s: %v\n%s", name, err, out)
 	}
 	return s.addRunOn(n, name, state, owner)
 }
@@ -556,14 +557,14 @@ func (s *sandbox) taskWithRun(n int, name, state string, owner run.Owner) string
 // (Decision 14): the add says so and changes nothing.
 func TestAddToATaskWithAParkedRunSaysSo(t *testing.T) {
 	s := newSandbox(t, "")
-	s.repo("backend")
-	s.repo("frontend")
+	s.Repo("backend")
+	s.Repo("frontend")
 	id := s.taskWithRun(1, "K", "parked", run.Owner{})
-	_, stderr, code := s.wispSplit("add to K", s.home, nil, "", "add", "K", "--repos", "frontend", "--no-attach")
+	_, stderr, code := s.WispSplit("add to K", s.Home, nil, "", "add", "K", "--repos", "frontend", "--no-attach")
 	if want := "wisp: K has a parked add run: wisp workflow show " + id + "\n"; code != 1 || stderr != want {
 		t.Errorf("exit %d, said:\n%s\nwant exit 1 saying %q", code, stderr, want)
 	}
-	if s.hasRecord(s.path("worktrees/K/frontend")) || exists(s.path("worktrees/K/frontend")) {
+	if s.HasRecord(s.Path("worktrees/K/frontend")) || testkit.Exists(s.Path("worktrees/K/frontend")) {
 		t.Error("the add went on: K has a frontend")
 	}
 	if n := s.query("SELECT count(*) FROM workflow_run"); n != "2" {
@@ -579,9 +580,9 @@ func TestAddToATaskWithAParkedRunSaysSo(t *testing.T) {
 // tries a few names until a loser fails at records.
 func TestTwoAddsOfOneNewNameDontUndoEachOther(t *testing.T) {
 	s := newSandbox(t, "")
-	src := s.repo("backend")
+	src := s.Repo("backend")
 	// The database is made first: two wisps making it at once is another race.
-	if out, err := s.wisp(s.home, "list"); err != nil {
+	if out, err := s.Wisp(s.Home, "list"); err != nil {
 		t.Fatalf("wisp list: %v\n%s", err, out)
 	}
 	atRecords := false
@@ -597,7 +598,7 @@ func TestTwoAddsOfOneNewNameDontUndoEachOther(t *testing.T) {
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
-				_, stderr, code := s.wispSplit("add "+name, src, nil, "", "add", name, "--no-attach")
+				_, stderr, code := s.WispSplit("add "+name, src, nil, "", "add", name, "--no-attach")
 				results[i] = result{stderr, code}
 			}()
 		}
@@ -611,17 +612,17 @@ func TestTwoAddsOfOneNewNameDontUndoEachOther(t *testing.T) {
 		if len(lost) > 1 {
 			t.Fatalf("%s: both adds failed: %+v", name, results)
 		}
-		wt := s.path("worktrees/" + name + "/backend")
-		if !s.hasRecord(wt) {
+		wt := s.Path("worktrees/" + name + "/backend")
+		if !s.HasRecord(wt) {
 			t.Fatalf("%s: the winner's record is gone: %v", name, s.listAll())
 		}
-		if b := s.run(wt, "git", "branch", "--show-current"); b != name {
+		if b := s.Run(wt, "git", "branch", "--show-current"); b != name {
 			t.Errorf("%s: the winner's worktree is on %q", name, b)
 		}
 		if n := s.countWhere("task", name); n != "1" {
 			t.Errorf("%s: %s tasks, want 1", name, n)
 		}
-		if !s.hasSession(name) {
+		if !s.HasSession(name) {
 			t.Errorf("%s: the winner's session isn't running", name)
 		}
 		// A local activity that failed stays pending, with its error.
@@ -655,13 +656,13 @@ func TestTwoAddsOfOneNewNameDontUndoEachOther(t *testing.T) {
 // purges here.
 func TestAnAddFinishesThePurgeARemoveLeft(t *testing.T) {
 	s := newSandbox(t, "")
-	src := s.repo("backend")
-	s.write("worktrees/.trash/backend-old-20260101-000000/left.txt", "x")
-	if out, err := s.wisp(src, "add", "X", "--no-attach"); err != nil {
+	src := s.Repo("backend")
+	s.Write("worktrees/.trash/backend-old-20260101-000000/left.txt", "x")
+	if out, err := s.Wisp(src, "add", "X", "--no-attach"); err != nil {
 		t.Fatalf("wisp add: %v\n%s", err, out)
 	}
-	s.waitFor("the purge to empty the trash", func() bool { return !exists(s.path("worktrees/.trash/backend-old-20260101-000000")) })
-	if !exists(s.path("state/wisp/logs/purge.log")) {
+	s.WaitFor("the purge to empty the trash", func() bool { return !testkit.Exists(s.Path("worktrees/.trash/backend-old-20260101-000000")) })
+	if !testkit.Exists(s.Path("state/wisp/logs/purge.log")) {
 		t.Error("no purge.log: the purge wasn't wisp _purge")
 	}
 }

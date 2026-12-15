@@ -42,20 +42,20 @@ type before16 struct {
 func newBefore16(t *testing.T, config string, running bool, at15 func(*before16) []string) *before16 {
 	t.Helper()
 	s := newSandbox(t, config)
-	s.noClaude()
-	b := &before16{sandbox: s, db: s.path("state/wisp/wisp.db")}
-	folder := s.path("worktrees/feat")
+	s.NoClaude()
+	b := &before16{sandbox: s, db: s.Path("state/wisp/wisp.db")}
+	folder := s.Path("worktrees/feat")
 	path := filepath.Join(folder, "backend")
 	if err := os.MkdirAll(path, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	tmuxPane, window := "%90", "@90"
 	if running {
-		s.tmux("new-session", "-d", "-s", "feat", "-n", "backend:terminal", "-c", path)
-		b.tmuxPane = s.tmux("display-message", "-p", "-t", "=feat:", "#{pane_id}")
-		tmuxPane, window = b.tmuxPane, s.tmux("display-message", "-p", "-t", "=feat:", "#{window_id}")
-		s.tmux("set-option", "-t", "=feat:", "@ws_session", "k7wq2m3x")
-		s.tmux("set-option", "-p", "-t", b.tmuxPane, "@ws_pane", "77777777")
+		s.Tmux("new-session", "-d", "-s", "feat", "-n", "backend:terminal", "-c", path)
+		b.tmuxPane = s.Tmux("display-message", "-p", "-t", "=feat:", "#{pane_id}")
+		tmuxPane, window = b.tmuxPane, s.Tmux("display-message", "-p", "-t", "=feat:", "#{window_id}")
+		s.Tmux("set-option", "-t", "=feat:", "@ws_session", "k7wq2m3x")
+		s.Tmux("set-option", "-p", "-t", b.tmuxPane, "@ws_pane", "77777777")
 	}
 
 	fixture, err := filepath.Abs("testdata/wisp-at-15.sql")
@@ -65,7 +65,7 @@ func newBefore16(t *testing.T, config string, running bool, at15 func(*before16)
 	if err := os.MkdirAll(filepath.Dir(b.db), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	s.run(s.home, "sqlite3", b.db, ".read "+fixture)
+	s.Run(s.Home, "sqlite3", b.db, ".read "+fixture)
 	rows := []string{
 		`INSERT INTO task (id, name, folder, created_at) VALUES ('k7wq2m3x', 'feat', '` + folder + `', '2026-11-01T09:00:00.000000000Z')`,
 		`INSERT INTO worktree (id, repo, repo_name, name, path, created_at)
@@ -81,7 +81,7 @@ func newBefore16(t *testing.T, config string, running bool, at15 func(*before16)
 		rows = append(rows, at15(b)...)
 	}
 	for _, q := range rows {
-		s.run(s.home, "sqlite3", b.db, q)
+		s.Run(s.Home, "sqlite3", b.db, q)
 	}
 
 	st, err := sqlite.Open(b.db) // migration 16
@@ -100,22 +100,22 @@ func newBefore16(t *testing.T, config string, running bool, at15 func(*before16)
 
 // read reads one value from the sandbox's database.
 func (b *before16) read(query string) string {
-	b.t.Helper()
-	return b.run(b.home, "sqlite3", b.db, query)
+	b.T.Helper()
+	return b.Run(b.Home, "sqlite3", b.db, query)
 }
 
 // tags reads the session's and the pane's tags as tmux has them.
 func (b *before16) tags() (string, string) {
-	b.t.Helper()
-	return b.tmux("show-options", "-qv", "-t", "=feat:", "@ws_session"),
-		b.tmux("show-options", "-pqv", "-t", b.tmuxPane, "@ws_pane")
+	b.T.Helper()
+	return b.Tmux("show-options", "-qv", "-t", "=feat:", "@ws_session"),
+		b.Tmux("show-options", "-pqv", "-t", b.tmuxPane, "@ws_pane")
 }
 
 // A session and pane tagged before migration 16 hold display ids: they
 // resolve to their rows' qids, and tmux keeps the tags as they are.
 func TestResolveTagsReadsTagsFromBefore16(t *testing.T) {
 	b := newBefore16(t, "", true, nil)
-	t.Setenv("WISP_TMUX_SOCKET", b.sock)
+	t.Setenv("WISP_TMUX_SOCKET", b.Sock)
 	st, err := sqlite.Open(b.db)
 	if err != nil {
 		t.Fatal(err)
@@ -139,9 +139,9 @@ func TestResolveTagsReadsTagsFromBefore16(t *testing.T) {
 // new pane qid for it. A session tag that names no task is no session's.
 func TestResolveTagsReplacesAPaneTagThatNamesNoRow(t *testing.T) {
 	b := newBefore16(t, "", true, nil)
-	t.Setenv("WISP_TMUX_SOCKET", b.sock)
-	b.tmux("set-option", "-t", "=feat:", "@ws_session", "zzzzzzzz")
-	b.tmux("set-option", "-p", "-t", b.tmuxPane, "@ws_pane", "zzzzzzzz")
+	t.Setenv("WISP_TMUX_SOCKET", b.Sock)
+	b.Tmux("set-option", "-t", "=feat:", "@ws_session", "zzzzzzzz")
+	b.Tmux("set-option", "-p", "-t", b.tmuxPane, "@ws_pane", "zzzzzzzz")
 	st, err := sqlite.Open(b.db)
 	if err != nil {
 		t.Fatal(err)

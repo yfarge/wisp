@@ -193,21 +193,21 @@ func TestSkillIsOursOnlyByClosedFrontmatter(t *testing.T) {
 // were already up to date.
 func TestInstallHooksSaysWhenItUpdatesTheSkill(t *testing.T) {
 	s := newSandbox(t, "")
-	config := s.path("claude")
+	config := s.Path("claude")
 	env := []string{"CLAUDE_CONFIG_DIR=" + config}
-	out, err := s.wispWith(env, s.home, "install-hooks")
+	out, err := s.WispWith(env, s.Home, "install-hooks")
 	if err != nil || !strings.Contains(out, "installed the skill") {
 		t.Fatalf("first install: %v\n%s", err, out)
 	}
-	if out, _ := s.wispWith(env, s.home, "install-hooks"); strings.Contains(out, "skill") {
+	if out, _ := s.WispWith(env, s.Home, "install-hooks"); strings.Contains(out, "skill") {
 		t.Errorf("nothing changed, yet it said:\n%s", out)
 	}
-	s.write("claude/skills/wisp/SKILL.md", "---\nname: wisp\nmanaged-by: wisp\n---\nold\n")
-	out, err = s.wispWith(env, s.home, "install-hooks")
+	s.Write("claude/skills/wisp/SKILL.md", "---\nname: wisp\nmanaged-by: wisp\n---\nold\n")
+	out, err = s.WispWith(env, s.Home, "install-hooks")
 	if err != nil || !strings.Contains(out, "already up to date") || !strings.Contains(out, "updated the skill") {
 		t.Errorf("an old skill with current settings: %v\n%s", err, out)
 	}
-	out, err = s.wispWith(env, s.home, "install-hooks", "--remove")
+	out, err = s.WispWith(env, s.Home, "install-hooks", "--remove")
 	if err != nil || !strings.Contains(out, "removed the skill") {
 		t.Errorf("--remove: %v\n%s", err, out)
 	}
@@ -218,17 +218,17 @@ func TestInstallHooksSaysWhenItUpdatesTheSkill(t *testing.T) {
 // covers every task folder inside it.
 func TestInstallHooksTrustsTheTasksFolder(t *testing.T) {
 	s := newSandbox(t, "")
-	config := s.path("claude")
+	config := s.Path("claude")
 	env := []string{"CLAUDE_CONFIG_DIR=" + config}
-	tasks := filepath.Join(s.home, "worktrees")
-	s.write("claude/.claude.json", `{
+	tasks := filepath.Join(s.Home, "worktrees")
+	s.Write("claude/.claude.json", `{
   "numStartups": 12,
   "projects": {
     "/elsewhere": {"hasTrustDialogAccepted": true, "allowedTools": ["Read"]},
     "`+tasks+`": {"lastCost": 1.5, "hasTrustDialogAccepted": false}
   }
 }`)
-	out, err := s.wispWith(env, s.home, "install-hooks")
+	out, err := s.WispWith(env, s.Home, "install-hooks")
 	if err != nil || !strings.Contains(out, "trusts "+tasks) {
 		t.Fatalf("install-hooks: %v\n%s", err, out)
 	}
@@ -255,7 +255,7 @@ func TestInstallHooksTrustsTheTasksFolder(t *testing.T) {
 		compact(got.Projects["/elsewhere"]["allowedTools"]) != `["Read"]` {
 		t.Errorf("other settings were lost:\n%s", raw)
 	}
-	if out, _ := s.wispWith(env, s.home, "install-hooks"); strings.Contains(out, "trusts") {
+	if out, _ := s.WispWith(env, s.Home, "install-hooks"); strings.Contains(out, "trusts") {
 		t.Errorf("already trusted, yet it said:\n%s", out)
 	}
 }

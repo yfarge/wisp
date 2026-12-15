@@ -50,6 +50,7 @@ graph TD
   command --> pick
   command --> skill
   command --> taskhook
+  command --> testkit
   command --> wire
   common/*
   config --> domain-agent
@@ -119,6 +120,12 @@ graph TD
   domain-worktree --> domain-platform-events
   domain-worktree --> domain-platform-policy
   domain-worktree --> domain-repo
+  e2e --> client
+  e2e --> common/*
+  e2e --> domain-*
+  e2e --> gateway/*
+  e2e --> testkit
+  e2e --> wire
   gateway/* --> common/*
   log
   main --> apps/cli
@@ -130,6 +137,10 @@ graph TD
   pick --> domain-status
   skill
   taskhook
+  testkit --> client
+  testkit --> common/*
+  testkit --> gateway/*
+  testkit --> wire
   tools/deplint
   wire --> common/*
   end

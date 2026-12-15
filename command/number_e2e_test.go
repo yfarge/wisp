@@ -17,33 +17,33 @@ func TestEveryFlowPassesOnTheTasksNumber(t *testing.T) {
 		"teardown = [\"echo teardown $WISP_NUMBER >> $HOME/numbers\"]\n"+
 		"[hooks]\nafter-worktree-rename = [\"echo rename $WISP_NUMBER >> $HOME/numbers\"]\n"+
 		"[[windows]]\nname = \"terminal\"\ncommand = \"\"\n")
-	s.repo("backend")
+	s.Repo("backend")
 	numbers := func() string {
-		b, _ := os.ReadFile(s.path("numbers")) // none before the first script runs
+		b, _ := os.ReadFile(s.Path("numbers")) // none before the first script runs
 		return strings.TrimSpace(string(b))
 	}
 	sessionNumber := func(when string) {
 		t.Helper()
-		if got, _ := s.try(s.home, "tmux", "-L", s.sock, "show-environment", "-t", "=feat", "WISP_NUMBER"); got != "WISP_NUMBER=1" {
+		if got, _ := s.Try(s.Home, "tmux", "-L", s.Sock, "show-environment", "-t", "=feat", "WISP_NUMBER"); got != "WISP_NUMBER=1" {
 			t.Errorf("after %s, the session's environment has %q, want WISP_NUMBER=1", when, got)
 		}
 	}
 
-	if out, err := s.wisp(s.path("src/backend"), "add", "feat", "--no-attach"); err != nil {
+	if out, err := s.Wisp(s.Path("src/backend"), "add", "feat", "--no-attach"); err != nil {
 		t.Fatalf("wisp add: %v\n%s", err, out)
 	}
 	// The setup window's process runs the setup.
-	s.waitFor("add's setup to fail", func() bool { return s.failedSetups("feat", "backend") > 0 })
+	s.WaitFor("add's setup to fail", func() bool { return s.failedSetups("feat", "backend") > 0 })
 	if got := numbers(); got != "setup 1" {
 		t.Errorf("add's setup saw %q, want setup 1", got)
 	}
 	sessionNumber("wisp add")
 
-	s.tmux("kill-session", "-t", "=feat")
-	if out, err := s.wisp(s.home, "resume", "feat", "--no-attach"); err != nil {
+	s.Tmux("kill-session", "-t", "=feat")
+	if out, err := s.Wisp(s.Home, "resume", "feat", "--no-attach"); err != nil {
 		t.Fatalf("wisp resume: %v\n%s", err, out)
 	}
-	if out, err := s.wisp(s.home, "setup", "--wait", "feat/backend"); err != nil {
+	if out, err := s.Wisp(s.Home, "setup", "--wait", "feat/backend"); err != nil {
 		t.Fatalf("wisp setup --wait: %v\n%s", err, out)
 	}
 	if got := numbers(); got != "setup 1\nsetup 1" {
@@ -54,9 +54,9 @@ func TestEveryFlowPassesOnTheTasksNumber(t *testing.T) {
 	// The task's block moves off the range real tasks hold, so the
 	// remove's lsof never looks at theirs; rename and remove read the new
 	// number.
-	s.sql(`UPDATE port_block SET number = 4401 WHERE task_id = (SELECT id FROM task WHERE name = 'feat')`)
+	s.SQL(`UPDATE port_block SET number = 4401 WHERE task_id = (SELECT id FROM task WHERE name = 'feat')`)
 	for _, args := range [][]string{{"archive", "feat"}, {"rename", "feat", "feat2"}, {"remove", "--force", "feat2"}} {
-		if out, err := s.wisp(s.home, args...); err != nil {
+		if out, err := s.Wisp(s.Home, args...); err != nil {
 			t.Fatalf("wisp %v: %v\n%s", args, err, out)
 		}
 	}
@@ -67,7 +67,7 @@ func TestEveryFlowPassesOnTheTasksNumber(t *testing.T) {
 
 // failedSetups counts a worktree's setup runs that exited other than 0.
 func (s *sandbox) failedSetups(taskName, repo string) int {
-	s.t.Helper()
+	s.T.Helper()
 	st := s.store()
 	defer st.Close()
 	var n int
@@ -76,7 +76,7 @@ func (s *sandbox) failedSetups(taskName, repo string) int {
 		WHERE w.repo_name = ? AND m.task_id = (SELECT id FROM task WHERE name = ?))`,
 		repo, taskName).Scan(&n)
 	if err != nil {
-		s.t.Fatal(err)
+		s.T.Fatal(err)
 	}
 	return n
 }

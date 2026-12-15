@@ -22,6 +22,7 @@ import (
 	"wisp/lib/domain-task/task"
 	"wisp/lib/gateway/process"
 	"wisp/lib/gateway/sqlite"
+	"wisp/lib/testkit"
 )
 
 // migrateFixture is a database and config with an old root and a tasks
@@ -206,12 +207,12 @@ func TestMigrateMovesAStoppedTasksSnapshotUnderItsNewName(t *testing.T) {
 // migrate says to run it again and exits 1, with nothing more.
 func TestMigrateWithAFailedStepFailsQuietly(t *testing.T) {
 	s := migrateSandbox(t, "")
-	s.repo("backend")
+	s.Repo("backend")
 	old := s.oldLone("backend", "feat")
 	s.oldSession("backend/feat", old)
-	os.RemoveAll(s.path("src/backend/.git/worktrees/feat")) // git can't follow the move: the step fails
+	os.RemoveAll(s.Path("src/backend/.git/worktrees/feat")) // git can't follow the move: the step fails
 
-	stdout, stderr, code := s.wispSplit("migrate --yes", s.home, nil, "", "migrate", "--yes")
+	stdout, stderr, code := s.WispSplit("migrate --yes", s.Home, nil, "", "migrate", "--yes")
 
 	if code != 1 {
 		t.Errorf("exit %d, want 1\nstdout:\n%s\nstderr:\n%s", code, stdout, stderr)
@@ -222,7 +223,7 @@ func TestMigrateWithAFailedStepFailsQuietly(t *testing.T) {
 		lines[1] != "wisp: run wisp migrate again to finish what failed" {
 		t.Errorf("stderr:\n%s\nwant the step's failure, then only: wisp: run wisp migrate again to finish what failed", stderr)
 	}
-	if !exists(old) || !s.hasRecord(old) {
+	if !testkit.Exists(old) || !s.HasRecord(old) {
 		t.Error("the worktree or its record moved")
 	}
 }

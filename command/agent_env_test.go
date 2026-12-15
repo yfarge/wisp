@@ -1,16 +1,14 @@
 package command
 
-import "testing"
+import (
+	"testing"
 
-// agentEnv is what makes a wisp an agent's in these tests: AI_AGENT, as
-// Claude Code sets it in the commands it runs. CLAUDECODE alone is no
-// agent (caller.Decide), and a test's own processes have no harness
-// between them and a pane.
-const agentEnv = "AI_AGENT=claude-code"
+	"wisp/lib/testkit"
+)
 
-// asAgent is env with agentEnv added, for a wisp run as an agent's.
+// asAgent is env with testkit.AgentEnv added, for a wisp run as an agent's.
 func asAgent(env []string) []string {
-	return append(append([]string{}, env...), agentEnv)
+	return append(append([]string{}, env...), testkit.AgentEnv)
 }
 
 // actAsAgent makes this test process an agent's for the rest of the test.

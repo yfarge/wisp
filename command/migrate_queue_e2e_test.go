@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"wisp/lib/testkit"
 )
 
 // heldGit is a git first on a PATH of the test's own (env), for the
@@ -22,13 +24,13 @@ type heldGit struct {
 // heldGit makes a heldGit, holding git commands whose arguments contain
 // what, with hold made: they wait from the start.
 func (s *sandbox) heldGit(what string) heldGit {
-	s.t.Helper()
+	s.T.Helper()
 	real, err := exec.LookPath("git")
 	if err != nil {
-		s.t.Fatal(err)
+		s.T.Fatal(err)
 	}
-	dir := s.path("heldbin")
-	h := heldGit{hold: s.path("git.hold"), held: s.path("git.held")}
+	dir := s.Path("heldbin")
+	h := heldGit{hold: s.Path("git.hold"), held: s.Path("git.held")}
 	script := "#!/bin/sh\n" +
 		"case \"$*\" in *'" + what + "'*)\n" +
 		"  if [ -e '" + h.hold + "' ]; then\n" +
@@ -37,24 +39,24 @@ func (s *sandbox) heldGit(what string) heldGit {
 		"  fi;;\n" +
 		"esac\n" +
 		"exec '" + real + "' \"$@\"\n"
-	s.write("heldbin/git", script)
+	s.Write("heldbin/git", script)
 	if err := os.Chmod(filepath.Join(dir, "git"), 0o755); err != nil {
-		s.t.Fatal(err)
+		s.T.Fatal(err)
 	}
-	s.write("git.hold", "")
-	for _, kv := range s.env {
+	s.Write("git.hold", "")
+	for _, kv := range s.Env {
 		if path, ok := strings.CutPrefix(kv, "PATH="); ok {
 			h.env = "PATH=" + dir + string(os.PathListSeparator) + path
 		}
 	}
-	s.t.Cleanup(func() { os.Remove(h.hold) })
+	s.T.Cleanup(func() { os.Remove(h.hold) })
 	return h
 }
 
 // waitForHeld waits until a git it holds waits.
 func (s *sandbox) waitForHeld(h heldGit) {
-	s.t.Helper()
-	s.waitFor("a git to wait", func() bool { b, _ := os.ReadFile(h.held); return len(b) > 0 })
+	s.T.Helper()
+	s.WaitFor("a git to wait", func() bool { b, _ := os.ReadFile(h.held); return len(b) > 0 })
 }
 
 // Decision 40: two wisp migrate --yes at once queue in wispd. The one
@@ -63,7 +65,7 @@ func (s *sandbox) waitForHeld(h heldGit) {
 // and each task moves once.
 func TestTwoMigrateYesQueueInWispd(t *testing.T) {
 	s := migrateSandbox(t, "")
-	s.repo("backend")
+	s.Repo("backend")
 	feat := s.oldLone("backend", "feat")
 	other := s.oldLone("backend", "other")
 
@@ -81,7 +83,7 @@ func TestTwoMigrateYesQueueInWispd(t *testing.T) {
 			return false
 		}
 	}
-	s.waitFor("both migrates to exit", func() bool { s.removePauses(); return done(w1) && done(w2) })
+	s.WaitFor("both migrates to exit", func() bool { s.removePauses(); return done(w1) && done(w2) })
 
 	for i, w := range []*runningWisp{w1, w2} {
 		out, code := w.wait()
@@ -96,8 +98,8 @@ func TestTwoMigrateYesQueueInWispd(t *testing.T) {
 	if got := s.query("SELECT group_concat(task || ' ' || state, ', ') FROM (SELECT * FROM workflow_run WHERE workflow = 'migrate' ORDER BY task)"); got != "backend/feat completed, backend/other completed" {
 		t.Errorf("the migrate runs are %q, want one for each task, completed", got)
 	}
-	for old, wt := range map[string]string{feat: s.path("worktrees/feat/backend"), other: s.path("worktrees/other/backend")} {
-		if exists(old) || !s.hasRecord(wt) {
+	for old, wt := range map[string]string{feat: s.Path("worktrees/feat/backend"), other: s.Path("worktrees/other/backend")} {
+		if testkit.Exists(old) || !s.HasRecord(wt) {
 			t.Errorf("%s wasn't moved to %s", old, wt)
 		}
 	}
@@ -108,15 +110,15 @@ func TestTwoMigrateYesQueueInWispd(t *testing.T) {
 // rest: it neither fails nor cancels the task.
 func TestAMigrateDuringWispdsStartFollowsTheRunItResumes(t *testing.T) {
 	s := migrateSandbox(t, "")
-	s.repo("backend")
+	s.Repo("backend")
 	feat := s.oldLone("backend", "feat")
 	other := s.oldLone("backend", "other")
 	git := s.heldGit("worktree repair")
 	os.Remove(git.hold)
 	s.killMigrateWith([]string{git.env}, "move")
 	// The run's stored PATH has the held git: its repair waits.
-	s.write("git.hold", "")
-	s.restartWispd()
+	s.Write("git.hold", "")
+	s.RestartWispd()
 	s.waitForHeld(git)
 
 	w := s.start(nil, "migrate", "--yes")
@@ -134,8 +136,8 @@ func TestAMigrateDuringWispdsStartFollowsTheRunItResumes(t *testing.T) {
 	if got := s.query("SELECT group_concat(task || ' ' || state, ', ') FROM (SELECT * FROM workflow_run WHERE workflow = 'migrate' ORDER BY task)"); got != "backend/feat completed, backend/other completed" {
 		t.Errorf("the migrate runs are %q, want one for each task, completed", got)
 	}
-	for old, wt := range map[string]string{feat: s.path("worktrees/feat/backend"), other: s.path("worktrees/other/backend")} {
-		if exists(old) || !s.hasRecord(wt) {
+	for old, wt := range map[string]string{feat: s.Path("worktrees/feat/backend"), other: s.Path("worktrees/other/backend")} {
+		if testkit.Exists(old) || !s.HasRecord(wt) {
 			t.Errorf("%s wasn't moved to %s:\n%s", old, wt, out)
 		}
 	}
@@ -150,7 +152,7 @@ func TestACtrlCDuringATasksChecksCancelsItsRun(t *testing.T) {
 	for _, converted := range []bool{false, true} {
 		t.Run(map[bool]string{false: "fresh", true: "converted"}[converted], func(t *testing.T) {
 			s := migrateSandbox(t, "")
-			s.repo("backend")
+			s.Repo("backend")
 			feat := s.oldLone("backend", "feat")
 			if converted {
 				s.at19(`UPDATE task SET migrate_name = 'feat' WHERE name = 'backend/feat'`)
@@ -169,7 +171,7 @@ func TestACtrlCDuringATasksChecksCancelsItsRun(t *testing.T) {
 			if got := s.query("SELECT group_concat(task || ' ' || state) FROM workflow_run WHERE workflow = 'migrate'"); got != "backend/feat cancelled" {
 				t.Errorf("the migrate runs are %q, want feat's alone, cancelled", got)
 			}
-			if !exists(feat) || !s.hasRecord(feat) || exists(s.path("worktrees/feat")) {
+			if !testkit.Exists(feat) || !s.HasRecord(feat) || testkit.Exists(s.Path("worktrees/feat")) {
 				t.Errorf("feat isn't where it was:\n%s", out)
 			}
 		})

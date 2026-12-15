@@ -10,18 +10,18 @@ import (
 // and opens no store, has nothing left to import.
 func TestTheOldRecordsAreImportedAsWispdStarts(t *testing.T) {
 	s := newSandbox(t, "")
-	records := s.path(".config/wisp/workspaces")
-	s.write(".config/wisp/workspaces/a.json", `{"name":"a","repo":"github.com/acme/backend","repo_name":"backend","worktree_path":"`+
-		s.path("old/backend/a")+`","created_at":"2026-07-20T19:39:50Z"}`)
+	records := s.Path(".config/wisp/workspaces")
+	s.Write(".config/wisp/workspaces/a.json", `{"name":"a","repo":"github.com/acme/backend","repo_name":"backend","worktree_path":"`+
+		s.Path("old/backend/a")+`","created_at":"2026-07-20T19:39:50Z"}`)
 
-	out, err := s.wisp(s.home, "import", "--dry-run")
+	out, err := s.Wisp(s.Home, "import", "--dry-run")
 	if want := "wisp: no JSON records in " + records + "; nothing to import"; err != nil || out != want {
 		t.Errorf("wisp import --dry-run: %v\n%s\nwant %q", err, out, want)
 	}
 	if _, err := os.Stat(records + ".bak"); err != nil {
 		t.Errorf("wispd didn't move the records aside: %v", err)
 	}
-	if got := s.run(s.home, "sqlite3", s.path("state/wisp/wisp.db"), "SELECT name FROM task"); got != "backend/a" {
+	if got := s.Run(s.Home, "sqlite3", s.Path("state/wisp/wisp.db"), "SELECT name FROM task"); got != "backend/a" {
 		t.Errorf("tasks = %q, want backend/a", got)
 	}
 }

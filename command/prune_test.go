@@ -95,18 +95,18 @@ func TestAnAnswerThatEndsPruneAsksNoMore(t *testing.T) {
 func pruneSandbox(t *testing.T) *sandbox {
 	t.Helper()
 	s := newSandbox(t, "")
-	src := s.repo("backend")
+	src := s.Repo("backend")
 	// The one commit, which each task's branch starts on, made 60 days ago.
 	at := time.Now().AddDate(0, 0, -60).Format(time.RFC3339)
-	s.run(src, "sh", "-c", "GIT_COMMITTER_DATE="+at+" git commit -q --amend --no-edit --allow-empty --date="+at)
-	s.run(src, "git", "push", "-q", "-f", "origin", "main")
+	s.Run(src, "sh", "-c", "GIT_COMMITTER_DATE="+at+" git commit -q --amend --no-edit --allow-empty --date="+at)
+	s.Run(src, "git", "push", "-q", "-f", "origin", "main")
 	for _, name := range []string{"a-old", "b-gone"} {
-		if out, err := s.wisp(src, "add", name, "--no-attach"); err != nil {
+		if out, err := s.Wisp(src, "add", name, "--no-attach"); err != nil {
 			t.Fatalf("wisp add %s: %v\n%s", name, err, out)
 		}
-		s.tmux("kill-session", "-t", "="+name+":")
+		s.Tmux("kill-session", "-t", "="+name+":")
 	}
-	if err := os.RemoveAll(s.path("worktrees/b-gone/backend")); err != nil {
+	if err := os.RemoveAll(s.Path("worktrees/b-gone/backend")); err != nil {
 		t.Fatal(err)
 	}
 	return s
@@ -119,11 +119,11 @@ const prompts = "a-old/backend (dormant, -): [a]rchive, [r]emove, [s]kip? " +
 
 // wisp prune lists what wispd plans (GET /v1/prune), with what removing
 // each would lose, and never opens the store itself (WISP_FORBID_STORE,
-// as forbidStoreFor runs every wisp prune).
+// as testkit.ForbidStoreFor runs every wisp prune).
 func TestPruneListsWhatWispdPlans(t *testing.T) {
 	s := pruneSandbox(t)
 
-	stdout, stderr, code := s.wispSplit("wisp prune", s.home, nil, "", "prune")
+	stdout, stderr, code := s.WispSplit("wisp prune", s.Home, nil, "", "prune")
 	if code != 0 || stderr != "" {
 		t.Fatalf("exit %d, stderr %q; want 0 and nothing\n%s", code, stderr, stdout)
 	}
@@ -137,7 +137,7 @@ func TestPruneListsWhatWispdPlans(t *testing.T) {
 	}
 
 	// A worktree that's gone is listed at any age.
-	stdout, stderr, code = s.wispSplit("wisp prune --older-than 61", s.home, nil, "", "prune", "--older-than", "61")
+	stdout, stderr, code = s.WispSplit("wisp prune --older-than 61", s.Home, nil, "", "prune", "--older-than", "61")
 	if code != 0 || stderr != "" || strings.Contains(stdout, "a-old") || !strings.Contains(stdout, "b-gone/backend") {
 		t.Errorf("exit %d, stderr %q; want 0, nothing, and only b-gone listed:\n%s", code, stderr, stdout)
 	}
@@ -147,7 +147,7 @@ func TestPruneListsWhatWispdPlans(t *testing.T) {
 func TestPruneWithNothingUntouchedSaysSo(t *testing.T) {
 	s := newSandbox(t, "")
 
-	stdout, stderr, code := s.wispSplit("wisp prune --older-than 8w", s.home, nil, "", "prune", "--older-than", "8w")
+	stdout, stderr, code := s.WispSplit("wisp prune --older-than 8w", s.Home, nil, "", "prune", "--older-than", "8w")
 	if code != 0 || stdout != "wisp: nothing untouched for 56d\n" || stderr != "" {
 		t.Errorf("exit %d, stdout %q, stderr %q; want 0 and nothing untouched", code, stdout, stderr)
 	}
@@ -158,7 +158,7 @@ func TestPruneWithNothingUntouchedSaysSo(t *testing.T) {
 func TestPruneArchivesAndRemovesThroughWispd(t *testing.T) {
 	s := pruneSandbox(t)
 
-	stdout, stderr, code := s.wispSplit("wisp prune --yes", s.home, nil, "a\nr\n", "prune", "--yes")
+	stdout, stderr, code := s.WispSplit("wisp prune --yes", s.Home, nil, "a\nr\n", "prune", "--yes")
 	if code != 0 || stderr != "" || !strings.HasSuffix(stdout, "\n\n"+prompts) {
 		t.Errorf("exit %d, stderr %q; want 0, nothing, and stdout ending with the two questions:\n%s", code, stderr, stdout)
 	}
@@ -176,9 +176,9 @@ func TestPruneArchivesAndRemovesThroughWispd(t *testing.T) {
 // in WISP_TEST_ARGV_LOG's file.
 func TestPruneRunsNoChildWisp(t *testing.T) {
 	s := pruneSandbox(t)
-	argv := s.path("argv.log")
+	argv := s.Path("argv.log")
 
-	stdout, stderr, code := s.wispSplit("wisp prune --yes", s.home, []string{"WISP_TEST_ARGV_LOG=" + argv}, "a\nr\n", "prune", "--yes")
+	stdout, stderr, code := s.WispSplit("wisp prune --yes", s.Home, []string{"WISP_TEST_ARGV_LOG=" + argv}, "a\nr\n", "prune", "--yes")
 	if code != 0 {
 		t.Fatalf("exit %d\n%s%s", code, stdout, stderr)
 	}
@@ -205,11 +205,11 @@ func TestAPruneAnswerThatFailsSaysItsLastLine(t *testing.T) {
 	s := pruneSandbox(t)
 	fail := []string{"WISP_FAIL_ACTIVITY=archive/archive=conflict"}
 
-	stdout, stderr, code := s.wispSplit("wisp prune --yes", s.home, fail, "a\ns\n", "prune", "--yes")
+	stdout, stderr, code := s.WispSplit("wisp prune --yes", s.Home, fail, "a\ns\n", "prune", "--yes")
 	s.archivedWhole("a-old", false)
 
 	// What wisp archive itself says of the same failure.
-	_, alone, _ := s.wispSplit("wisp archive", s.home, fail, "", "archive", "a-old")
+	_, alone, _ := s.WispSplit("wisp archive", s.Home, fail, "", "archive", "a-old")
 	last := strings.TrimPrefix(lastLine(alone), "wisp: ")
 	want := "\n\na-old/backend (dormant, -): [a]rchive, [r]emove, [s]kip? wisp: wisp archive a-old: " + last + "\n" +
 		"b-gone/backend (worktree gone, -): [r]emove, [s]kip? "
@@ -227,7 +227,7 @@ func TestASignalDuringAnAnswerEndsPruneAfterThatRun(t *testing.T) {
 	w := s.startWithInput([]string{pauseArchive("snapshot")}, "a\nr\n", "prune", "--yes")
 	pause := s.waitForPause()
 	w.signal(os.Interrupt)
-	s.waitFor("the archive to be cancelled", func() bool {
+	s.WaitFor("the archive to be cancelled", func() bool {
 		return s.query("SELECT cancel FROM workflow_run WHERE workflow = 'archive'") == "1"
 	})
 	os.Remove(pause)
@@ -249,7 +249,7 @@ func TestASecondCtrlCDuringAnAnswerSaysTheRunGoesOn(t *testing.T) {
 	w := s.startWithInput([]string{pauseArchive("snapshot")}, "a\nr\n", "prune", "--yes")
 	pause := s.waitForPause()
 	w.signal(os.Interrupt)
-	s.waitFor("the archive to be cancelled", func() bool {
+	s.WaitFor("the archive to be cancelled", func() bool {
 		return s.query("SELECT cancel FROM workflow_run WHERE workflow = 'archive'") == "1"
 	})
 	w.signal(os.Interrupt)
@@ -259,7 +259,7 @@ func TestASecondCtrlCDuringAnAnswerSaysTheRunGoesOn(t *testing.T) {
 		t.Errorf("exit %d, want 1, ending %q:\n%s", code, want, out)
 	}
 	os.Remove(pause)
-	s.waitFor("the archive to end", func() bool {
+	s.WaitFor("the archive to end", func() bool {
 		return s.query("SELECT state FROM workflow_run WHERE workflow = 'archive'") == "cancelled"
 	})
 }

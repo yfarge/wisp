@@ -329,3 +329,21 @@ func TestTestImportsAreLintedLikeImports(t *testing.T) {
 		}
 	}
 }
+
+// testkit runs wisp, tmux and git for tests: only test files import it,
+// even where the rules allow it, so it never reaches the binary.
+func TestTestkitIsOnlyImportedByTests(t *testing.T) {
+	root := allow(map[string][]string{"a": {"testkit"}, "testkit": {"-"}})
+	for name, c := range map[string]struct {
+		p    Package
+		want []Violation
+	}{
+		"non-test import": {pkg("wisp/a", "wisp/lib/testkit"), []Violation{{"wisp/a", "wisp/lib/testkit", "testkit is for tests"}}},
+		"in-package test": {Package{ImportPath: "wisp/a", TestImports: []string{"wisp/lib/testkit"}}, nil},
+		"external test":   {Package{ImportPath: "wisp/a", XTestImports: []string{"wisp/lib/testkit"}}, nil},
+	} {
+		if vs := Lint(root, nil, []Package{c.p, pkg("wisp/lib/testkit")}); !slices.Equal(vs, c.want) {
+			t.Errorf("%s: got %+v, want %+v", name, vs, c.want)
+		}
+	}
+}

@@ -6,13 +6,15 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"wisp/lib/testkit"
 )
 
 // copyWisp copies the test build to dst, as a new file: a new inode and
 // mtime, as an install's rename puts in place.
 func copyWisp(t *testing.T, dst string) {
 	t.Helper()
-	src, err := os.Open(builtWisp(t))
+	src, err := os.Open(testkit.Wisp(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -50,29 +52,29 @@ func TestAnUpgradeMidRunFinishesInTheNextWispd(t *testing.T) {
 	}
 	exe := filepath.Join(dir, "wisp")
 	copyWisp(t, exe)
-	s.stopWispd()
-	s.wispd = launchDaemonFrom(t, exe, append(s.daemonEnv(), "WISP_TEST_WATCH_EVERY=100ms"))
-	waitHealthy(t, s.socket())
-	old := s.wispd
+	s.StopWispd()
+	s.Wispd = testkit.LaunchDaemonFrom(t, exe, append(s.DaemonEnv(), "WISP_TEST_WATCH_EVERY=100ms"))
+	testkit.WaitHealthy(t, s.Socket())
+	old := s.Wispd
 
 	w := s.start([]string{pauseRemove("stop")}, "remove", "X")
 	pause := s.waitForPause()
-	kicked := s.launchctl.Kicked() // the command's kick is one after this
+	kicked := s.Launchctl.Kicked() // the command's kick is one after this
 	copyWisp(t, exe)               // the upgrade
 	// The pause goes once the old wispd has seen the upgrade, and waits
 	// for stop to end to release the run.
-	s.waitFor("the old wispd to see the upgrade", func() bool {
-		return strings.Contains(old.stderr.String(), "wispd restarting: wisp's executable "+exe+" changed")
+	s.WaitFor("the old wispd to see the upgrade", func() bool {
+		return strings.Contains(old.Log(), "wispd restarting: wisp's executable "+exe+" changed")
 	})
 	os.Remove(pause)
-	if code := old.exitCode(t); code != 75 {
+	if code := old.ExitCode(t); code != 75 {
 		t.Errorf("the old wispd exited %d, want 75 (restart)", code)
 	}
 	if got := s.query("SELECT state, owner_pid IS NULL FROM workflow_run WHERE workflow = 'remove'"); got != "running|1" {
 		t.Errorf("the released run is %q, want running with no owner", got)
 	}
-	s.waitFor("the command to kick launchd", func() bool { return s.launchctl.Kicked() > kicked })
-	s.restartWispd() // what launchd does
+	s.WaitFor("the command to kick launchd", func() bool { return s.Launchctl.Kicked() > kicked })
+	s.RestartWispd() // what launchd does
 
 	out, code := w.wait()
 	if code != 0 || strings.Contains(out, "stopped watching") {
@@ -88,7 +90,7 @@ func TestAnUpgradeMidRunFinishesInTheNextWispd(t *testing.T) {
 	if got := s.query("SELECT count(*) FROM event WHERE type = 'task_removed'"); got != "1" {
 		t.Errorf("%s task_removed events, want 1", got)
 	}
-	if b, _ := os.ReadFile(s.path("torn-down")); string(b) != "x\n" {
+	if b, _ := os.ReadFile(s.Path("torn-down")); string(b) != "x\n" {
 		t.Errorf("teardown ran %d times, want once", strings.Count(string(b), "x"))
 	}
 }

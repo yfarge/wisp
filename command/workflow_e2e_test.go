@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"wisp/lib/client"
+	"wisp/lib/testkit"
 	"wisp/lib/wire"
 )
 
@@ -16,13 +17,13 @@ import (
 // started, and may never abandon one. The user's run, cut short, is left
 // as it is; the agent's own parked run it resumes, still as itself.
 func TestAnAgentCantResumeTheUsersRun(t *testing.T) {
-	s := newSandbox(t, agentShell)
-	s.repo("backend")
-	if out, err := s.wisp(s.path("src/backend"), "add", "T", "--no-attach"); err != nil {
+	s := newSandbox(t, testkit.AgentShell)
+	s.Repo("backend")
+	if out, err := s.Wisp(s.Path("src/backend"), "add", "T", "--no-attach"); err != nil {
 		t.Fatalf("wisp add T: %v\n%s", err, out)
 	}
-	agent := s.pane("T", "agent")
-	users := s.path("one")
+	agent := s.Pane("T", "agent")
+	users := s.Path("one")
 	cutShortAtStep2(t, s, users)
 	id := s.query("SELECT display_id FROM workflow_run WHERE task = 'K'")
 	before := s.query("SELECT state, owner_pid, epoch, cancel FROM workflow_run WHERE task = 'K'")
@@ -34,7 +35,7 @@ func TestAnAgentCantResumeTheUsersRun(t *testing.T) {
 		{[]string{"workflow", "cancel", id}, "agents can't cancel that run: another caller started it; ask the user"},
 		{[]string{"workflow", "cancel", "--abandon", id}, "agents can't abandon a run: it leaves the work half done; ask the user"},
 	} {
-		out, err := s.asAgentIn(agent, s.home, nil, c.args...)
+		out, err := s.AsAgentIn(agent, s.Home, nil, c.args...)
 		refused(t, c.args, out, err, c.want)
 	}
 	if after := s.query("SELECT state, owner_pid, epoch, cancel FROM workflow_run WHERE task = 'K'"); after != before {
@@ -44,13 +45,13 @@ func TestAnAgentCantResumeTheUsersRun(t *testing.T) {
 
 	// The agent's own run parks at step4, past its pivot; the agent
 	// resumes it, and it finishes as the agent.
-	own := s.path("own")
-	out, err := s.asAgentIn(agent, s.home, []string{"WISP_FAIL_ACTIVITY=test/steps/step4=conflict"}, "_test-run", "A", own)
+	own := s.Path("own")
+	out, err := s.AsAgentIn(agent, s.Home, []string{"WISP_FAIL_ACTIVITY=test/steps/step4=conflict"}, "_test-run", "A", own)
 	if err == nil || !strings.Contains(out, "test/steps parked at step4") {
 		t.Fatalf("the agent's run: %v, want it parked at step4:\n%s", err, out)
 	}
 	ownID := s.query("SELECT display_id FROM workflow_run WHERE task = 'A'")
-	if out, err := s.asAgentIn(agent, s.home, nil, "workflow", "resume", ownID); err != nil {
+	if out, err := s.AsAgentIn(agent, s.Home, nil, "workflow", "resume", ownID); err != nil {
 		t.Fatalf("the agent's resume of its own run: %v\n%s", err, out)
 	}
 	if got := s.query("SELECT state FROM workflow_run WHERE task = 'A'"); got != "completed" {
@@ -66,7 +67,7 @@ func TestAnAgentCantResumeTheUsersRun(t *testing.T) {
 // watching, exits 0 and leaves the run alone.
 func TestShowFollowsARunUntilItEnds(t *testing.T) {
 	s := newSandbox(t, "")
-	w := s.start([]string{pauseAt("step2")}, "_test-run", "K", s.path("one"))
+	w := s.start([]string{pauseAt("step2")}, "_test-run", "K", s.Path("one"))
 	pause := s.waitForPause()
 	id := s.query("SELECT display_id FROM workflow_run")
 
@@ -93,11 +94,11 @@ func TestShowFollowsARunUntilItEnds(t *testing.T) {
 // paused at a checked activity running, then completed once it goes on.
 func TestWorkflowShowWatchesThroughWispd(t *testing.T) {
 	s := newSandbox(t, "")
-	w := s.start([]string{pauseAt("step2")}, "_test-run", "K", s.path("one"))
+	w := s.start([]string{pauseAt("step2")}, "_test-run", "K", s.Path("one"))
 	pause := s.waitForPause()
 	id := s.query("SELECT display_id FROM workflow_run")
 
-	s.cliEnv = []string{"WISP_FORBID_STORE=1"}
+	s.CLIEnv = []string{"WISP_FORBID_STORE=1"}
 	show := s.start(nil, "workflow", "show", id)
 	show.waitForLine("state     running (pid ")
 	os.Remove(pause)
@@ -105,7 +106,7 @@ func TestWorkflowShowWatchesThroughWispd(t *testing.T) {
 	if code != 0 || !strings.Contains(out, "state     completed\n") || !strings.Contains(out, "4. step4  done\n") {
 		t.Errorf("show exited %d, want 0 once the run completed:\n%s", code, out)
 	}
-	if list, _, code := s.wispSplit("list --all", s.home, nil, "", "workflow", "list", "--all"); code != 0 || !strings.Contains(list, id) {
+	if list, _, code := s.WispSplit("list --all", s.Home, nil, "", "workflow", "list", "--all"); code != 0 || !strings.Contains(list, id) {
 		t.Errorf("workflow list --all exited %d, want the run:\n%s", code, list)
 	}
 	if out, code := w.wait(); code != 0 {
@@ -117,7 +118,7 @@ func TestWorkflowShowWatchesThroughWispd(t *testing.T) {
 // its owner has undone it.
 func TestCancelAsksARunningRunAndFollowsIt(t *testing.T) {
 	s := newSandbox(t, "")
-	dir := s.path("one")
+	dir := s.Path("one")
 	w := s.start([]string{pauseAt("step2")}, "_test-run", "K", dir)
 	pause := s.waitForPause()
 	id := s.query("SELECT display_id FROM workflow_run")
@@ -142,14 +143,14 @@ func TestCancelAsksARunningRunAndFollowsIt(t *testing.T) {
 // (WISP_FORBID_STORE): the run is wispd's.
 
 // runsInWispd has the sandbox's commands fail if they open the store.
-func runsInWispd(s *sandbox) { s.cliEnv = []string{"WISP_FORBID_STORE=1"} }
+func runsInWispd(s *sandbox) { s.CLIEnv = []string{"WISP_FORBID_STORE=1"} }
 
 // Before the pivot, the first Ctrl-C has wispd cancel the run: it undoes
 // what it did, and the command ends with the cancel.
 func TestTheFirstCtrlCBeforeThePivotCancels(t *testing.T) {
 	s := newSandbox(t, "")
 	runsInWispd(s)
-	dir := s.path("one")
+	dir := s.Path("one")
 	w := s.start([]string{pauseAt("step2")}, "_test-run", "K", dir)
 	pause := s.waitForPause()
 	w.signal(os.Interrupt)
@@ -170,7 +171,7 @@ func TestTheFirstCtrlCBeforeThePivotCancels(t *testing.T) {
 func TestTheFirstCtrlCAfterThePivotSaysFinishing(t *testing.T) {
 	s := newSandbox(t, "")
 	runsInWispd(s)
-	dir := s.path("one")
+	dir := s.Path("one")
 	w := s.start([]string{pauseAt("step3")}, "_test-run", "K", dir)
 	pause := s.waitForPause()
 	w.signal(os.Interrupt)
@@ -208,10 +209,10 @@ func startedPastThePivot(t *testing.T, s *sandbox, dir string) (out, id string) 
 func TestASecondCtrlCStopsWatching(t *testing.T) {
 	s := newSandbox(t, "")
 	runsInWispd(s)
-	dir := s.path("one")
+	dir := s.Path("one")
 	startedPastThePivot(t, s, dir)
 	s.removePauses()
-	s.waitFor("the run to complete in wispd", func() bool {
+	s.WaitFor("the run to complete in wispd", func() bool {
 		return s.query("SELECT state FROM workflow_run") == "completed"
 	})
 	wantSteps(t, dir, steps...)
@@ -222,7 +223,7 @@ func TestASecondCtrlCStopsWatching(t *testing.T) {
 func TestWorkflowShowWatchesAgain(t *testing.T) {
 	s := newSandbox(t, "")
 	runsInWispd(s)
-	_, id := startedPastThePivot(t, s, s.path("one"))
+	_, id := startedPastThePivot(t, s, s.Path("one"))
 	show := s.start(nil, "workflow", "show", id)
 	show.waitForLine("state     running (pid ")
 	s.removePauses()
@@ -237,19 +238,19 @@ func TestWorkflowShowWatchesAgain(t *testing.T) {
 func TestTheStreamReconnectsAcrossARestart(t *testing.T) {
 	s := newSandbox(t, "")
 	runsInWispd(s)
-	dir := s.path("one")
+	dir := s.Path("one")
 	w := s.start([]string{pauseAt("step2")}, "_test-run", "K", dir)
 	pause := s.waitForPause()
-	old := s.wispd
-	if err := client.New(s.socket()).Do(context.Background(), client.CommandBudget, http.MethodPost, wire.PathRestart, nil, nil); err != nil {
+	old := s.Wispd
+	if err := client.New(s.Socket()).Do(context.Background(), client.CommandBudget, http.MethodPost, wire.PathRestart, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	os.Remove(pause) // the old wispd releases the run once step2 ends
-	if code := old.exitCode(t); code != 75 {
+	if code := old.ExitCode(t); code != 75 {
 		t.Errorf("the old wispd exited %d, want 75 (restart)", code)
 	}
-	s.waitFor("the command to kick launchd", func() bool { return s.launchctl.Kicked() > 0 })
-	s.restartWispd() // what launchd does
+	s.WaitFor("the command to kick launchd", func() bool { return s.Launchctl.Kicked() > 0 })
+	s.RestartWispd() // what launchd does
 	// The next wispd resumes the run as it starts: the command, reaching
 	// it again, ends as the run does. What the run writes before the
 	// command reads it again isn't kept once the run ends.
@@ -268,7 +269,7 @@ func TestTheStreamReconnectsAcrossARestart(t *testing.T) {
 func TestTheEnvIsStoredWithoutSecrets(t *testing.T) {
 	s := newSandbox(t, "")
 	runsInWispd(s)
-	dir := s.path("one")
+	dir := s.Path("one")
 	w := s.start([]string{"SECRET_TOKEN=x", "PLAIN_SETTING=y", pauseAt("step1")}, "_test-run", "K", dir)
 	s.waitForPause()
 	// The run's environment is stored until it ends.
@@ -289,7 +290,7 @@ func TestTheEnvIsStoredWithoutSecrets(t *testing.T) {
 func TestWorkflowResumeFillsSecretsFromTheResumer(t *testing.T) {
 	s := newSandbox(t, "")
 	runsInWispd(s)
-	dir := s.path("one")
+	dir := s.Path("one")
 	w := s.start([]string{"WISP_FAIL_ACTIVITY=test/steps/step4=conflict", "SECRET_TOKEN=one"}, "_test-run", "K", dir)
 	if out, code := w.wait(); code != 1 || !strings.Contains(out, "test/steps parked at step4") {
 		t.Fatalf("exit %d, want 1, parked at step4:\n%s", code, out)
@@ -317,7 +318,7 @@ func TestWorkflowResumeFillsSecretsFromTheResumer(t *testing.T) {
 // it cancelled.
 func TestCancelOfAnInterruptedRunUndoesItInWispd(t *testing.T) {
 	s := newSandbox(t, "")
-	dir := s.path("one")
+	dir := s.Path("one")
 	cutShortAtStep2(t, s, dir)
 	id := s.query("SELECT display_id FROM workflow_run WHERE task = 'K'")
 	runsInWispd(s)
@@ -333,7 +334,7 @@ func TestCancelOfAnInterruptedRunUndoesItInWispd(t *testing.T) {
 func TestAbandonEndsAParkedRunInWispd(t *testing.T) {
 	s := newSandbox(t, "")
 	runsInWispd(s)
-	dir := s.path("one")
+	dir := s.Path("one")
 	if out, code := s.start([]string{"WISP_FAIL_ACTIVITY=test/steps/step4=conflict"}, "_test-run", "K", dir).wait(); code != 1 {
 		t.Fatalf("exit %d, want 1, parked:\n%s", code, out)
 	}
@@ -356,16 +357,16 @@ func TestAbandonEndsAParkedRunInWispd(t *testing.T) {
 // launchd would.
 func restartAround(t *testing.T, s *sandbox, then func()) {
 	t.Helper()
-	old := s.wispd
-	if err := client.New(s.socket()).Do(context.Background(), client.CommandBudget, http.MethodPost, wire.PathRestart, nil, nil); err != nil {
+	old := s.Wispd
+	if err := client.New(s.Socket()).Do(context.Background(), client.CommandBudget, http.MethodPost, wire.PathRestart, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	then()
-	if code := old.exitCode(t); code != 75 {
+	if code := old.ExitCode(t); code != 75 {
 		t.Errorf("the old wispd exited %d, want 75 (restart)", code)
 	}
-	s.waitFor("a command to kick launchd", func() bool { return s.launchctl.Kicked() > 0 })
-	s.restartWispd()
+	s.WaitFor("a command to kick launchd", func() bool { return s.Launchctl.Kicked() > 0 })
+	s.RestartWispd()
 }
 
 // A first Ctrl-C while wispd restarts, once it has released the run, is
@@ -373,19 +374,19 @@ func restartAround(t *testing.T, s *sandbox, then func()) {
 func TestACtrlCWhileWispdRestartsCancelsTheRun(t *testing.T) {
 	s := newSandbox(t, "")
 	runsInWispd(s)
-	dir, other := s.path("one"), s.path("two")
+	dir, other := s.Path("one"), s.Path("two")
 	w := s.start([]string{pauseAt("step2")}, "_test-run", "K", dir)
 	// L, paused, keeps the old wispd restarting once it has released K.
 	l := s.start([]string{pauseAt("step1")}, "_test-run", "L", other)
-	s.waitFor("both runs to pause", func() bool { return len(s.pauseFiles()) == 2 })
+	s.WaitFor("both runs to pause", func() bool { return len(s.pauseFiles()) == 2 })
 	k := s.query("SELECT display_id FROM workflow_run WHERE task = 'K'")
 	restartAround(t, s, func() {
-		os.Remove(s.path("state/wisp/paused-" + k))
-		s.waitFor("K to be released", func() bool {
+		os.Remove(s.Path("state/wisp/paused-" + k))
+		s.WaitFor("K to be released", func() bool {
 			return s.query("SELECT owner_pid IS NULL FROM workflow_run WHERE task = 'K'") == "1"
 		})
 		w.signal(os.Interrupt)
-		s.waitFor("K to be asked to cancel", func() bool {
+		s.WaitFor("K to be asked to cancel", func() bool {
 			return s.query("SELECT cancel FROM workflow_run WHERE task = 'K'") == "1"
 		})
 		s.removePauses()
@@ -408,7 +409,7 @@ func TestACtrlCWhileWispdRestartsCancelsTheRun(t *testing.T) {
 func TestWorkflowShowReconnectsAcrossARestart(t *testing.T) {
 	s := newSandbox(t, "")
 	runsInWispd(s)
-	w := s.start([]string{pauseAt("step2")}, "_test-run", "K", s.path("one"))
+	w := s.start([]string{pauseAt("step2")}, "_test-run", "K", s.Path("one"))
 	pause := s.waitForPause()
 	id := s.query("SELECT display_id FROM workflow_run")
 	show := s.start(nil, "workflow", "show", id)

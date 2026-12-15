@@ -11,6 +11,7 @@ import (
 	"wisp/lib/domain-orchestration/view"
 	"wisp/lib/gateway/launchd/launchdtest"
 	"wisp/lib/gateway/sqlite"
+	"wisp/lib/testkit"
 )
 
 func TestCompleteOffersCommandsThenNames(t *testing.T) {
@@ -72,7 +73,7 @@ func TestCompletionNamesAreTasksAndTheirWorktrees(t *testing.T) {
 // offers.
 func completeLine(t *testing.T, line string, env ...string) []string {
 	t.Helper()
-	cmd := exec.Command(builtWisp(t))
+	cmd := exec.Command(testkit.Wisp(t))
 	cmd.Env = append(os.Environ(), append([]string{"COMP_LINE=" + line, "COMP_POINT=" + strconv.Itoa(len(line))}, env...)...)
 	out, err := cmd.Output()
 	if err != nil {
@@ -83,7 +84,7 @@ func completeLine(t *testing.T, line string, env ...string) []string {
 
 // Tab reads the names through wispd, never the store.
 func TestCompletionNamesTasksThroughWispd(t *testing.T) {
-	w := testDaemon(t)
+	w := testkit.Daemon(t)
 	st, err := sqlite.OpenCurrent(w.DB)
 	if err != nil {
 		t.Fatal(err)
@@ -104,7 +105,7 @@ func TestCompletionNamesTasksThroughWispd(t *testing.T) {
 // clock, cover the kicks' 2 s spacing.
 func TestCompletionWithWispdDownOffersCommandsOnly(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
-	state, _ := daemonState(t)
+	state, _ := testkit.DaemonState(t)
 	t.Setenv("XDG_STATE_HOME", state)
 	f := launchdtest.NewFake(t)
 

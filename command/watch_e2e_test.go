@@ -13,11 +13,12 @@ import (
 	"wisp/lib/common/actor"
 	"wisp/lib/domain-task/task"
 	"wisp/lib/gateway/sqlite"
+	"wisp/lib/testkit"
 	"wisp/lib/wire"
 )
 
 // These tests watch a wispd's tasks (GET /v1/watch) end to end: a
-// testDaemon's or a sandbox's wispd, each with manual chores, which turn
+// testkit.Daemon's or a sandbox's wispd, each with manual chores, which turn
 // the task watch's timer off too, so only a poke delivers a change. The
 // one test of the timer turns it back on.
 
@@ -99,7 +100,7 @@ func taskIn(t *testing.T, snap *wire.WatchState, name string) wire.Task {
 // it (Decision 24).
 func TestAnOutcomeChangeReachesThePickerWithoutATimer(t *testing.T) {
 	home := t.TempDir()
-	w := testDaemonIn(t, home)
+	w := testkit.DaemonIn(t, home)
 	st, err := sqlite.OpenCurrent(w.DB)
 	if err != nil {
 		t.Fatal(err)
@@ -131,7 +132,7 @@ func TestAnOutcomeChangeReachesThePickerWithoutATimer(t *testing.T) {
 // agent pane gives a change whose row has that agent working.
 func TestAHookReachesTheWatch(t *testing.T) {
 	s, pane := titleSandbox(t, "")
-	fs := clienttest.WatchFrames(t, s.socket(), wire.ThisBuild())
+	fs := clienttest.WatchFrames(t, s.Socket(), wire.ThisBuild())
 	firstSnapshot(t, fs)
 
 	s.claudeHook(pane, "UserPromptSubmit", `"prompt":"go on"`)
@@ -148,14 +149,14 @@ func TestAHookReachesTheWatch(t *testing.T) {
 // (F14); the consumer's test pins AfterHandled.
 func TestAFailedSetupsNeedsYouReachesTheWatch(t *testing.T) {
 	s := newSandbox(t, "setup = [\"while [ ! -e \\\"$HOME/go\\\" ]; do sleep 0.05; done; exit 3\"]\n[[windows]]\nname = \"terminal\"\ncommand = \"\"\n")
-	s.repo("backend")
-	if out, err := s.wisp(s.path("src/backend"), "add", "feat", "--no-attach"); err != nil {
+	s.Repo("backend")
+	if out, err := s.Wisp(s.Path("src/backend"), "add", "feat", "--no-attach"); err != nil {
 		t.Fatalf("wisp add: %v\n%s", err, out)
 	}
-	fs := clienttest.WatchFrames(t, s.socket(), wire.ThisBuild())
+	fs := clienttest.WatchFrames(t, s.Socket(), wire.ThisBuild())
 	firstSnapshot(t, fs)
 
-	s.write("go", "")
+	s.Write("go", "")
 	frameWhere(t, fs, 10*time.Second, "a change with feat's setup window needing you", func(f wire.WatchFrame) bool {
 		return changed(f, "feat", func(x wire.Task) bool {
 			return slices.ContainsFunc(x.Agents, func(a wire.TaskAgent) bool { return a.Harness == "setup" && a.Status == "needs_you" })
@@ -167,15 +168,15 @@ func TestAFailedSetupsNeedsYouReachesTheWatch(t *testing.T) {
 // which tmux's window hooks send (wisp snapshot).
 func TestANewWindowReachesTheWatch(t *testing.T) {
 	s := newSandbox(t, "")
-	s.repo("backend")
-	if out, err := s.wisp(s.path("src/backend"), "add", "feat", "--no-attach"); err != nil {
+	s.Repo("backend")
+	if out, err := s.Wisp(s.Path("src/backend"), "add", "feat", "--no-attach"); err != nil {
 		t.Fatalf("wisp add: %v\n%s", err, out)
 	}
-	fs := clienttest.WatchFrames(t, s.socket(), wire.ThisBuild())
+	fs := clienttest.WatchFrames(t, s.Socket(), wire.ThisBuild())
 	firstSnapshot(t, fs)
 
-	s.tmux("new-window", "-d", "-t", "=feat:", "-n", "extra")
-	if out, err := s.wisp(s.home, "snapshot"); err != nil {
+	s.Tmux("new-window", "-d", "-t", "=feat:", "-n", "extra")
+	if out, err := s.Wisp(s.Home, "snapshot"); err != nil {
 		t.Fatalf("wisp snapshot: %v\n%s", err, out)
 	}
 	frameWhere(t, fs, 5*time.Second, "a change with feat's new window", func(f wire.WatchFrame) bool {
@@ -190,17 +191,17 @@ func TestANewWindowReachesTheWatch(t *testing.T) {
 // with manual chores nothing else reads (F1, F7).
 func TestAKilledSessionShowsWithinTheTimer(t *testing.T) {
 	s := newSandbox(t, "")
-	s.repo("backend")
-	if out, err := s.wisp(s.path("src/backend"), "add", "feat", "--no-attach"); err != nil {
+	s.Repo("backend")
+	if out, err := s.Wisp(s.Path("src/backend"), "add", "feat", "--no-attach"); err != nil {
 		t.Fatalf("wisp add: %v\n%s", err, out)
 	}
-	s.restartWispd("WISP_TEST_WATCH_TASK_EVERY=2s")
-	fs := clienttest.WatchFrames(t, s.socket(), wire.ThisBuild())
+	s.RestartWispd("WISP_TEST_WATCH_TASK_EVERY=2s")
+	fs := clienttest.WatchFrames(t, s.Socket(), wire.ThisBuild())
 	if !taskIn(t, firstSnapshot(t, fs).Snapshot, "feat").Live {
 		t.Fatal("feat isn't live in the snapshot")
 	}
 
-	s.tmux("kill-session", "-t", "=feat")
+	s.Tmux("kill-session", "-t", "=feat")
 	frameWhere(t, fs, 5*time.Second, "a change with feat no longer live", func(f wire.WatchFrame) bool {
 		return changed(f, "feat", func(x wire.Task) bool { return !x.Live })
 	})
@@ -210,11 +211,11 @@ func TestAKilledSessionShowsWithinTheTimer(t *testing.T) {
 // watch has a new epoch, its seq from 0.
 func TestARestartSaysStoppingThenANewEpoch(t *testing.T) {
 	s := newSandbox(t, "")
-	s.startWispd()
-	fs := clienttest.WatchFrames(t, s.socket(), wire.ThisBuild())
+	s.StartWispd()
+	fs := clienttest.WatchFrames(t, s.Socket(), wire.ThisBuild())
 	first := firstSnapshot(t, fs)
 
-	if err := client.New(s.socket()).Do(context.Background(), client.CommandBudget, http.MethodPost, wire.PathRestart, nil, nil); err != nil {
+	if err := client.New(s.Socket()).Do(context.Background(), client.CommandBudget, http.MethodPost, wire.PathRestart, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	var last wire.WatchFrame
@@ -229,8 +230,8 @@ func TestARestartSaysStoppingThenANewEpoch(t *testing.T) {
 		t.Errorf("the stream's last frame is %+v, want a stopping frame of epoch %s", last, first.Epoch)
 	}
 
-	s.restartWispd()
-	again := firstSnapshot(t, clienttest.WatchFrames(t, s.socket(), wire.ThisBuild()))
+	s.RestartWispd()
+	again := firstSnapshot(t, clienttest.WatchFrames(t, s.Socket(), wire.ThisBuild()))
 	if again.Epoch == first.Epoch || again.Seq != 0 || len(again.Epoch) != 16 {
 		t.Errorf("the new wispd's snapshot has epoch %q seq %d, want a new epoch (not %q) and seq 0", again.Epoch, again.Seq, first.Epoch)
 	}

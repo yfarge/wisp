@@ -16,10 +16,10 @@ import (
 // and leaves the database as it was.
 func TestDBRestoreRefusesWhileWispdAnswers(t *testing.T) {
 	s := newSandbox(t, "")
-	if out, err := s.wisp(s.home, "list"); err != nil { // starts wispd, which makes the database
+	if out, err := s.Wisp(s.Home, "list"); err != nil { // starts wispd, which makes the database
 		t.Fatalf("wisp list: %v\n%s", err, out)
 	}
-	db := s.path("state/wisp/wisp.db")
+	db := s.Path("state/wisp/wisp.db")
 	backup, err := sqlite.Open(filepath.Join(sqlite.BackupDir(db), "wisp-2026-12-01.db"))
 	if err != nil {
 		t.Fatal(err)
@@ -30,7 +30,7 @@ func TestDBRestoreRefusesWhileWispdAnswers(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	out, err := s.wisp(s.home, "db", "restore")
+	out, err := s.Wisp(s.Home, "db", "restore")
 	want := "wisp: wispd is running: wisp daemon uninstall, then wisp db restore, then wisp install-hooks"
 	if err == nil || !strings.Contains(out, want) {
 		t.Errorf("wisp db restore with wispd running: %v\n%s\nwant %q", err, out, want)
@@ -46,8 +46,8 @@ func TestDBRestoreRefusesWhileWispdAnswers(t *testing.T) {
 
 // With wispd down, wisp db restore puts back the newest backup.
 func TestDBRestoreWithWispdDownRestores(t *testing.T) {
-	s := newSandbox(t, "").withoutDaemon()
-	db := s.path("state/wisp/wisp.db")
+	s := newSandbox(t, "").WithoutDaemon()
+	db := s.Path("state/wisp/wisp.db")
 	for _, p := range []string{db, filepath.Join(sqlite.BackupDir(db), "wisp-2026-12-01.db")} {
 		st, err := sqlite.Open(p)
 		if err != nil {
@@ -56,7 +56,7 @@ func TestDBRestoreWithWispdDownRestores(t *testing.T) {
 		st.Close()
 	}
 
-	out, err := s.wisp(s.home, "db", "restore")
+	out, err := s.Wisp(s.Home, "db", "restore")
 	if err != nil || !strings.Contains(out, "wisp: restored "+db+" from ") {
 		t.Errorf("wisp db restore with wispd down: %v\n%s", err, out)
 	}
@@ -66,8 +66,8 @@ func TestDBRestoreWithWispdDownRestores(t *testing.T) {
 // would start again during the restore, so wisp db restore refuses then
 // too, and leaves the database as it was.
 func TestDBRestoreRefusesWhileLaunchdHasWispdLoaded(t *testing.T) {
-	s := newSandbox(t, "").withoutDaemon()
-	db := s.path("state/wisp/wisp.db")
+	s := newSandbox(t, "").WithoutDaemon()
+	db := s.Path("state/wisp/wisp.db")
 	for _, p := range []string{db, filepath.Join(sqlite.BackupDir(db), "wisp-2026-12-01.db")} {
 		st, err := sqlite.Open(p)
 		if err != nil {
@@ -79,9 +79,9 @@ func TestDBRestoreRefusesWhileLaunchdHasWispdLoaded(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s.launchctl.Answer("print", loadedPrint(s.bin, 0), 0)
+	s.Launchctl.Answer("print", loadedPrint(s.Bin, 0), 0)
 
-	out, err := s.wisp(s.home, "db", "restore")
+	out, err := s.Wisp(s.Home, "db", "restore")
 	want := "wisp: launchd has wispd loaded: wisp daemon uninstall, then wisp db restore, then wisp install-hooks"
 	if err == nil || !strings.Contains(out, want) {
 		t.Errorf("wisp db restore with wispd loaded: %v\n%s\nwant %q", err, out, want)
@@ -100,9 +100,9 @@ func TestDBRestoreRefusesWhileLaunchdHasWispdLoaded(t *testing.T) {
 // doesn't answer yet or by another restore, refuses the restore, and
 // leaves the database as it was.
 func TestDBRestoreWithWispdDownHoldsItsLock(t *testing.T) {
-	s := newSandbox(t, "").withoutDaemon()
-	db := s.path("state/wisp/wisp.db")
-	lock := s.path("state/wisp/wispd.lock")
+	s := newSandbox(t, "").WithoutDaemon()
+	db := s.Path("state/wisp/wisp.db")
+	lock := s.Path("state/wisp/wispd.lock")
 	for _, p := range []string{db, filepath.Join(sqlite.BackupDir(db), "wisp-2026-12-01.db")} {
 		st, err := sqlite.Open(p)
 		if err != nil {
@@ -119,7 +119,7 @@ func TestDBRestoreWithWispdDownHoldsItsLock(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	out, err := s.wisp(s.home, "db", "restore")
+	out, err := s.Wisp(s.Home, "db", "restore")
 	want := "wisp: wispd's lock " + lock + " is held (a wispd starting or stopping, or another wisp db restore): wait for it to finish and run wisp db restore again; if wispd keeps starting, wisp daemon uninstall first"
 	if err == nil || !strings.Contains(out, want) {
 		t.Errorf("wisp db restore under a held lock: %v\n%s\nwant %q", err, out, want)
@@ -135,7 +135,7 @@ func TestDBRestoreWithWispdDownHoldsItsLock(t *testing.T) {
 	}
 
 	during := filepath.Join(t.TempDir(), "during")
-	out, err = s.wispWith([]string{"WISP_TEST_DURING_RESTORE=" + during}, s.home, "db", "restore")
+	out, err = s.WispWith([]string{"WISP_TEST_DURING_RESTORE=" + during}, s.Home, "db", "restore")
 	if err != nil || !strings.Contains(out, "wisp: restored "+db+" from ") {
 		t.Fatalf("wisp db restore with wispd down: %v\n%s", err, out)
 	}

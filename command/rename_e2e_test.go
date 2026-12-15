@@ -11,6 +11,7 @@ import (
 	"wisp/lib/domain-session/pane"
 	"wisp/lib/domain-session/snapshot"
 	"wisp/lib/domain-task/task"
+	"wisp/lib/testkit"
 )
 
 // wisp rename moves the snapshot's pane folders and each agent's resume
@@ -19,21 +20,21 @@ func TestRenameMovesSnapshotAndResumeDirsInOneTransaction(t *testing.T) {
 	s := taskSandbox(t, "")
 	// The snapshots wisp snapshot asks for, taken now.
 	s.chore("snapshot")
-	if out, err := s.wisp(s.home, "archive", "ENG-1"); err != nil {
+	if out, err := s.Wisp(s.Home, "archive", "ENG-1"); err != nil {
 		t.Fatalf("wisp archive: %v\n%s", err, out)
 	}
-	old, folder := s.path("worktrees/ENG-1"), s.path("worktrees/ENG-2")
+	old, folder := s.Path("worktrees/ENG-1"), s.Path("worktrees/ENG-2")
 	st := s.store()
 	tk, err := task.FindTask(st, "ENG-1")
 	if err != nil {
 		t.Fatal(err)
 	}
 	st.Close()
-	s.sql(`INSERT INTO pane (id, display_id, session_id, created_at) VALUES (?, ?, ?, '2026-12-01T09:00:00.000000000Z')`, fakePane(9), displayOf(fakePane(9)), tk.ID)
-	s.sql(`INSERT INTO agent (id, display_id, task_id, pane_id, harness, resume_command, resume_cwd, started_at)
+	s.SQL(`INSERT INTO pane (id, display_id, session_id, created_at) VALUES (?, ?, ?, '2026-12-01T09:00:00.000000000Z')`, fakePane(9), displayOf(fakePane(9)), tk.ID)
+	s.SQL(`INSERT INTO agent (id, display_id, task_id, pane_id, harness, resume_command, resume_cwd, started_at)
 		VALUES (?, ?, ?, ?, 'claude', '["claude"]', ?, '2026-12-01T09:00:00.000000000Z')`, fakeAgent(9), displayOf(fakeAgent(9)), tk.ID, fakePane(9), filepath.Join(old, "backend"))
 
-	if out, err := s.wisp(s.home, "rename", "ENG-1", "ENG-2"); err != nil {
+	if out, err := s.Wisp(s.Home, "rename", "ENG-1", "ENG-2"); err != nil {
 		t.Fatalf("wisp rename: %v\n%s", err, out)
 	}
 
@@ -68,11 +69,11 @@ func TestRenameMovesSnapshotAndResumeDirsInOneTransaction(t *testing.T) {
 // event naming the run.
 func TestRenamingATaskCompletesItsRun(t *testing.T) {
 	s := taskSandbox(t, "")
-	if out, err := s.wisp(s.home, "archive", "ENG-1"); err != nil {
+	if out, err := s.Wisp(s.Home, "archive", "ENG-1"); err != nil {
 		t.Fatalf("wisp archive: %v\n%s", err, out)
 	}
 
-	stdout, stderr, code := s.wispSplit("wisp rename", s.home, nil, "", "rename", "ENG-1", "ENG-2", "--branch")
+	stdout, stderr, code := s.WispSplit("wisp rename", s.Home, nil, "", "rename", "ENG-1", "ENG-2", "--branch")
 	want := "wisp: renamed ENG-1 to ENG-2\nwisp: renamed backend's branch to ENG-2\nwisp: renamed frontend's branch to ENG-2\n" +
 		"wisp: bring it back with wisp resume ENG-2\n"
 	if code != 0 || stdout != want || stderr != "" {
@@ -85,7 +86,7 @@ func TestRenamingATaskCompletesItsRun(t *testing.T) {
 		t.Errorf("%s task_renamed events name the run, want 1", got)
 	}
 	for _, repo := range []string{"backend", "frontend"} {
-		if b := strings.TrimSpace(s.run(s.path("worktrees/ENG-2/"+repo), "git", "branch", "--show-current")); b != "ENG-2" {
+		if b := strings.TrimSpace(s.Run(s.Path("worktrees/ENG-2/"+repo), "git", "branch", "--show-current")); b != "ENG-2" {
 			t.Errorf("%s's branch is %q, want ENG-2", repo, b)
 		}
 	}
@@ -95,11 +96,11 @@ func TestRenamingATaskCompletesItsRun(t *testing.T) {
 // rename is done, and exits 0.
 func TestAFailedHookIsAWarning(t *testing.T) {
 	s := taskSandbox(t, "[[windows]]\nname = \"terminal\"\ncommand = \"\"\n[hooks]\nafter-worktree-rename = [\"false\"]\n")
-	if out, err := s.wisp(s.home, "archive", "ENG-1"); err != nil {
+	if out, err := s.Wisp(s.Home, "archive", "ENG-1"); err != nil {
 		t.Fatalf("wisp archive: %v\n%s", err, out)
 	}
 
-	stdout, stderr, code := s.wispSplit("wisp rename", s.home, nil, "", "rename", "ENG-1", "ENG-2")
+	stdout, stderr, code := s.WispSplit("wisp rename", s.Home, nil, "", "rename", "ENG-1", "ENG-2")
 	want := "wisp: warning: backend/ENG-2: after-worktree-rename command failed (false): exit status 1\n" +
 		"wisp: warning: frontend/ENG-2: after-worktree-rename command failed (false): exit status 1\n"
 	if code != 0 || stderr != want || !strings.HasSuffix(stdout, "wisp: bring it back with wisp resume ENG-2\n") {
@@ -114,12 +115,12 @@ func TestAFailedHookIsAWarning(t *testing.T) {
 // is back, git has each worktree there, and the task keeps its name.
 func TestCtrlCBeforeTheRecordsUndoesTheRename(t *testing.T) {
 	s := taskSandbox(t, "")
-	if out, err := s.wisp(s.home, "archive", "ENG-1"); err != nil {
+	if out, err := s.Wisp(s.Home, "archive", "ENG-1"); err != nil {
 		t.Fatalf("wisp archive: %v\n%s", err, out)
 	}
 	w := s.start([]string{"WISP_FAIL_ACTIVITY=rename/repair=pause"}, "rename", "ENG-1", "ENG-2")
 	pause := s.waitForPause()
-	if !exists(s.path("worktrees/ENG-2")) {
+	if !testkit.Exists(s.Path("worktrees/ENG-2")) {
 		t.Fatal("the folder didn't move before repair")
 	}
 	w.signal(os.Interrupt)
@@ -129,12 +130,12 @@ func TestCtrlCBeforeTheRecordsUndoesTheRename(t *testing.T) {
 	if code != 1 || !strings.HasSuffix(out, "wisp: cancelled: rename of ENG-1 undone\n") || strings.Contains(out, "wisp: renamed") {
 		t.Errorf("exit %d, want 1 ending with the cancelled line, and no renamed line:\n%s", code, out)
 	}
-	if exists(s.path("worktrees/ENG-2")) || !exists(s.path("worktrees/ENG-1/backend")) {
+	if testkit.Exists(s.Path("worktrees/ENG-2")) || !testkit.Exists(s.Path("worktrees/ENG-1/backend")) {
 		t.Error("the folder isn't back where it was")
 	}
 	for _, repo := range []string{"backend", "frontend"} {
-		if list := s.run(s.path("src/"+repo), "git", "worktree", "list", "--porcelain"); !strings.Contains(list, "worktree "+s.path("worktrees/ENG-1/"+repo)+"\n") {
-			t.Errorf("git lists\n%s\nwant %s", list, s.path("worktrees/ENG-1/"+repo))
+		if list := s.Run(s.Path("src/"+repo), "git", "worktree", "list", "--porcelain"); !strings.Contains(list, "worktree "+s.Path("worktrees/ENG-1/"+repo)+"\n") {
+			t.Errorf("git lists\n%s\nwant %s", list, s.Path("worktrees/ENG-1/"+repo))
 		}
 	}
 	if got := s.query("SELECT name FROM task WHERE id = '" + s.taskIDOf("ENG-1") + "'"); got != "ENG-1" {
@@ -149,7 +150,7 @@ func TestCtrlCBeforeTheRecordsUndoesTheRename(t *testing.T) {
 // goes on in wispd, and completes, renaming the task once.
 func TestAHungUpRenameGoesOnInWispd(t *testing.T) {
 	s := taskSandbox(t, "")
-	if out, err := s.wisp(s.home, "archive", "ENG-1"); err != nil {
+	if out, err := s.Wisp(s.Home, "archive", "ENG-1"); err != nil {
 		t.Fatalf("wisp archive: %v\n%s", err, out)
 	}
 	w := s.start([]string{"WISP_FAIL_ACTIVITY=rename/repair=pause"}, "rename", "ENG-1", "ENG-2")
@@ -159,13 +160,13 @@ func TestAHungUpRenameGoesOnInWispd(t *testing.T) {
 		t.Errorf("the hung-up rename exited 0:\n%s", out)
 	}
 	os.Remove(pause)
-	s.waitFor("the run to complete", func() bool {
+	s.WaitFor("the run to complete", func() bool {
 		return s.query("SELECT state FROM workflow_run WHERE workflow = 'rename'") == "completed"
 	})
 	if got := s.query("SELECT count(*) FROM workflow_run WHERE workflow = 'rename'"); got != "1" {
 		t.Errorf("%s rename runs, want one", got)
 	}
-	if exists(s.path("worktrees/ENG-1")) || !exists(s.path("worktrees/ENG-2/backend")) {
+	if testkit.Exists(s.Path("worktrees/ENG-1")) || !testkit.Exists(s.Path("worktrees/ENG-2/backend")) {
 		t.Error("the folder isn't at its new place")
 	}
 }
@@ -175,13 +176,13 @@ func TestAHungUpRenameGoesOnInWispd(t *testing.T) {
 // rename always ran them.
 func TestRenameHooksGetNoStdin(t *testing.T) {
 	s := taskSandbox(t, "[[windows]]\nname = \"terminal\"\ncommand = \"\"\n[hooks]\nafter-worktree-rename = [\"cat >> $HOME/hook-stdin\"]\n")
-	if out, err := s.wisp(s.home, "archive", "ENG-1"); err != nil {
+	if out, err := s.Wisp(s.Home, "archive", "ENG-1"); err != nil {
 		t.Fatalf("wisp archive: %v\n%s", err, out)
 	}
-	if _, stderr, code := s.wispSplit("wisp rename", s.home, nil, "typed at the terminal\n", "rename", "ENG-1", "ENG-2"); code != 0 {
+	if _, stderr, code := s.WispSplit("wisp rename", s.Home, nil, "typed at the terminal\n", "rename", "ENG-1", "ENG-2"); code != 0 {
 		t.Fatalf("wisp rename exited %d:\n%s", code, stderr)
 	}
-	b, err := os.ReadFile(s.path("hook-stdin"))
+	b, err := os.ReadFile(s.Path("hook-stdin"))
 	if err != nil {
 		t.Fatalf("the hooks didn't run: %v", err)
 	}

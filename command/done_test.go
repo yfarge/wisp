@@ -10,23 +10,23 @@ import (
 // doneColumnsOf reads a task's done_reason and done_at columns; a NULL
 // reads as "NULL".
 func (s *sandbox) doneColumnsOf(name string) (reason, at string) {
-	s.t.Helper()
+	s.T.Helper()
 	st := s.store()
 	defer st.Close()
 	if err := st.DB.QueryRow(`SELECT COALESCE(done_reason, 'NULL'), COALESCE(done_at, 'NULL') FROM task WHERE name = ?`, name).Scan(&reason, &at); err != nil {
-		s.t.Fatal(err)
+		s.T.Fatal(err)
 	}
 	return reason, at
 }
 
 func TestDoneMarksAndClears(t *testing.T) {
 	s := newSandbox(t, "")
-	s.repo("backend")
-	if out, err := s.wisp(s.path("src/backend"), "add", "P", "--no-attach"); err != nil {
+	s.Repo("backend")
+	if out, err := s.Wisp(s.Path("src/backend"), "add", "P", "--no-attach"); err != nil {
 		t.Fatalf("wisp add: %v\n%s", err, out)
 	}
 
-	out, err := s.wisp(s.home, "done", "P", "merged in #31")
+	out, err := s.Wisp(s.Home, "done", "P", "merged in #31")
 	if err != nil {
 		t.Fatalf("wisp done: %v\n%s", err, out)
 	}
@@ -48,7 +48,7 @@ func TestDoneMarksAndClears(t *testing.T) {
 		t.Errorf("done_marked events = %+v, want one with detail {reason: merged in #31}", evs)
 	}
 
-	out, err = s.wisp(s.home, "done", "P", "--clear")
+	out, err = s.Wisp(s.Home, "done", "P", "--clear")
 	if err != nil {
 		t.Fatalf("wisp done --clear: %v\n%s", err, out)
 	}
@@ -63,7 +63,7 @@ func TestDoneMarksAndClears(t *testing.T) {
 	}
 
 	// With one argument it's the task you're in.
-	if out, err := s.wisp(s.path("worktrees/P/backend"), "done", "abandoned"); err != nil {
+	if out, err := s.Wisp(s.Path("worktrees/P/backend"), "done", "abandoned"); err != nil {
 		t.Fatalf("wisp done from inside: %v\n%s", err, out)
 	}
 	if reason, _ := s.doneColumnsOf("P"); reason != "abandoned" {
@@ -75,11 +75,11 @@ func TestDoneMarksAndClears(t *testing.T) {
 // says so.
 func TestClearingAnUnmarkedTaskSaysSo(t *testing.T) {
 	s := newSandbox(t, "")
-	s.repo("backend")
-	if out, err := s.wisp(s.path("src/backend"), "add", "P", "--no-attach"); err != nil {
+	s.Repo("backend")
+	if out, err := s.Wisp(s.Path("src/backend"), "add", "P", "--no-attach"); err != nil {
 		t.Fatalf("wisp add: %v\n%s", err, out)
 	}
-	out, err := s.wisp(s.home, "done", "P", "--clear")
+	out, err := s.Wisp(s.Home, "done", "P", "--clear")
 	if err != nil {
 		t.Fatalf("wisp done --clear: %v\n%s", err, out)
 	}
@@ -97,11 +97,11 @@ func TestClearingAnUnmarkedTaskSaysSo(t *testing.T) {
 // With one argument outside any task, done has no task to mark.
 func TestDoneOutsideATaskSaysSo(t *testing.T) {
 	s := newSandbox(t, "")
-	s.repo("backend")
-	if out, err := s.wisp(s.path("src/backend"), "add", "P", "--no-attach"); err != nil {
+	s.Repo("backend")
+	if out, err := s.Wisp(s.Path("src/backend"), "add", "P", "--no-attach"); err != nil {
 		t.Fatalf("wisp add: %v\n%s", err, out)
 	}
-	out, err := s.wisp(s.home, "done", "x")
+	out, err := s.Wisp(s.Home, "done", "x")
 	const want = "wisp: you're not in a task; name one"
 	if err == nil || err.Error() != "exit status 1" || out != want {
 		t.Errorf("wisp done x outside a task: err = %v, output %q, want exit 1 saying %q", err, out, want)
@@ -113,8 +113,8 @@ func TestDoneOutsideATaskSaysSo(t *testing.T) {
 
 func TestDoneRefusesAWorktreeAndAnEmptyReason(t *testing.T) {
 	s := newSandbox(t, "")
-	s.repo("backend")
-	if out, err := s.wisp(s.path("src/backend"), "add", "P", "--no-attach"); err != nil {
+	s.Repo("backend")
+	if out, err := s.Wisp(s.Path("src/backend"), "add", "P", "--no-attach"); err != nil {
 		t.Fatalf("wisp add: %v\n%s", err, out)
 	}
 	const usage = `usage: wisp done [<task>] "<reason>" | wisp done [<task>] --clear`
@@ -129,7 +129,7 @@ func TestDoneRefusesAWorktreeAndAnEmptyReason(t *testing.T) {
 		{[]string{"done", "P", "x", "y"}, usage},
 		{[]string{"done", "P", "x", "--clear"}, usage},
 	} {
-		out, err := s.wisp(s.home, c.args...)
+		out, err := s.Wisp(s.Home, c.args...)
 		if err == nil || err.Error() != "exit status 1" || !strings.Contains(out, c.want) {
 			t.Errorf("wisp %v: err = %v, output %q, want exit 1 saying %q", c.args, err, out, c.want)
 		}
@@ -144,20 +144,20 @@ func TestDoneRefusesAWorktreeAndAnEmptyReason(t *testing.T) {
 
 func TestInfoShowsTheMark(t *testing.T) {
 	s := newSandbox(t, "")
-	s.repo("backend")
-	if out, err := s.wisp(s.path("src/backend"), "add", "P", "--no-attach"); err != nil {
+	s.Repo("backend")
+	if out, err := s.Wisp(s.Path("src/backend"), "add", "P", "--no-attach"); err != nil {
 		t.Fatalf("wisp add: %v\n%s", err, out)
 	}
-	if out, _ := s.wisp(s.home, "info", "P"); len(rowsKeyed(out, "done")) != 0 {
+	if out, _ := s.Wisp(s.Home, "info", "P"); len(rowsKeyed(out, "done")) != 0 {
 		t.Errorf("wisp info shows a done row before any mark:\n%s", out)
 	}
-	if out, err := s.wisp(s.home, "about", "P", "the goal"); err != nil {
+	if out, err := s.Wisp(s.Home, "about", "P", "the goal"); err != nil {
 		t.Fatalf("wisp about: %v\n%s", err, out)
 	}
-	if out, err := s.wisp(s.home, "done", "P", "merged in #31"); err != nil {
+	if out, err := s.Wisp(s.Home, "done", "P", "merged in #31"); err != nil {
 		t.Fatalf("wisp done: %v\n%s", err, out)
 	}
-	out, err := s.wisp(s.home, "info", "P")
+	out, err := s.Wisp(s.Home, "info", "P")
 	if err != nil {
 		t.Fatalf("wisp info: %v\n%s", err, out)
 	}
@@ -175,10 +175,10 @@ func TestInfoShowsTheMark(t *testing.T) {
 // task is still a task, so info still names it.
 func TestInfoShowsTheMarkBeforeParentAndSubTasks(t *testing.T) {
 	s := subTaskSandbox(t, []string{"P", "C", "G"}, map[string]string{"C": "P", "G": "C"})
-	if out, err := s.wisp(s.home, "done", "C", "merged in #31"); err != nil {
+	if out, err := s.Wisp(s.Home, "done", "C", "merged in #31"); err != nil {
 		t.Fatalf("wisp done: %v\n%s", err, out)
 	}
-	if out, err := s.wisp(s.home, "archive", "G"); err != nil {
+	if out, err := s.Wisp(s.Home, "archive", "G"); err != nil {
 		t.Fatalf("wisp archive G: %v\n%s", err, out)
 	}
 	out := s.info("C")

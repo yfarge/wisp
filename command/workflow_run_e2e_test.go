@@ -19,6 +19,7 @@ import (
 	"wisp/lib/domain-platform-workflow/activity"
 	"wisp/lib/domain-platform-workflow/lock"
 	"wisp/lib/domain-platform-workflow/run"
+	"wisp/lib/testkit"
 )
 
 // These run test/steps, the workflow a test build of wispd has (see
@@ -62,13 +63,13 @@ func (w *runningWisp) output() string {
 // sandbox's. When the test ends, the pause files go, and a wisp still
 // running after a while is killed, by its own pid, and waited for.
 func (s *sandbox) start(env []string, args ...string) *runningWisp {
-	s.t.Helper()
-	return s.startIn(s.home, env, args...)
+	s.T.Helper()
+	return s.startIn(s.Home, env, args...)
 }
 
 // startIn is start, in dir.
 func (s *sandbox) startIn(dir string, env []string, args ...string) *runningWisp {
-	s.t.Helper()
+	s.T.Helper()
 	return s.launch(dir, env, nil, nil, args...)
 }
 
@@ -76,30 +77,30 @@ func (s *sandbox) startIn(dir string, env []string, args ...string) *runningWisp
 // a shell's foreground job does: signalGroup reaches wisp and every
 // process it starts in its group, as Ctrl-C in a terminal does.
 func (s *sandbox) startGroup(env []string, args ...string) *runningWisp {
-	s.t.Helper()
-	return s.launch(s.home, env, &syscall.SysProcAttr{Setpgid: true}, nil, args...)
+	s.T.Helper()
+	return s.launch(s.Home, env, &syscall.SysProcAttr{Setpgid: true}, nil, args...)
 }
 
 // startWithInput is start, with stdin read from input.
 func (s *sandbox) startWithInput(env []string, input string, args ...string) *runningWisp {
-	s.t.Helper()
-	return s.launch(s.home, env, nil, strings.NewReader(input), args...)
+	s.T.Helper()
+	return s.launch(s.Home, env, nil, strings.NewReader(input), args...)
 }
 
 // launch starts wisp args… in dir, with attr (nil for none) and stdin
 // (nil for none).
 func (s *sandbox) launch(dir string, env []string, attr *syscall.SysProcAttr, stdin io.Reader, args ...string) *runningWisp {
-	s.t.Helper()
-	s.startWispd()
+	s.T.Helper()
+	s.StartWispd()
 	w := &runningWisp{s: s, exited: make(chan struct{})}
-	w.cmd = exec.Command(s.bin, args...)
+	w.cmd = exec.Command(s.Bin, args...)
 	w.cmd.Dir = dir
-	w.cmd.Env = slices.Concat(s.env, forbidStoreFor(args), s.cliEnv, env)
+	w.cmd.Env = slices.Concat(s.Env, testkit.ForbidStoreFor(args), s.CLIEnv, env)
 	w.cmd.Stdout, w.cmd.Stderr = w, w
 	w.cmd.SysProcAttr = attr
 	w.cmd.Stdin = stdin
 	if err := w.cmd.Start(); err != nil {
-		s.t.Fatal(err)
+		s.T.Fatal(err)
 	}
 	go func() {
 		err := w.cmd.Wait()
@@ -109,7 +110,7 @@ func (s *sandbox) launch(dir string, env []string, attr *syscall.SysProcAttr, st
 		}
 		close(w.exited)
 	}()
-	s.t.Cleanup(func() {
+	s.T.Cleanup(func() {
 		s.removePauses()
 		select {
 		case <-w.exited:
@@ -123,27 +124,27 @@ func (s *sandbox) launch(dir string, env []string, attr *syscall.SysProcAttr, st
 
 // signal sends sig to the wisp this test started.
 func (w *runningWisp) signal(sig os.Signal) {
-	w.s.t.Helper()
+	w.s.T.Helper()
 	if err := w.cmd.Process.Signal(sig); err != nil {
-		w.s.t.Fatal(err)
+		w.s.T.Fatal(err)
 	}
 }
 
 // signalGroup sends sig to the process group startGroup made for the
 // wisp this test started: the test's own group, led by that wisp's pid.
 func (w *runningWisp) signalGroup(sig syscall.Signal) {
-	w.s.t.Helper()
+	w.s.T.Helper()
 	if w.cmd.SysProcAttr == nil || !w.cmd.SysProcAttr.Setpgid {
-		w.s.t.Fatal("signalGroup needs a wisp started by startGroup")
+		w.s.T.Fatal("signalGroup needs a wisp started by startGroup")
 	}
 	if err := syscall.Kill(-w.cmd.Process.Pid, sig); err != nil {
-		w.s.t.Fatal(err)
+		w.s.T.Fatal(err)
 	}
 }
 
 // waitForLine waits until its output has a line containing text.
 func (w *runningWisp) waitForLine(text string) {
-	w.s.t.Helper()
+	w.s.T.Helper()
 	deadline := time.Now().Add(15 * time.Second)
 	for !strings.Contains(w.output(), text) {
 		select {
@@ -151,11 +152,11 @@ func (w *runningWisp) waitForLine(text string) {
 			if strings.Contains(w.output(), text) {
 				return
 			}
-			w.s.t.Fatalf("wisp exited %d without saying %q:\n%s", w.code, text, w.output())
+			w.s.T.Fatalf("wisp exited %d without saying %q:\n%s", w.code, text, w.output())
 		default:
 		}
 		if time.Now().After(deadline) {
-			w.s.t.Fatalf("timed out waiting for %q; wisp said:\n%s", text, w.output())
+			w.s.T.Fatalf("timed out waiting for %q; wisp said:\n%s", text, w.output())
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
@@ -163,28 +164,28 @@ func (w *runningWisp) waitForLine(text string) {
 
 // wait waits for it to exit, and gives its output and exit code.
 func (w *runningWisp) wait() (string, int) {
-	w.s.t.Helper()
+	w.s.T.Helper()
 	select {
 	case <-w.exited:
 	case <-time.After(30 * time.Second):
-		w.s.t.Fatalf("wisp %v still running after 30s:\n%s", w.cmd.Args[1:], w.output())
+		w.s.T.Fatalf("wisp %v still running after 30s:\n%s", w.cmd.Args[1:], w.output())
 	}
 	return w.output(), w.code
 }
 
 // pauseFiles are the failpoint's pause files in the sandbox's state.
 func (s *sandbox) pauseFiles() []string {
-	files, _ := filepath.Glob(s.path("state/wisp/paused-*"))
+	files, _ := filepath.Glob(s.Path("state/wisp/paused-*"))
 	return files
 }
 
 // waitForPause waits for a run to pause, and gives its pause file.
 func (s *sandbox) waitForPause() string {
-	s.t.Helper()
+	s.T.Helper()
 	var files []string
-	s.waitFor("a run to pause", func() bool { files = s.pauseFiles(); return len(files) > 0 })
+	s.WaitFor("a run to pause", func() bool { files = s.pauseFiles(); return len(files) > 0 })
 	if len(files) != 1 {
-		s.t.Fatalf("%d runs paused, want 1: %v", len(files), files)
+		s.T.Fatalf("%d runs paused, want 1: %v", len(files), files)
 	}
 	return files[0]
 }
@@ -199,8 +200,8 @@ func (s *sandbox) removePauses() {
 // query reads one row of the sandbox's database as text, its columns
 // joined by "|".
 func (s *sandbox) query(query string) string {
-	s.t.Helper()
-	return s.run(s.home, "sqlite3", s.path("state/wisp/wisp.db"), query)
+	s.T.Helper()
+	return s.Run(s.Home, "sqlite3", s.Path("state/wisp/wisp.db"), query)
 }
 
 // stepFiles are the step files in dir: what each holds, by step, for
@@ -235,7 +236,7 @@ func wantSteps(t *testing.T, dir string, want ...string) {
 // leaves it as it is. It gives the run.
 func cutShortAtStep2(t *testing.T, s *sandbox, dir string) run.Run {
 	t.Helper()
-	s.startWispd()
+	s.StartWispd()
 	return s.storeSteps(dir, "test:K", "K", stoppedOwner())
 }
 
@@ -256,28 +257,28 @@ const olderBuilds = "written by the older build\n"
 // environment is the sandbox's with WISP_TEST_MARK=stored. It holds its
 // lock.
 func (s *sandbox) storeSteps(dir, key, task string, owner run.Owner) run.Run {
-	s.t.Helper()
+	s.T.Helper()
 	if err := os.MkdirAll(dir, 0o700); err != nil {
-		s.t.Fatal(err)
+		s.T.Fatal(err)
 	}
 	now := time.Now()
 	id := qid.NewOf[qid.Run](now)
 	r := run.Run{
 		ID: id, DisplayID: id.DisplayID(), Workflow: "test/steps", Version: 1, TaskID: qid.Qid(key), Task: task,
-		Caller: actor.Actor{Kind: actor.User}, Env: append(slices.Clone(s.env), "WISP_TEST_MARK=stored"), State: run.Running, Pivot: 3, Owner: owner, Epoch: 1,
+		Caller: actor.Actor{Kind: actor.User}, Env: append(slices.Clone(s.Env), "WISP_TEST_MARK=stored"), State: run.Running, Pivot: 3, Owner: owner, Epoch: 1,
 		StartedAt: now, UpdatedAt: now,
 	}
 	for i, name := range steps {
 		file := filepath.Join(dir, name)
 		args, err := json.Marshal(map[string]string{"file": file})
 		if err != nil {
-			s.t.Fatal(err)
+			s.T.Fatal(err)
 		}
 		a := activity.Row{Seq: i + 1, Name: name, Kind: activity.Checked, Args: args, State: activity.Pending}
 		if i < 2 {
 			a.State, a.Attempts, a.StartedAt, a.FinishedAt = activity.Done, 1, now, now
 			if err := os.WriteFile(file, []byte(olderBuilds), 0o600); err != nil {
-				s.t.Fatal(err)
+				s.T.Fatal(err)
 			}
 		}
 		r.Activities = append(r.Activities, a)
@@ -286,17 +287,17 @@ func (s *sandbox) storeSteps(dir, key, task string, owner run.Owner) run.Run {
 	defer st.Close()
 	tx, err := st.DB.Begin()
 	if err != nil {
-		s.t.Fatal(err)
+		s.T.Fatal(err)
 	}
 	defer func() { _ = tx.Rollback() }()
 	if err := run.Insert(tx, r); err != nil {
-		s.t.Fatal(err)
+		s.T.Fatal(err)
 	}
 	if _, err := lock.Take(tx, key, id.Qid()); err != nil {
-		s.t.Fatal(err)
+		s.T.Fatal(err)
 	}
 	if err := tx.Commit(); err != nil {
-		s.t.Fatal(err)
+		s.T.Fatal(err)
 	}
 	return r
 }
@@ -308,14 +309,14 @@ func (s *sandbox) storeSteps(dir, key, task string, owner run.Owner) run.Run {
 // next, as its stored caller, doing again nothing that was done.
 func TestARunAnOlderBuildLeftIsFinishedByWispdAsItStarts(t *testing.T) {
 	s := newSandbox(t, "")
-	s.startWispd()
-	dir := s.path("one")
+	s.StartWispd()
+	dir := s.Path("one")
 	s.storeSteps(dir, "test:K", "K", run.Owner{}) // released by an older build's hand-off
 	if got := s.query("SELECT state, owner_pid IS NULL FROM workflow_run"); got != "running|1" {
 		t.Fatalf("the run is %q, want it left released", got)
 	}
-	s.restartWispd()
-	s.waitFor("the next wispd to finish the run", func() bool { return s.query("SELECT state FROM workflow_run") == "completed" })
+	s.RestartWispd()
+	s.WaitFor("the next wispd to finish the run", func() bool { return s.query("SELECT state FROM workflow_run") == "completed" })
 	finishedAsStored(t, dir)
 }
 
@@ -344,26 +345,26 @@ func finishedAsStored(t *testing.T, dir string) {
 // busy, as wisp add, remove, archive, rename and migrate are.
 func TestAStartThatMeetsAnOlderBuildsRunHasWispdFinishIt(t *testing.T) {
 	s := newSandbox(t, "")
-	s.env = append(s.env, "WISP_TEST_RESUME=manual")
-	s.startWispd()
-	one := s.path("one")
+	s.Env = append(s.Env, "WISP_TEST_RESUME=manual")
+	s.StartWispd()
+	one := s.Path("one")
 	r := cutShortAtStep2(t, s, one)
-	s.restartWispd() // it leaves the run as it is (WISP_TEST_RESUME=manual)
+	s.RestartWispd() // it leaves the run as it is (WISP_TEST_RESUME=manual)
 	if got := s.query("SELECT state FROM workflow_run"); got != "running" {
 		t.Fatalf("after wispd started again the run is %q, want it left running", got)
 	}
-	out, code := s.start(nil, "_test-run", "K", s.path("two")).wait()
+	out, code := s.start(nil, "_test-run", "K", s.Path("two")).wait()
 	if want := "wisp: K is busy: test/steps run " + r.DisplayID; code != 1 || !strings.Contains(out, want) {
 		t.Errorf("the start exited %d, want 1 saying %q:\n%s", code, want, out)
 	}
-	s.waitFor("wispd to finish the run", func() bool {
+	s.WaitFor("wispd to finish the run", func() bool {
 		return s.query("SELECT state FROM workflow_run WHERE id = '"+string(r.ID)+"'") == "completed"
 	})
 	finishedAsStored(t, one)
-	if out, code := s.start(nil, "_test-run", "K", s.path("two")).wait(); code != 0 {
+	if out, code := s.start(nil, "_test-run", "K", s.Path("two")).wait(); code != 0 {
 		t.Errorf("the start after it exited %d:\n%s", code, out)
 	}
-	wantSteps(t, s.path("two"), steps...)
+	wantSteps(t, s.Path("two"), steps...)
 }
 
 // wisp resume meets a run cut short that holds its task by having wispd
@@ -373,14 +374,14 @@ func TestAStartThatMeetsAnOlderBuildsRunHasWispdFinishIt(t *testing.T) {
 // then resumes the task.
 func TestResumeHasWispdFinishARunCutShortHoldingItsTask(t *testing.T) {
 	s := newSandbox(t, "")
-	s.repo("backend")
-	if out, err := s.wisp(s.path("src/backend"), "add", "T", "--no-attach"); err != nil {
+	s.Repo("backend")
+	if out, err := s.Wisp(s.Path("src/backend"), "add", "T", "--no-attach"); err != nil {
 		t.Fatalf("wisp add T: %v\n%s", err, out)
 	}
 	tid := s.query("SELECT id FROM task WHERE name = 'T'")
-	dir := s.path("one")
+	dir := s.Path("one")
 	r := s.storeSteps(dir, tid, "T", stoppedOwner())
-	_, stderr, code := s.wispSplit("wisp resume T", s.home, []string{"WISP_TEST_TOKEN=the-resumer", "WISP_TEST_MARK=the-resumer"}, "", "resume", "T", "--no-attach")
+	_, stderr, code := s.WispSplit("wisp resume T", s.Home, []string{"WISP_TEST_TOKEN=the-resumer", "WISP_TEST_MARK=the-resumer"}, "", "resume", "T", "--no-attach")
 	if code != 0 {
 		t.Fatalf("wisp resume T exited %d:\n%s", code, stderr)
 	}

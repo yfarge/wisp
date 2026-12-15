@@ -21,13 +21,13 @@ func pauseResume(step string) string { return "WISP_FAIL_ACTIVITY=resume/" + ste
 // server that died would: each has a snapshot from server 100, the last
 // to die, the first named the most recently active.
 func (s *sandbox) lost(names ...string) {
-	s.t.Helper()
-	s.repo("backend")
+	s.T.Helper()
+	s.Repo("backend")
 	for _, name := range names {
-		if out, err := s.wisp(s.path("src/backend"), "add", name, "--no-attach"); err != nil {
-			s.t.Fatalf("wisp add %s: %v\n%s", name, err, out)
+		if out, err := s.Wisp(s.Path("src/backend"), "add", name, "--no-attach"); err != nil {
+			s.T.Fatalf("wisp add %s: %v\n%s", name, err, out)
 		}
-		s.tmux("kill-session", "-t", "="+name)
+		s.Tmux("kill-session", "-t", "="+name)
 	}
 	st := s.store()
 	defer st.Close()
@@ -35,12 +35,12 @@ func (s *sandbox) lost(names ...string) {
 	for i, name := range names {
 		w, err := task.ResolveWorktree(st, "backend/"+name, "")
 		if err != nil {
-			s.t.Fatal(err)
+			s.T.Fatal(err)
 		}
 		snap := snapshot.Snapshot{Server: "100", Activity: at.Add(-time.Duration(i) * time.Minute),
 			Windows: []snapshot.Window{{Name: "backend:terminal", Panes: []snapshot.Pane{{ID: pane.ID(fakePane(uint64(i + 1))), Dir: w.Path}}}}}
 		if _, err := snapshot.Save(st, w.TaskID.Qid(), snap); err != nil {
-			s.t.Fatal(err)
+			s.T.Fatal(err)
 		}
 	}
 }
@@ -51,7 +51,7 @@ func (s *sandbox) lost(names ...string) {
 // next wisp resume --all restores only the task left.
 func TestCtrlCDuringResumeAllStopsAfterTheCurrentTask(t *testing.T) {
 	s := newSandbox(t, "")
-	t.Setenv("WISP_TMUX_SOCKET", s.sock)
+	t.Setenv("WISP_TMUX_SOCKET", s.Sock)
 	s.lost("feat", "other")
 
 	w := s.start([]string{pauseResume("rebuild")}, "resume", "--all", "--no-attach")
@@ -67,18 +67,18 @@ func TestCtrlCDuringResumeAllStopsAfterTheCurrentTask(t *testing.T) {
 	if !strings.Contains(out, "wisp: 1 session, 0 agents resumed") {
 		t.Errorf("it said:\n%s\nwant what it restored, feat, before it stopped", out)
 	}
-	if !s.hasSession("feat") || s.hasSession("other") {
-		t.Errorf("feat restored %v, other %v; want feat alone:\n%s", s.hasSession("feat"), s.hasSession("other"), out)
+	if !s.HasSession("feat") || s.HasSession("other") {
+		t.Errorf("feat restored %v, other %v; want feat alone:\n%s", s.HasSession("feat"), s.HasSession("other"), out)
 	}
 	if got := s.query("SELECT group_concat(task || ' ' || state) FROM workflow_run WHERE workflow = 'resume'"); got != "feat completed" {
 		t.Errorf("the resume runs are %q, want feat's alone, completed", got)
 	}
 
-	again, err := s.wisp(s.home, "resume", "--all", "--no-attach")
+	again, err := s.Wisp(s.Home, "resume", "--all", "--no-attach")
 	if err != nil {
 		t.Fatalf("wisp resume --all again: %v\n%s", err, again)
 	}
-	if !strings.Contains(again, "wisp: 1 session, 0 agents resumed") || !s.hasSession("other") {
+	if !strings.Contains(again, "wisp: 1 session, 0 agents resumed") || !s.HasSession("other") {
 		t.Errorf("the second resume --all said:\n%s\nwant other alone restored", again)
 	}
 	if got := s.query("SELECT count(*) FROM workflow_run WHERE workflow = 'resume' AND task = 'feat'"); got != "1" {
@@ -95,7 +95,7 @@ func TestResumeAndArchiveOfOneTaskDontInterleave(t *testing.T) {
 
 	w := s.start([]string{pauseResume("rebuild")}, "resume", "feat", "--no-attach")
 	pause := s.waitForPause()
-	out, err := s.wisp(s.home, "archive", "feat")
+	out, err := s.Wisp(s.Home, "archive", "feat")
 	if err == nil || !strings.Contains(out, "feat is busy: resume run") {
 		t.Errorf("wisp archive during the resume: %v, want it busy:\n%s", err, out)
 	}
@@ -103,7 +103,7 @@ func TestResumeAndArchiveOfOneTaskDontInterleave(t *testing.T) {
 	if got, code := w.wait(); code != 0 {
 		t.Fatalf("wisp resume exited %d:\n%s", code, got)
 	}
-	if !s.hasSession("feat") {
+	if !s.HasSession("feat") {
 		t.Error("feat's session isn't running")
 	}
 	s.archivedWhole("feat", false)
@@ -116,16 +116,16 @@ func TestAResumedAgentIsWatchedByWispd(t *testing.T) {
 	s := newSandbox(t, "[restore]\nallow = [\"fakeagent\"]\n")
 	// The agent's resume fails at once, as a gone conversation's does; a
 	// fresh one runs.
-	s.write("bin/fakeagent", "#!/bin/sh\nif [ \"$1\" = --resume ]; then echo resumed >> "+s.path("argv")+"; exec sleep 1; fi\n"+
-		"echo fresh >> "+s.path("argv")+"\nexec sleep 600\n")
-	if err := os.Chmod(s.path("bin/fakeagent"), 0o755); err != nil {
+	s.Write("bin/fakeagent", "#!/bin/sh\nif [ \"$1\" = --resume ]; then echo resumed >> "+s.Path("argv")+"; exec sleep 1; fi\n"+
+		"echo fresh >> "+s.Path("argv")+"\nexec sleep 600\n")
+	if err := os.Chmod(s.Path("bin/fakeagent"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	s.repo("backend")
-	if out, err := s.wisp(s.path("src/backend"), "add", "feat", "--no-attach"); err != nil {
+	s.Repo("backend")
+	if out, err := s.Wisp(s.Path("src/backend"), "add", "feat", "--no-attach"); err != nil {
 		t.Fatalf("wisp add: %v\n%s", err, out)
 	}
-	s.tmux("kill-session", "-t", "=feat")
+	s.Tmux("kill-session", "-t", "=feat")
 	st := s.store()
 	w, err := task.ResolveWorktree(st, "backend/feat", "")
 	if err != nil {
@@ -142,7 +142,7 @@ func TestAResumedAgentIsWatchedByWispd(t *testing.T) {
 	if _, err := agent.Start(st, p, w.TaskID.Qid(), "fakeagent", agent.SourceStartup, ""); err != nil {
 		t.Fatal(err)
 	}
-	if err := agent.SetResume(st, p, agent.Resume{Command: []string{s.path("bin/fakeagent"), "--resume", "abc"}, Cwd: w.Path}); err != nil {
+	if err := agent.SetResume(st, p, agent.Resume{Command: []string{s.Path("bin/fakeagent"), "--resume", "abc"}, Cwd: w.Path}); err != nil {
 		t.Fatal(err)
 	}
 	if err := domainconv.New(st, p, agent.Info{SessionID: "abc"}); err != nil {
@@ -150,10 +150,10 @@ func TestAResumedAgentIsWatchedByWispd(t *testing.T) {
 	}
 	st.Close()
 
-	if out, err := s.wisp(s.home, "resume", "feat", "--no-attach"); err != nil {
+	if out, err := s.Wisp(s.Home, "resume", "feat", "--no-attach"); err != nil {
 		t.Fatalf("wisp resume: %v\n%s", err, out)
 	}
-	s.waitFor("the agent to start fresh", func() bool { return strings.Contains(s.argv(), "fresh") })
+	s.WaitFor("the agent to start fresh", func() bool { return strings.Contains(s.argv(), "fresh") })
 	if got := s.argv(); got != "resumed\nfresh\n" {
 		t.Errorf("the agent ran %q, want its resume, then fresh", got)
 	}
@@ -169,9 +169,9 @@ func TestAResumedAgentIsWatchedByWispd(t *testing.T) {
 // (Decision 40, ruled as F6's consequence).
 func TestResumeAllGivesASharedConversationToTheTaskRestoredFirst(t *testing.T) {
 	s := newSandbox(t, "[restore]\nallow = [\"fakeagent\"]\n")
-	t.Setenv("WISP_TMUX_SOCKET", s.sock)
-	s.write("bin/fakeagent", "#!/bin/sh\necho \"${2:-fresh} $(basename \"$(dirname \"$PWD\")\")\" >> "+s.path("argv")+"\nexec sleep 600\n")
-	if err := os.Chmod(s.path("bin/fakeagent"), 0o755); err != nil {
+	t.Setenv("WISP_TMUX_SOCKET", s.Sock)
+	s.Write("bin/fakeagent", "#!/bin/sh\necho \"${2:-fresh} $(basename \"$(dirname \"$PWD\")\")\" >> "+s.Path("argv")+"\nexec sleep 600\n")
+	if err := os.Chmod(s.Path("bin/fakeagent"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	s.lost("a", "b") // a is the most recently active
@@ -188,7 +188,7 @@ func TestResumeAllGivesASharedConversationToTheTaskRestoredFirst(t *testing.T) {
 		if _, err := agent.Start(st, p, w.TaskID.Qid(), "fakeagent", agent.SourceStartup, ""); err != nil {
 			t.Fatal(err)
 		}
-		if err := agent.SetResume(st, p, agent.Resume{Command: []string{s.path("bin/fakeagent"), "--resume", "c"}, Cwd: w.Path}); err != nil {
+		if err := agent.SetResume(st, p, agent.Resume{Command: []string{s.Path("bin/fakeagent"), "--resume", "c"}, Cwd: w.Path}); err != nil {
 			t.Fatal(err)
 		}
 		if err := domainconv.New(st, p, agent.Info{SessionID: "c"}); err != nil {
@@ -202,14 +202,14 @@ func TestResumeAllGivesASharedConversationToTheTaskRestoredFirst(t *testing.T) {
 	}
 	st.Close()
 
-	out, err := s.wisp(s.home, "resume", "--all", "--no-attach")
+	out, err := s.Wisp(s.Home, "resume", "--all", "--no-attach")
 	if err != nil {
 		t.Fatalf("wisp resume --all: %v\n%s", err, out)
 	}
 	if !strings.Contains(out, "2 sessions, 1 agent resumed, 1 started fresh") || !strings.Contains(out, "another pane has its conversation") {
 		t.Errorf("resume --all said:\n%s\nwant one resumed, one fresh as another pane has its conversation", out)
 	}
-	s.waitFor("both agents to start", func() bool { return strings.Count(s.argv(), "\n") == 2 })
+	s.WaitFor("both agents to start", func() bool { return strings.Count(s.argv(), "\n") == 2 })
 	if got := s.argv(); !strings.Contains(got, "c a\n") || !strings.Contains(got, "fresh b\n") {
 		t.Errorf("the agents ran %q, want a's resuming c and b's fresh", got)
 	}
