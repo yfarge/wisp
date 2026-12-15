@@ -78,7 +78,7 @@ func resumeTask(ctx context.Context, c *client.Client, in wire.ResumeTask, sigs 
 		err := c.Do(ctx, client.StartBudget, http.MethodPost, wire.PathResumeTask, in, &started)
 		sayLines(err, started.Lines)
 		if err != nil {
-			return got, false, fromWire(err)
+			return got, false, client.FromWire(err)
 		}
 		if started.NoRun {
 			return got, false, nil
@@ -102,7 +102,7 @@ func resumeTask(ctx context.Context, c *client.Client, in wire.ResumeTask, sigs 
 		}
 		x, err := c.Run(ctx, readBudget, started.ID)
 		if err != nil {
-			return got, false, fromWire(err)
+			return got, false, client.FromWire(err)
 		}
 		if len(x.Result) > 0 {
 			if err := json.Unmarshal(x.Result, &got); err != nil {
@@ -124,7 +124,7 @@ func goOnAfter(ctx context.Context, c *client.Client, started wire.Started, werr
 	x, err := c.Run(ctx, readBudget, started.ID)
 	switch {
 	case err != nil:
-		return fromWire(err)
+		return client.FromWire(err)
 	case x.State == wire.RunCompleted:
 		return nil
 	case started.Undoing && (x.State == wire.RunCancelled || x.State == wire.RunFailed):
@@ -162,7 +162,7 @@ func resumeAll(ctx context.Context, c *client.Client, sigs <-chan os.Signal, noA
 	err := c.Do(ctx, readBudget, http.MethodGet, wire.PathRestore, nil, &plan)
 	sayLines(err, plan.Lines)
 	if err != nil {
-		return fromWire(err)
+		return client.FromWire(err)
 	}
 	sum := summary{skipped: plan.Skipped}
 	if len(plan.Tasks) == 0 {

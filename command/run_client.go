@@ -84,7 +84,7 @@ func runThroughWispdTo(ctx context.Context, c *client.Client, path string, in an
 				printLine(wire.RunUpdate{Line: l.Text, Stream: l.Stream}, stdout, stderr)
 			}
 		}
-		return started, false, fromWire(err)
+		return started, false, client.FromWire(err)
 	}
 	for _, l := range started.Lines {
 		printLine(wire.RunUpdate{Line: l.Text, Stream: l.Stream}, stdout, stderr)
@@ -130,7 +130,7 @@ func watchCommand(ctx context.Context, c *client.Client, s wire.Started, sigs <-
 				return false, r.err
 			}
 			if r.end.Error != nil {
-				return false, fromWire(r.end.Error)
+				return false, client.FromWire(r.end.Error)
 			}
 			return false, nil
 		case sig := <-sigs:
@@ -161,7 +161,7 @@ func watchCommand(ctx context.Context, c *client.Client, s wire.Started, sigs <-
 // on stderr.
 func askToCancel(ctx context.Context, c *client.Client, s wire.Started, stderr io.Writer) {
 	for {
-		err := fromWire(c.Do(ctx, client.CommandBudget, http.MethodPost, wire.RunAction(s.ID, wire.RunCancel), runCommand(), nil))
+		err := client.FromWire(c.Do(ctx, client.CommandBudget, http.MethodPost, wire.RunAction(s.ID, wire.RunCancel), runCommand(), nil))
 		switch {
 		case errs.CodeOf(err) == errs.Conflict:
 			// A second Ctrl-C ends ctx; the read is answered all the same.
@@ -226,7 +226,7 @@ func follow(ctx context.Context, c *client.Client, id, display string, each func
 		case unreachable(err):
 			return nil, goesOn(err)
 		case !errors.Is(err, client.ErrUnavailable):
-			return nil, fromWire(err)
+			return nil, client.FromWire(err)
 		}
 		for {
 			select {

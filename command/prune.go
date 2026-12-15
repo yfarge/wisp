@@ -74,7 +74,7 @@ func RunPrune(args []string) error {
 	var plan wire.PrunePlan
 	path := wire.PathPrune + "?older-than=" + strconv.Itoa(int(age/(24*time.Hour)))
 	if err := c.Do(ctx, client.StartBudget, http.MethodGet, path, nil, &plan); err != nil {
-		return fromWire(err)
+		return client.FromWire(err)
 	}
 	if len(plan.Candidates) == 0 {
 		fmt.Printf("wisp: nothing untouched for %s\n", days(age))

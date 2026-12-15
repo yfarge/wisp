@@ -73,7 +73,7 @@ func rerun(name string) error {
 	var steps wire.SetupSteps
 	if err := c.Do(ctx, readBudget, http.MethodPost, wire.PathSetupTask, wire.SetupTask{TaskRef: wire.TaskRef{Ref: name}}, &steps); err != nil {
 		sayLines(err, nil)
-		return fromWire(err)
+		return client.FromWire(err)
 	}
 	failed := false
 	for _, s := range steps.Steps {
@@ -109,7 +109,7 @@ func setupHere(ctx context.Context, c *client.Client, h wire.SetupHere) error {
 	if err := c.Do(ctx, readBudget, http.MethodPost, wire.PathSetupTask,
 		wire.SetupTask{TaskRef: wire.TaskRef{Ref: h.Address}, Here: true}, &run); err != nil {
 		sayLines(err, nil)
-		return fromWire(err)
+		return client.FromWire(err)
 	}
 	code, err := runSetupScript(ctx, run.SetupScript)
 	if err != nil {
@@ -144,7 +144,7 @@ func setupInWindow(ref, address string) error {
 	if err := c.Do(ctx, readBudget, http.MethodPost, wire.SetupAction(ref, wire.SetupStartedAction),
 		wire.SetupStarted{TaskRef: wire.TaskRef{Ref: address}, Pane: os.Getenv("TMUX_PANE")}, &run); err != nil {
 		sayLines(err, nil)
-		err = fromWire(err)
+		err = client.FromWire(err)
 		if !onTerminal(os.Stdin) {
 			return err
 		}
@@ -168,14 +168,14 @@ func setupInWindow(ref, address string) error {
 		fmt.Printf("\nlog: %s\n", run.Log)
 		if waitKey("r retry · q close") != 'r' {
 			if err := c.Do(ctx, readBudget, http.MethodPost, wire.SetupAction(run.ID, wire.SetupClosedAction), struct{}{}, &wire.Said{}); err != nil {
-				logErr("clearing the setup window's status", fromWire(err))
+				logErr("clearing the setup window's status", client.FromWire(err))
 			}
 			return errs.Quiet(errs.Internal)
 		}
 		var next wire.SetupRun
 		if err := c.Do(ctx, readBudget, http.MethodPost, wire.SetupAction(run.ID, wire.SetupRetryAction), struct{}{}, &next); err != nil {
 			sayLines(err, nil)
-			fmt.Fprintf(os.Stderr, "wisp: %v\n", fromWire(err))
+			fmt.Fprintf(os.Stderr, "wisp: %v\n", client.FromWire(err))
 			waitKey("q close")
 			return errs.Quiet(errs.Internal)
 		}
@@ -212,7 +212,7 @@ func finishSetup(ctx context.Context, c *client.Client, id string, code int) {
 			return
 		}
 		if !errors.Is(err, client.ErrMissed) {
-			fmt.Fprintf(os.Stderr, "wisp: recording the setup run's end: %v\n", fromWire(err))
+			fmt.Fprintf(os.Stderr, "wisp: recording the setup run's end: %v\n", client.FromWire(err))
 			return
 		}
 		if !time.Now().Before(deadline) {
@@ -273,8 +273,8 @@ func waitForSetup(ref string) error {
 		}
 		s, err := c.SetupState(ctx, readBudget, ref)
 		if err != nil {
-			if refusal(err) {
-				return fromWire(err)
+			if client.Refused(err) {
+				return client.FromWire(err)
 			}
 			missed(err)
 			continue
@@ -297,13 +297,6 @@ func waitForSetup(ref string) error {
 
 // waitEvery is how often wisp setup --wait reads the setup again.
 const waitEvery = time.Second
-
-// refusal reports whether err is wispd's answer refusing the request, not
-// a miss: no wispd, no answer in time, or wispd's own failure.
-func refusal(err error) bool {
-	var we *wire.Error
-	return errors.As(err, &we) && we.Code != string(errs.Internal)
-}
 
 // execSelf runs this command again in this process, with the executable
 // now at this wisp's path: the new build, once an upgrade replaced it.

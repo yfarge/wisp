@@ -17,7 +17,7 @@ const readBudget = 5 * time.Second
 func items(ctx context.Context, c *client.Client, budget time.Duration) ([]view.Item, error) {
 	got, err := c.Tasks(ctx, budget)
 	if err != nil {
-		return nil, fromWire(err)
+		return nil, client.FromWire(err)
 	}
 	return itemsOf(got), nil
 }

@@ -35,4 +35,11 @@
 // stays unavailable is the caller's call. HoldLock holds wispd's lock file
 // (Paths.Lock): wispd for its whole life, and wisp db restore while it
 // restores with wispd down, so no wispd starts meanwhile.
+//
+// What every app does with wispd's answers is here too. FromWire turns a
+// *wire.Error back into the typed error it came from; Refused tells wispd
+// refusing a request from a miss, and Missed is wispd not answering: down,
+// slow, or of another build's API. AppLog adds a line to an app's log
+// (Paths.LogFile: hook.log, beside wispd's log), and never fails its
+// caller.
 package client

@@ -207,9 +207,9 @@ func pickerFeed(ctx context.Context, c *client.Client, p client.Paths, kick func
 
 // watchProblem is how the picker says why wispd's watch ended: "wispd: "
 // and the error, without a "wispd: " or "wispd is unavailable: " of its
-// own (fromWire adds the first to a code wisp doesn't know).
+// own (client.FromWire adds the first to a code wisp doesn't know).
 func watchProblem(err error) string {
-	text := fromWire(err).Error()
+	text := client.FromWire(err).Error()
 	text = strings.TrimPrefix(text, client.ErrUnavailable.Error()+": ")
 	text = strings.TrimPrefix(text, "wispd: ")
 	return "wispd: " + text

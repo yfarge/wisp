@@ -68,7 +68,7 @@ func RunWorkflow(args []string) error {
 	case "list":
 		got, err := c.Runs(ctx, readBudget, all)
 		if err != nil {
-			return fromWire(err)
+			return client.FromWire(err)
 		}
 		printRuns(os.Stdout, got.Runs, time.Now())
 		return nil
@@ -81,7 +81,7 @@ func RunWorkflow(args []string) error {
 	}
 	r, err := c.Run(ctx, readBudget, rest[0])
 	if err != nil {
-		return fromWire(err)
+		return client.FromWire(err)
 	}
 	return actInWispd(ctx, c, sub, r, abandon)
 }
@@ -97,7 +97,7 @@ func actInWispd(ctx context.Context, c *client.Client, sub string, r wire.Run, a
 	case abandon:
 		var got wire.Run
 		if err := c.Do(ctx, client.CommandBudget, http.MethodPost, wire.RunAction(r.ID, wire.RunAbandon), runCommand(), &got); err != nil {
-			return fromWire(err)
+			return client.FromWire(err)
 		}
 		printRun(os.Stdout, got, time.Now())
 		return nil
@@ -112,7 +112,7 @@ func actInWispd(ctx context.Context, c *client.Client, sub string, r wire.Run, a
 	defer stop()
 	var was wire.Run
 	if err := c.Do(ctx, client.CommandBudget, http.MethodPost, wire.RunAction(r.ID, wire.RunCancel), runCommand(), &was); err != nil {
-		return fromWire(err)
+		return client.FromWire(err)
 	}
 	if ownerRuns(was) {
 		return followCancel(ctx, c, was, sigs)
@@ -130,7 +130,7 @@ func actInWispd(ctx context.Context, c *client.Client, sub string, r wire.Run, a
 	case err != nil:
 		return err
 	case rerr != nil:
-		return fromWire(rerr)
+		return client.FromWire(rerr)
 	}
 	printRun(os.Stdout, got, time.Now())
 	return nil
@@ -172,7 +172,7 @@ func cancelOutcome(r wire.Run) error {
 func showAgain(ctx context.Context, c *client.Client, id string) error {
 	r, err := c.Run(ctx, readBudget, id)
 	if err != nil {
-		return fromWire(err)
+		return client.FromWire(err)
 	}
 	printRun(os.Stdout, r, time.Now())
 	return nil

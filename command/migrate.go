@@ -191,7 +191,7 @@ func migratePlan(ctx context.Context, c *client.Client, names []string) (wire.Mi
 	var plan wire.MigratePlan
 	err := c.Do(ctx, readBudget, http.MethodGet, path, nil, &plan)
 	sayLines(err, plan.Lines)
-	return plan, fromWire(err)
+	return plan, client.FromWire(err)
 }
 
 // finishUndos has wispd take on the migrate runs whose undo is under way
@@ -233,7 +233,7 @@ func finishUndos(ctx context.Context, c *client.Client, sigs <-chan os.Signal, s
 func postMigrate(ctx context.Context, c *client.Client, path string, done *wire.MigrateDone) error {
 	err := c.Do(ctx, client.StartBudget, http.MethodPost, path, runCommand(), done)
 	sayLines(err, done.Lines)
-	return fromWire(err)
+	return client.FromWire(err)
 }
 
 // sayLines says lines, each on its stream, or, for err, the lines wispd
@@ -254,7 +254,7 @@ func startMigrate(ctx context.Context, c *client.Client, s wire.MigrateStep, nam
 	err := c.Do(ctx, client.StartBudget, http.MethodPost, wire.PathMigrateRun,
 		wire.MigrateTask{RunCommand: runCommand(), Task: s.TaskID, Names: names}, &started)
 	sayLines(err, started.Lines)
-	return started, fromWire(err)
+	return started, client.FromWire(err)
 }
 
 // migrateTask moves one task (s) in a run of the migrate workflow in

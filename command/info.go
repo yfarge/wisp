@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"wisp/lib/client"
 	"wisp/lib/common/errs"
 	"wisp/lib/domain-orchestration/view"
 	"wisp/lib/domain-status/status"
@@ -41,7 +42,7 @@ func RunInfo(args []string) error {
 	}
 	got, err := c.Task(ctx, readBudget, name)
 	if err != nil {
-		return fromWire(err)
+		return client.FromWire(err)
 	}
 	printInfo(os.Stdout, itemOf(got.Task), got.Worktree)
 	return nil

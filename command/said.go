@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"time"
 
+	"wisp/lib/client"
 	"wisp/lib/wire"
 )
 
@@ -28,5 +29,5 @@ func askWispdWithin(budget time.Duration, path string, in any) error {
 	var said wire.Said
 	err = c.Do(ctx, budget, http.MethodPost, path, in, &said)
 	sayLines(err, said.Lines)
-	return fromWire(err)
+	return client.FromWire(err)
 }
