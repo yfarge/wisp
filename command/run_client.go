@@ -165,7 +165,7 @@ func askToCancel(ctx context.Context, c *client.Client, s wire.Started, stderr i
 		switch {
 		case errs.CodeOf(err) == errs.Conflict:
 			// A second Ctrl-C ends ctx; the read is answered all the same.
-			if got, rerr := c.Run(context.WithoutCancel(ctx), readBudget, s.ID); rerr == nil && got.State == "interrupted" && !got.Undoing {
+			if got, rerr := c.Run(context.WithoutCancel(ctx), readBudget, s.ID); rerr == nil && got.State == wire.RunInterrupted && !got.Undoing {
 				fmt.Fprintln(stderr, "wisp: past the point of no return; finishing")
 			}
 			return

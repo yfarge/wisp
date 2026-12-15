@@ -47,6 +47,11 @@ const (
 	RunFailed    = "failed"
 )
 
+// RunInterrupted is the state a running or undoing run reads as when no
+// live process owns it (run.Interrupted). It is no run.State: view's
+// RunRow and wispd's runner give it in State's place.
+const RunInterrupted = "interrupted"
+
 // PruneGone is a prune candidate's state when its worktree's folder is
 // gone (prune.Gone).
 const PruneGone = "worktree gone"

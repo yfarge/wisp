@@ -3,10 +3,12 @@ package wispd
 import (
 	"slices"
 	"testing"
+	"time"
 
 	"wisp/lib/domain-agent/harness"
 	addtask "wisp/lib/domain-orchestration/add"
 	pruneplan "wisp/lib/domain-orchestration/prune"
+	"wisp/lib/domain-orchestration/view"
 	wfrun "wisp/lib/domain-platform-workflow/run"
 	setupruns "wisp/lib/domain-setup/runs"
 	panestatus "wisp/lib/domain-status/status"
@@ -56,5 +58,20 @@ func TestWireVocabularyMatchesTheDomains(t *testing.T) {
 	}
 	if !slices.Equal(wire.Harnesses, names) {
 		t.Errorf("wire.Harnesses = %q, harness.Adapters() are %q", wire.Harnesses, names)
+	}
+}
+
+// A running run with no live owner reads as interrupted: view's word,
+// which wispd's runner and the apps compare as wire.RunInterrupted. No
+// run.State holds it, so the pin is what Assemble gives.
+func TestWireRunInterruptedIsViewsWord(t *testing.T) {
+	id := tasks.ID("a")
+	f := view.Facts{
+		Tasks: map[tasks.ID]tasks.Task{id: {ID: id, Name: "a", Folder: "/tasks/a"}},
+		Runs:  map[tasks.ID]wfrun.Run{id: {ID: "r", DisplayID: "r1", Workflow: "add", State: wfrun.Running}},
+	}
+	items := view.Assemble(f, time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC))
+	if len(items) != 1 || items[0].Run.State != wire.RunInterrupted {
+		t.Errorf("an ownerless running run's items = %+v, want one whose run is %q", items, wire.RunInterrupted)
 	}
 }

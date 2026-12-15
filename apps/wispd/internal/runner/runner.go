@@ -900,7 +900,7 @@ func (r *Runner) ReleaseAll(ctx context.Context) {
 
 // RunOf is a run as `wisp workflow` prints it. It leaves out the input, the
 // environment and each activity's arguments and output. interrupted makes the
-// state "interrupted".
+// state wire.RunInterrupted.
 func RunOf(r run.Run, interrupted bool) wire.Run {
 	w := wire.Run{
 		ID: string(r.ID.Qid()), DisplayID: r.DisplayID, Workflow: r.Workflow, Version: r.Version,
@@ -912,7 +912,7 @@ func RunOf(r run.Run, interrupted bool) wire.Run {
 		Activities: []wire.Activity{},
 	}
 	if interrupted {
-		w.State = "interrupted"
+		w.State = wire.RunInterrupted
 		w.Undoing = r.State == run.Undoing
 	}
 	for _, a := range r.Activities {

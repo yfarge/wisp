@@ -159,7 +159,7 @@ func cancelOutcome(r wire.Run) error {
 		return nil
 	case wire.RunParked:
 		return errs.New(errs.Parked, "%s: %s parked at %s: %s; wisp workflow show %s", r.Task, r.Workflow, r.At, r.Reason, id)
-	case "interrupted":
+	case wire.RunInterrupted:
 		if r.Undoing {
 			return errs.New(errs.Conflict, "run %[1]s was cut short while it was undone: wisp workflow cancel %[1]s finishes the undo", id)
 		}
