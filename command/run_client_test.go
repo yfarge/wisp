@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"os"
 	"strings"
@@ -55,6 +56,12 @@ const fakeStart = "/v1/test/start"
 var started = wire.Started{ID: "qid::run:r", DisplayID: "rrrr1111"}
 
 func (f *fakeWispd) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	// The whole request is read before the answer, as wispd's handlers
+	// read it. A server that answers and closes with the body unread
+	// breaks the client's write of the rest (EPIPE, or ENOTCONN on macOS)
+	// when the request is more than the server reads at first: a start
+	// carries the caller's environment.
+	body, _ := io.ReadAll(r.Body)
 	switch {
 	case r.Method == http.MethodPost && r.URL.Path == fakeStart:
 		_ = json.NewEncoder(w).Encode(started)
@@ -76,7 +83,7 @@ func (f *fakeWispd) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
 		f.cancels++
 		gone := f.cancels <= f.down
-		_ = json.NewDecoder(r.Body).Decode(&f.body)
+		_ = json.Unmarshal(body, &f.body)
 		f.mu.Unlock()
 		if gone {
 			conn, _, _ := w.(http.Hijacker).Hijack()

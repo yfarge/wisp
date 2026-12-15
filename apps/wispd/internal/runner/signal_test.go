@@ -22,7 +22,6 @@ import (
 func TestAReleaseIsNeverDropped(t *testing.T) {
 	x := newExecution()
 	defer close(x.done)
-	go x.forward()
 	for range 100 { // far more than wait: the rest are dropped
 		x.signal(run.Cancel)
 	}
