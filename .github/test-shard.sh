@@ -19,4 +19,7 @@ if [ "$shard" = 0 ]; then
 fi
 names=$(go test -list '.*' "${slow[@]}" | grep -E '^(Test|Example|Fuzz)' | sort -u | awk -v n="$n" -v s="$shard" 'NR % n == s % n')
 [ -n "$names" ] || { echo "shard $shard has no tests"; exit 1; }
-go test -count=1 "${slow[@]}" -run "^($(echo "$names" | paste -sd'|' -))\$"
+# -p 1: one slow package at a time, as when command was the only one; run
+# together they double the wispds starting at once, past a test wispd's 2 s
+# to answer health.
+go test -p 1 -count=1 "${slow[@]}" -run "^($(echo "$names" | paste -sd'|' -))\$"
