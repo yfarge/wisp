@@ -8,16 +8,17 @@ import (
 	"strconv"
 
 	"wisp/lib/common/errs"
-	claudeh "wisp/lib/domain-agent/harness/claude"
-	"wisp/lib/domain-session/snapshot"
+	"wisp/lib/common/proc"
+	"wisp/lib/gateway/claude"
+	"wisp/lib/gateway/process"
 	"wisp/lib/gateway/tmux"
 	"wisp/lib/wire"
 )
 
 // processes lists every process with its parent, state and arguments:
 // none when ps fails.
-func processes() []snapshot.Proc {
-	procs, _ := snapshot.Procs()
+func processes() []proc.Proc {
+	procs, _ := process.Procs(context.Background())
 	return procs
 }
 
@@ -113,7 +114,7 @@ func setResume(r hookReach, rerr error, target string, args []string, read func(
 		return r.postPane(wire.EventPaneSetResume, wire.PaneHook{Clear: true}, p, nil, cwd)
 	}
 	if owner == 0 {
-		owner, _ = claudeh.AgentArgs(os.Getppid(), p.PID, processes()) // the agent that ran this command
+		owner, _ = claude.AgentArgs(os.Getppid(), p.PID, processes()) // the agent that ran this command
 	}
 	return r.postPane(wire.EventPaneSetResume, wire.PaneHook{Command: cmd}, p, hookOwner(owner, nil), cwd)
 }

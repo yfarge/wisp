@@ -9,6 +9,7 @@ import (
 	"wisp/lib/common/errs"
 	"wisp/lib/domain-repo/permissions"
 	"wisp/lib/domain-task/task"
+	"wisp/lib/gateway/claude"
 	"wisp/lib/wire"
 )
 
@@ -36,7 +37,7 @@ func (d Deps) router(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ans := wire.RouterAnswer{Repos: []wire.RouterRepo{}}
-	if !permissions.MayTarget(call.Event, call.Input) || call.Cwd == "" {
+	if !claude.MayTarget(call.Event, call.Input) || call.Cwd == "" {
 		write(w, ans, nil)
 		return
 	}

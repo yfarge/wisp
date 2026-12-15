@@ -6,9 +6,11 @@ import (
 	"strings"
 	"time"
 
+	"wisp/lib/common/proc"
 	"wisp/lib/common/qid"
 	"wisp/lib/domain-session/pane"
 	"wisp/lib/domain-session/session"
+	"wisp/lib/gateway/process"
 	"wisp/lib/gateway/sqlite"
 	"wisp/lib/gateway/tmux"
 )
@@ -33,13 +35,13 @@ type Capturer struct {
 // saved. procs is the process
 // table, for each pane's foreground command. With no tmux server running,
 // the last snapshots stand.
-func (c Capturer) Capture(st *sqlite.Store, procs []Proc) {
+func (c Capturer) Capture(st *sqlite.Store, procs []proc.Proc) {
 	c.CaptureContext(context.Background(), st, procs)
 }
 
 // CaptureContext is Capture, killing its tmux reads once ctx ends: then
 // the last snapshots stand. Resolve and Register take no ctx.
-func (c Capturer) CaptureContext(ctx context.Context, st *sqlite.Store, procs []Proc) {
+func (c Capturer) CaptureContext(ctx context.Context, st *sqlite.Store, procs []proc.Proc) {
 	server, err := tmux.DisplayMessageContext(ctx, "", "#{start_time}")
 	if err != nil || server == "" {
 		return // tmux isn't running: the last snapshot stands
@@ -103,10 +105,10 @@ func (c Capturer) CaptureContext(ctx context.Context, st *sqlite.Store, procs []
 	}
 }
 
-// CaptureNow is Capture with the process table read now (Procs). One ps
-// can't give is logged, and the snapshots are taken without it.
+// CaptureNow is Capture with the process table read now (process.Procs).
+// One ps can't give is logged, and the snapshots are taken without it.
 func (c Capturer) CaptureNow(st *sqlite.Store) {
-	procs, err := Procs()
+	procs, err := process.Procs(context.Background())
 	if err != nil {
 		c.logf("reading the process table for the snapshots: %v", err)
 	}

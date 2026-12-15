@@ -2,7 +2,7 @@
 
 What wisp knows about each agent harness: the programs that run an agent, such as Claude Code.
 
-`Adapter` has two methods: `Name`, the name the agent table stores, and `Recognises`, which says whether a process's command line, split into words, is that harness's agent. `Adapters()` lists every harness wisp knows: `claude` only. Each harness has its own folder (`claude/`) with its resume command, its command line and its processes.
+`Adapter` has two methods: `Name`, the name the agent table stores, and `Recognises`, which says whether a process's command line, split into words, is that harness's agent. `Adapters()` lists every harness wisp knows: `claude` only. Each harness has its own folder (`claude/`) with its resume command and a task folder's settings; what its processes and command line say (`IsClaude`, `AgentArgs`, `ResumedSession`) is its gateway's (`lib/gateway/claude`).
 
 `caller.Decide` asks `Recognises` of each process from a caller up to and including its pane's first process. A recognised one makes the caller an agent (see `../caller/README.md`). Nothing here reads the process table: the caller passes the words.
 

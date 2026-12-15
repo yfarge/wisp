@@ -8,11 +8,11 @@ import (
 	"testing"
 
 	"wisp/lib/common/actor"
+	"wisp/lib/common/proc"
 	"wisp/lib/common/qid"
 	"wisp/lib/common/qid/qidtest"
 	"wisp/lib/domain-agent/agent"
 	"wisp/lib/domain-agent/caller"
-	"wisp/lib/domain-session/snapshot"
 	"wisp/lib/gateway/tmux"
 )
 
@@ -62,10 +62,10 @@ func lookups(hash [32]byte) caller.Lookups {
 // chain lists processes, each the parent of the next: chain(100, "-zsh",
 // "claude") is -zsh (pid 100) running claude (pid 101). The last is the
 // caller.
-func chain(first int, args ...string) []snapshot.Proc {
-	procs := []snapshot.Proc{}
+func chain(first int, args ...string) []proc.Proc {
+	procs := []proc.Proc{}
 	for i, a := range args {
-		procs = append(procs, snapshot.Proc{PID: first + i, PPID: first + i - 1, Args: a})
+		procs = append(procs, proc.Proc{PID: first + i, PPID: first + i - 1, Args: a})
 	}
 	procs[0].PPID = 1
 	return procs
@@ -73,10 +73,10 @@ func chain(first int, args ...string) []snapshot.Proc {
 
 // evidence is a caller at the end of procs, with no token, no AI_AGENT
 // and no pane hint.
-func evidence(procs []snapshot.Proc) caller.Evidence {
+func evidence(procs []proc.Proc) caller.Evidence {
 	return caller.Evidence{
 		Self:  procs[len(procs)-1].PID,
-		Procs: func() ([]snapshot.Proc, error) { return procs, nil },
+		Procs: func() ([]proc.Proc, error) { return procs, nil },
 		Panes: func() ([]tmux.Pane, error) { return panes, nil },
 	}
 }
@@ -115,7 +115,7 @@ func TestATokenThatMatchesNamesItsAgent(t *testing.T) {
 	e := caller.Evidence{
 		Token:    caller.ClaimOf(tok),
 		TmuxPane: "%2",
-		Procs:    notRead[[]snapshot.Proc](t, "the process table"),
+		Procs:    notRead[[]proc.Proc](t, "the process table"),
 		Panes:    notRead[[]tmux.Pane](t, "tmux's panes"),
 	}
 	if got := decide(t, e, lookups(hash)); !reflect.DeepEqual(got, agentInA) {
@@ -151,7 +151,7 @@ func TestATokenThatDoesntMatchIsAnAgentWithNoTask(t *testing.T) {
 			// gets no pane from its processes either.
 			e := evidence(chain(100, "-zsh", "claude", "wisp"))
 			e.Token, e.TmuxPane = caller.ClaimOf(c.tok), "%1"
-			e.Procs, e.Panes = notRead[[]snapshot.Proc](t, "the process table"), notRead[[]tmux.Pane](t, "tmux's panes")
+			e.Procs, e.Panes = notRead[[]proc.Proc](t, "the process table"), notRead[[]tmux.Pane](t, "tmux's panes")
 			if got := decide(t, e, lookups(hash)); !reflect.DeepEqual(got, noTask) {
 				t.Errorf("Decide = %+v, want %+v", got, noTask)
 			}
@@ -246,11 +246,11 @@ func TestTheTmuxPaneHintCantWidenAnAgent(t *testing.T) {
 func TestAHarnessAboveThePaneDoesntCount(t *testing.T) {
 	for _, c := range []struct {
 		name  string
-		procs []snapshot.Proc
+		procs []proc.Proc
 		want  actor.Actor
 	}{
 		{"a tmux server started under Claude", append(chain(10, "claude", "tmux new-session"),
-			snapshot.Proc{PID: 100, PPID: 11, Args: "-zsh"}, snapshot.Proc{PID: 101, PPID: 100, Args: "wisp add"}), userInA},
+			proc.Proc{PID: 100, PPID: 11, Args: "-zsh"}, proc.Proc{PID: 101, PPID: 100, Args: "wisp add"}), userInA},
 		{"a Claude with no pane below it", chain(500, "claude", "go test ./...", "wisp add"), actor.Actor{Kind: actor.User}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -270,7 +270,7 @@ func TestAHarnessAboveThePaneDoesntCount(t *testing.T) {
 func TestNoTmuxServerIsTheUserWithoutReadingPs(t *testing.T) {
 	e := caller.Evidence{
 		Self:  42,
-		Procs: notRead[[]snapshot.Proc](t, "the process table"),
+		Procs: notRead[[]proc.Proc](t, "the process table"),
 		Panes: func() ([]tmux.Pane, error) { return nil, tmux.ErrNoServer },
 	}
 	if got := decide(t, e, lookups([32]byte{})); !reflect.DeepEqual(got, actor.Actor{Kind: actor.User}) {
@@ -292,7 +292,7 @@ func TestAnUnreadableProcessTableLeavesTheParentOut(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			e := evidence(chain(100, "-zsh", "claude", "wisp add"))
-			e.Procs = func() ([]snapshot.Proc, error) { return nil, errors.New("ps: exit status 1") }
+			e.Procs = func() ([]proc.Proc, error) { return nil, errors.New("ps: exit status 1") }
 			e.AIAgent, e.TmuxPane, e.TmuxSocket = c.aiAgent, "%1", socket
 			got, err := caller.Decide(e, lookups([32]byte{}))
 			if !reflect.DeepEqual(got, c.want) {
@@ -361,7 +361,7 @@ func TestAnEndedAgentsTokenHasNoTask(t *testing.T) {
 	}
 	e := caller.Evidence{
 		Token: caller.ClaimOf(tok),
-		Procs: notRead[[]snapshot.Proc](t, "the process table"),
+		Procs: notRead[[]proc.Proc](t, "the process table"),
 		Panes: notRead[[]tmux.Pane](t, "tmux's panes"),
 	}
 	if got := decide(t, e, l); !reflect.DeepEqual(got, noTask) {

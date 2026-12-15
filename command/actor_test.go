@@ -9,10 +9,10 @@ import (
 	"testing"
 
 	"wisp/lib/common/actor"
+	"wisp/lib/common/proc"
 	"wisp/lib/common/qid"
 	"wisp/lib/common/qid/qidtest"
 	eventlog "wisp/lib/domain-platform-events/log"
-	"wisp/lib/domain-session/snapshot"
 	"wisp/lib/gateway/sqlite"
 	"wisp/lib/gateway/tmux"
 	"wisp/lib/wire"
@@ -38,7 +38,7 @@ func fakeProcesses(t *testing.T, panes []tmux.Pane, err error) {
 			panes[i].Socket = fakeSocket
 		}
 	}
-	fakeProcessTable(t, []snapshot.Proc{{PID: os.Getpid(), PPID: actingPID, Args: "wisp"}, {PID: actingPID, PPID: 1, Args: "-zsh"}}, nil)
+	fakeProcessTable(t, []proc.Proc{{PID: os.Getpid(), PPID: actingPID, Args: "wisp"}, {PID: actingPID, PPID: 1, Args: "-zsh"}}, nil)
 	oldPanes := listPanes
 	listPanes = func() ([]tmux.Pane, error) { return panes, err }
 	t.Cleanup(func() { listPanes = oldPanes })
@@ -46,10 +46,10 @@ func fakeProcesses(t *testing.T, panes []tmux.Pane, err error) {
 
 // fakeProcessTable stands in for ps, which lists procs or fails with err.
 // It forgets the caller decided before and after.
-func fakeProcessTable(t *testing.T, procs []snapshot.Proc, err error) {
+func fakeProcessTable(t *testing.T, procs []proc.Proc, err error) {
 	t.Helper()
 	old := readProcesses
-	readProcesses = func() ([]snapshot.Proc, error) { return procs, err }
+	readProcesses = func() ([]proc.Proc, error) { return procs, err }
 	forgetActor()
 	t.Cleanup(func() { readProcesses = old; forgetActor() })
 }
@@ -76,11 +76,11 @@ func TestAClaudeParentInThePaneIsAnAgent(t *testing.T) {
 	panes := []tmux.Pane{{ID: "%5", PID: actingPID, WsPane: fakePane(1), WsSession: fakeTask(1)}}
 	for _, c := range []struct {
 		name  string
-		procs []snapshot.Proc
+		procs []proc.Proc
 		want  string
 	}{
-		{"claude in the pane", []snapshot.Proc{{PID: os.Getpid(), PPID: 150, Args: "wisp"}, {PID: 150, PPID: actingPID, Args: "claude"}, {PID: actingPID, PPID: 1, Args: "-zsh"}}, actor.Agent},
-		{"claude above the pane", []snapshot.Proc{{PID: os.Getpid(), PPID: actingPID, Args: "wisp"}, {PID: actingPID, PPID: 50, Args: "-zsh"}, {PID: 50, PPID: 1, Args: "claude"}}, actor.User},
+		{"claude in the pane", []proc.Proc{{PID: os.Getpid(), PPID: 150, Args: "wisp"}, {PID: 150, PPID: actingPID, Args: "claude"}, {PID: actingPID, PPID: 1, Args: "-zsh"}}, actor.Agent},
+		{"claude above the pane", []proc.Proc{{PID: os.Getpid(), PPID: actingPID, Args: "wisp"}, {PID: actingPID, PPID: 50, Args: "-zsh"}, {PID: 50, PPID: 1, Args: "claude"}}, actor.User},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			fakeProcesses(t, panes, nil)
@@ -100,7 +100,7 @@ func TestTheCallerIsDecidedOnce(t *testing.T) {
 	lists, reads := 0, 0
 	listed, read := listPanes, readProcesses
 	listPanes = func() ([]tmux.Pane, error) { lists++; return listed() }
-	readProcesses = func() ([]snapshot.Proc, error) { reads++; return read() }
+	readProcesses = func() ([]proc.Proc, error) { reads++; return read() }
 	t.Setenv("AI_AGENT", "claude-code")
 	if first, second := caller(), caller(); first.Kind != actor.Agent || !reflect.DeepEqual(second, first) {
 		t.Errorf("caller() = %+v, then %+v; want an agent twice", first, second)

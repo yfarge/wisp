@@ -10,10 +10,10 @@ import (
 	"testing"
 
 	"wisp/lib/common/actor"
+	"wisp/lib/common/proc"
 	"wisp/lib/common/shellquote"
 	"wisp/lib/domain-agent/agent"
 	agentcaller "wisp/lib/domain-agent/caller"
-	"wisp/lib/domain-session/snapshot"
 	"wisp/lib/gateway/sqlite"
 	"wisp/lib/gateway/tmux"
 	"wisp/lib/testkit"
@@ -558,7 +558,7 @@ func (s *sandbox) decideToken(tok string) actor.Actor {
 	unread := func() error { return fmt.Errorf("a token's caller needs no ps or tmux") }
 	a, err := agentcaller.Decide(agentcaller.Evidence{
 		Token: agentcaller.ClaimOf(tok),
-		Procs: func() ([]snapshot.Proc, error) { return nil, unread() },
+		Procs: func() ([]proc.Proc, error) { return nil, unread() },
 		Panes: func() ([]tmux.Pane, error) { return nil, unread() },
 	}, storeLookups(st))
 	if err != nil {

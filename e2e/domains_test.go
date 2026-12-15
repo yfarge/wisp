@@ -1,11 +1,13 @@
 package e2e
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
 	"time"
 
+	"wisp/lib/common/proc"
 	"wisp/lib/domain-agent/agent"
 	agentcaller "wisp/lib/domain-agent/caller"
 	"wisp/lib/domain-orchestration/resume"
@@ -69,8 +71,8 @@ var listPanes = tmux.ListPanes
 func setPaneTag(tmuxPane, id string) error { return tmux.SetPaneOption(tmuxPane, pane.Tag, id) }
 
 // processes is ps's process table, nil when ps fails.
-func processes() []snapshot.Proc {
-	procs, _ := snapshot.Procs()
+func processes() []proc.Proc {
+	procs, _ := process.Procs(context.Background())
 	return procs
 }
 

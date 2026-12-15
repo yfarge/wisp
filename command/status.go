@@ -19,7 +19,6 @@ import (
 	"wisp/lib/common/errs"
 	"wisp/lib/common/shellquote"
 	agentcaller "wisp/lib/domain-agent/caller"
-	claudeh "wisp/lib/domain-agent/harness/claude"
 	policycheck "wisp/lib/domain-platform-policy/check"
 	"wisp/lib/domain-status/status"
 	"wisp/lib/gateway/claude"
@@ -195,21 +194,21 @@ func runHook(event string, stdin io.Reader, reach func() (hookReach, error), rea
 	if target == "" {
 		return nil
 	}
-	act := status.Map(event, in)
+	signal := claude.SignalOf(event, in)
 	resume := event == "SessionStart" || event == "CwdChanged"
-	if act.Kind == status.KindIgnore && !resume {
+	if signal == claude.Nothing && !resume {
 		return nil
 	}
 	// A `claude -p` run in the pane, started by its agent or a script, has
 	// the pane's $TMUX_PANE, so its hooks come here too. It isn't the pane's
 	// agent: its status and conversation aren't the pane's.
 	procs := processes()
-	if claudeh.UnderPrintRun(os.Getppid(), procs) {
+	if claude.UnderPrintRun(os.Getppid(), procs) {
 		return nil
 	}
 	p, err := read(target)
 	if err != nil {
-		if act.Kind != status.KindIgnore {
+		if signal != claude.Nothing {
 			fmt.Fprintf(os.Stderr, "wisp: %v\n", err)
 		}
 		return nil
@@ -227,7 +226,7 @@ func runHook(event string, stdin io.Reader, reach func() (hookReach, error), rea
 	if event == "SessionStart" {
 		// ps gives a command line, not argv: an argument with a space in
 		// it comes back split.
-		env.Owner = hookOwner(claudeh.AgentArgs(os.Getppid(), p.PID, procs))
+		env.Owner = hookOwner(claude.AgentArgs(os.Getppid(), p.PID, procs))
 		if envFile = r.getenv("CLAUDE_ENV_FILE"); envFile != "" {
 			held, err = readClaudeTokens(envFile)
 			logErr("reading Claude's env file", err)
@@ -246,7 +245,7 @@ func runHook(event string, stdin io.Reader, reach func() (hookReach, error), rea
 	if ans.Error != nil {
 		// A status event says so, as it always has; a resume record only
 		// logs.
-		if act.Kind != status.KindIgnore {
+		if signal != claude.Nothing {
 			fmt.Fprintf(os.Stderr, "wisp: %v\n", fromWire(ans.Error))
 		} else {
 			logErr("recording "+event, fromWire(ans.Error))

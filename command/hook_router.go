@@ -13,7 +13,7 @@ import (
 	"time"
 
 	"wisp/lib/client"
-	"wisp/lib/domain-repo/permissions"
+	"wisp/lib/gateway/claude"
 	"wisp/lib/gateway/scripts"
 	"wisp/lib/gateway/tmux"
 	"wisp/lib/wire"
@@ -106,7 +106,7 @@ func hookRouter(args []string, stdin io.Reader, stdout, stderr io.Writer, d hook
 		d.unread(hookEvent, pre, out, "", "", callError("the call isn't JSON", input), "")
 		return 0
 	}
-	if !permissions.MayTarget(hookEvent, input) {
+	if !claude.MayTarget(hookEvent, input) {
 		return 0
 	}
 	var in struct {

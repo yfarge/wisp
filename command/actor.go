@@ -1,15 +1,17 @@
 package command
 
 import (
+	"context"
 	"os"
 	"strings"
 	"sync"
 
 	"wisp/lib/common/actor"
+	"wisp/lib/common/proc"
 	"wisp/lib/domain-agent/agent"
 	agentcaller "wisp/lib/domain-agent/caller"
 	policycheck "wisp/lib/domain-platform-policy/check"
-	"wisp/lib/domain-session/snapshot"
+	"wisp/lib/gateway/process"
 	"wisp/lib/gateway/tmux"
 )
 
@@ -104,7 +106,7 @@ func readOnce[T any](read func() (T, error)) func() (T, error) {
 }
 
 // readProcesses is processes' ps, with its error; tests stand in for it.
-var readProcesses = snapshot.Procs
+var readProcesses = func() ([]proc.Proc, error) { return process.Procs(context.Background()) }
 
 // withoutAgentVars is a shell command line that runs line without an
 // agent's variables (actor.AgentVars), for what tmux runs for you: a

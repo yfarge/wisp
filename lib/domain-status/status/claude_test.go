@@ -50,6 +50,38 @@ func TestMapHookEvents(t *testing.T) {
 	}
 }
 
+// Map reads each signal claude.SignalOf gives as it read the events
+// themselves, and an object error's type is the failed reason.
+func TestMapIsUnchangedForEverySignal(t *testing.T) {
+	for _, c := range []struct {
+		event, input string
+		signal       claude.Signal
+		want         Action
+	}{
+		{"PreToolUse", `{"tool_name":"Bash"}`, claude.Nothing, Action{Kind: KindIgnore}},
+		{"UserPromptSubmit", `{}`, claude.Prompted, Action{Kind: KindSet, Status: Working}},
+		{"PostToolUse", `{}`, claude.ToolRan, Action{Kind: KindSet, Status: Working}},
+		{"PreToolUse", `{"tool_name":"AskUserQuestion"}`, claude.Asked, Action{Kind: KindSet, Status: NeedsYou, Reason: ReasonQuestion}},
+		{"PermissionRequest", `{}`, claude.NeedsApproval, Action{Kind: KindSet, Status: NeedsYou, Reason: ReasonApproval}},
+		{"Notification", `{"notification_type":"elicitation_complete"}`, claude.Answered, Action{Kind: KindSet, Status: Working}},
+		{"Stop", `{}`, claude.Stopped, Action{Kind: KindStop, Status: Done}},
+		{"StopFailure", `{"error":{"type":"rate_limit"}}`, claude.StopFailed, Action{Kind: KindSet, Status: NeedsYou, Reason: "failed: rate_limit"}},
+		{"SessionStart", `{"source":"startup"}`, claude.Started, Action{Kind: KindSet, Status: Idle}},
+		{"SessionEnd", `{}`, claude.Ended, Action{Kind: KindClear}},
+	} {
+		in, err := claude.ParseInput(strings.NewReader(c.input))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if s := claude.SignalOf(c.event, in); s != c.signal {
+			t.Errorf("SignalOf(%s, %s) = %d, want %d", c.event, c.input, s, c.signal)
+		}
+		if got := Map(c.event, in); got != c.want {
+			t.Errorf("Map(%s, %s) = %+v, want %+v", c.event, c.input, got, c.want)
+		}
+	}
+}
+
 func TestCorrect(t *testing.T) {
 	cases := []struct {
 		name       string

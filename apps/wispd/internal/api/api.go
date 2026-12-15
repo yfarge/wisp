@@ -11,10 +11,10 @@ import (
 	"wisp/apps/wispd/internal/server"
 	"wisp/apps/wispd/internal/taskwatch"
 	"wisp/lib/common/errs"
+	"wisp/lib/common/proc"
 	"wisp/lib/domain-orchestration/view"
 	"wisp/lib/domain-platform-events/consumer"
 	"wisp/lib/domain-platform-workflow/run"
-	"wisp/lib/domain-session/snapshot"
 	"wisp/lib/gateway/sqlite"
 	"wisp/lib/gateway/tmux"
 	"wisp/lib/wire"
@@ -46,10 +46,10 @@ type Deps struct {
 	Schema  int
 	// Procs and Panes read the process table and the panes of wispd's
 	// tmux server, which decide a caller that sent no token
-	// (snapshot.Procs and tmux.ListPanes). TagPane tags a tmux pane with a
+	// (process.Procs and tmux.ListPanes). TagPane tags a tmux pane with a
 	// pane id unless it has one, and gives the one it holds
 	// (tmux.ClaimPaneOption of pane.Tag).
-	Procs   func() ([]snapshot.Proc, error)
+	Procs   func() ([]proc.Proc, error)
 	Panes   func() ([]tmux.Pane, error)
 	TagPane func(tmuxPane, id string) (string, error)
 	Logf    func(format string, args ...any) // logs nothing when nil

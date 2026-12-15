@@ -2,7 +2,9 @@ package command
 
 import (
 	"crypto/rand"
+	"encoding/json"
 	"errors"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -90,6 +92,42 @@ func TestHookOnlyFailsOnItsUsage(t *testing.T) {
 	withStdin(t, "{}")
 	if err := RunHook([]string{"claude", "Stop"}); err != nil {
 		t.Errorf("RunHook with a state folder that can't be opened = %v, want nil", err)
+	}
+}
+
+// The hook posts only the events wisp acts on (claude.SignalOf): a
+// PreToolUse of Bash sends wispd nothing, one of AskUserQuestion sends its
+// envelope.
+func TestAPlainPreToolUsePostsNothing(t *testing.T) {
+	for _, c := range []struct {
+		tool  string
+		posts int
+	}{
+		{"Bash", 0},
+		{"AskUserQuestion", 1},
+	} {
+		t.Run(c.tool, func(t *testing.T) {
+			posts := 0
+			h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == wire.PathHooks+"claude" {
+					posts++
+				}
+				_ = json.NewEncoder(w).Encode(wire.HookAnswer{})
+			})
+			ht := newHookTest(t, h, time.Second)
+			ht.envMap["TMUX_PANE"] = "%5"
+			reach := func() (hookReach, error) { return ht.reach, nil }
+			in := strings.NewReader(`{"session_id":"C","tool_name":"` + c.tool + `"}`)
+			if err := runHook("PreToolUse", in, reach, paneIn("/tmp/tmux-test/default")); err != nil {
+				t.Fatal(err)
+			}
+			if posts != c.posts {
+				t.Errorf("PreToolUse of %s posted %d envelopes, want %d", c.tool, posts, c.posts)
+			}
+			if ids := ht.spooled(); len(ids) != 0 {
+				t.Errorf("spooled %v, want nothing", ids)
+			}
+		})
 	}
 }
 

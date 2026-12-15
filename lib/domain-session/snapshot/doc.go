@@ -4,5 +4,5 @@
 //
 // Capturer.Capture saves every running wisp session's snapshot, and CaptureNow does with the process table read now.
 //
-// Procs reads the process table (pid, parent, state and arguments) from ps, as ParseProcs parses it; Parents maps each pid to its parent's.
+// Parents maps each process of the table (proc.Proc, read by process.Procs) to its parent's; SameStart tells whether a recorded start time (process.StartTimesOf) is the same process's.
 package snapshot

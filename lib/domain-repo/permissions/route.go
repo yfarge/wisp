@@ -10,12 +10,9 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-)
 
-// ToolEvents are the events the hook router is registered for: the ones
-// about a tool call, which can be routed to a repo. taskhook keeps a copy,
-// pinned equal by a test in command.
-var ToolEvents = []string{"PreToolUse", "PostToolUse"}
+	"wisp/lib/gateway/claude"
+)
 
 // SettingsFile is where a worktree keeps its Claude Code settings.
 const SettingsFile = ".claude/settings.json"
@@ -46,7 +43,7 @@ type Repo struct {
 // It runs nothing: the router runs the hooks, in their repo, and combines
 // their answers with the rules' (taskhook.Run).
 func Route(event string, input []byte, repos []RepoDir, settings func(dir string) ([]byte, error)) []Repo {
-	if !slices.Contains(ToolEvents, event) {
+	if !slices.Contains(claude.ToolEvents, event) {
 		return nil
 	}
 	var in map[string]any
@@ -193,29 +190,6 @@ func matches(matcher, tool string) bool {
 
 var plainMatcher = regexp.MustCompile(`^[A-Za-z0-9_\- ,|]+$`)
 
-// MayTarget reports whether a call could be about a repo at all, from the
-// call alone: a tool event, for a file tool or Bash. The router answers
-// the rest without asking which task the call is in.
-func MayTarget(event string, input []byte) bool {
-	if !slices.Contains(ToolEvents, event) {
-		return false
-	}
-	var in struct {
-		Tool string `json:"tool_name"`
-	}
-	if json.Unmarshal(input, &in) != nil {
-		return false
-	}
-	return in.Tool == "Bash" || pathTools[in.Tool] != ""
-}
-
-// pathTools are the file tools and the key of the path each works on.
-var pathTools = map[string]string{
-	"Read": "file_path", "Write": "file_path", "Edit": "file_path", "MultiEdit": "file_path",
-	"NotebookEdit": "notebook_path", "NotebookRead": "notebook_path",
-	"Glob": "path", "Grep": "path", "LS": "path",
-}
-
 // Targets says which repos a call is about:
 //   - a file tool: the repo whose folder holds its path (Glob and Grep
 //     search cwd when given none);
@@ -234,7 +208,7 @@ func Targets(input map[string]any, repos []RepoDir) []RepoDir {
 	tool, _ := input["tool_name"].(string)
 	ti, _ := input["tool_input"].(map[string]any)
 	cwd, _ := input["cwd"].(string)
-	if tool != "Bash" && pathTools[tool] == "" {
+	if tool != "Bash" && claude.PathKey(tool) == "" {
 		return nil
 	}
 	dirs := make([]string, len(repos))
@@ -261,7 +235,7 @@ func Targets(input map[string]any, repos []RepoDir) []RepoDir {
 		return []RepoDir{repos[best]}
 	}
 
-	if key := pathTools[tool]; key != "" {
+	if key := claude.PathKey(tool); key != "" {
 		p, _ := ti[key].(string)
 		if p == "" && (tool == "Glob" || tool == "Grep" || tool == "LS") {
 			p = cwd

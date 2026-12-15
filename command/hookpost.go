@@ -12,7 +12,7 @@ import (
 	"wisp/lib/common/actor"
 	"wisp/lib/common/errs"
 	agentcaller "wisp/lib/domain-agent/caller"
-	"wisp/lib/domain-session/snapshot"
+	"wisp/lib/gateway/process"
 	"wisp/lib/gateway/tmux"
 	"wisp/lib/wire"
 )
@@ -123,5 +123,5 @@ func hookOwner(owner int, args []string) *wire.HookOwner {
 	if owner == 0 {
 		return nil
 	}
-	return &wire.HookOwner{PID: owner, Started: snapshot.StartTimes([]int{owner})[owner], Args: args}
+	return &wire.HookOwner{PID: owner, Started: process.StartTimesOf(context.Background(), []int{owner})[owner], Args: args}
 }

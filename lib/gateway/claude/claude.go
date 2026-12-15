@@ -1,6 +1,10 @@
-// Package claude knows Claude Code in its own terms: the input a hook gets,
-// what its transcripts hold, and what `claude agents --json` says. It runs
-// the claude command; it knows nothing of wisp's statuses.
+// Package claude knows Claude Code in its own terms: the input a hook gets
+// and what each event signals (SignalOf), what its transcripts hold, what
+// `claude agents --json` says, what its processes' command lines say
+// (IsClaude, AgentArgs, UnderPrintRun, ResumedSession), the folders its
+// state file trusts (TrustTasksFolder), and its tool calls (ToolEvents,
+// PathKey, MayTarget). It runs the claude command; it knows nothing of
+// wisp's statuses.
 package claude
 
 import (

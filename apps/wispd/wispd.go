@@ -22,6 +22,7 @@ import (
 	"wisp/lib/client"
 	"wisp/lib/client/spool"
 	"wisp/lib/common/errs"
+	"wisp/lib/common/proc"
 	"wisp/lib/domain-orchestration/view"
 	"wisp/lib/domain-platform-events/consumer"
 	"wisp/lib/domain-platform-notification/desktop"
@@ -499,7 +500,7 @@ func Run(ctx context.Context, opts Options) (err error) {
 		Session:     opts.Session,
 		Version:     srv.Version(),
 		Schema:      sqlite.Schema(),
-		Procs:       snapshot.Procs,
+		Procs:       func() ([]proc.Proc, error) { return process.Procs(context.Background()) },
 		Panes:       tmux.ListPanes,
 		TagPane:     tagPane,
 		Logf:        opts.Logf,
@@ -520,7 +521,7 @@ func Run(ctx context.Context, opts Options) (err error) {
 	// The snapshot chore's capture: its tmux and ps calls end with its
 	// context.
 	capture := func(ctx context.Context) {
-		procs, _ := snapshot.ProcsContext(ctx) // none when ps fails
+		procs, _ := process.Procs(ctx) // none when ps fails
 		capturer.CaptureContext(ctx, st, procs)
 	}
 	if opts.Snapshot != nil {
@@ -717,8 +718,8 @@ func statusChore(opts Options, st *sqlite.Store, wake func()) *chores.Status {
 		SetIcon:      setIconContext,
 		Focused:      tmux.FocusedSessionsContext,
 		ListAgents:   chores.ClaudeAgents,
-		Procs:        snapshot.ProcsContext,
-		StartTimes:   snapshot.StartTimesContext,
+		Procs:        process.Procs,
+		StartTimes:   process.StartTimesOf,
 		ProjectsDir:  chores.ClaudeProjectsDir(),
 		Wake:         wake,
 	}

@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"wisp/lib/common/proc"
 	"wisp/lib/domain-session/snapshot"
 	"wisp/lib/domain-status/report"
 	"wisp/lib/gateway/claude"
@@ -46,13 +47,13 @@ type Status struct {
 	// ListAgents runs `claude agents --json`; Procs reads the process
 	// table, StartTimes when processes started.
 	ListAgents func(ctx context.Context) ([]claude.Agent, error)
-	Procs      func(ctx context.Context) ([]snapshot.Proc, error)
+	Procs      func(ctx context.Context) ([]proc.Proc, error)
 	StartTimes func(ctx context.Context, pids []int) map[int]string
 	// ProjectsDir is where Claude Code keeps conversations.
 	ProjectsDir string
 	// Capture saves the snapshots, with the process table: snapshot's
 	// Capturer, through the pane tags as Status reads them.
-	Capture func(ctx context.Context, st *sqlite.Store, procs []snapshot.Proc)
+	Capture func(ctx context.Context, st *sqlite.Store, procs []proc.Proc)
 	// Wake asks the consumers for a pass: the check's changes are events.
 	Wake func()
 	once once

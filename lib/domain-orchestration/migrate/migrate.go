@@ -1,8 +1,10 @@
 package migrate
 
 import (
+	"context"
 	"encoding/json"
 
+	"wisp/lib/common/proc"
 	"wisp/lib/domain-agent/agent"
 	agentconfig "wisp/lib/domain-agent/config"
 	"wisp/lib/domain-platform-workflow/activity"
@@ -13,6 +15,7 @@ import (
 	taskconfig "wisp/lib/domain-task/config"
 	"wisp/lib/domain-task/task"
 	worktreeconfig "wisp/lib/domain-worktree/config"
+	"wisp/lib/gateway/process"
 	"wisp/lib/gateway/sqlite"
 )
 
@@ -71,7 +74,7 @@ func (c Config) agentWindow(name string) bool {
 // for bookkeeping that failed and doesn't fail the migrate, Capturer,
 // which saves the running sessions' snapshots (snapshot.Capturer), and
 // Procs, the process table, which says which Claude Codes you started
-// yourself (nil: snapshot.Procs). Going reports whether a migrate run is
+// yourself (nil: process.Procs). Going reports whether a migrate run is
 // under way: a live process runs it, or wispd has it queued (nil: none
 // is).
 type Deps struct {
@@ -80,7 +83,7 @@ type Deps struct {
 	Exe      string
 	Logf     func(format string, args ...any)
 	Capturer snapshot.Capturer
-	Procs    func() ([]snapshot.Proc, error)
+	Procs    func() ([]proc.Proc, error)
 	Going    func(run.Run) bool
 	Watch    agent.Watcher // watches each agent a step resumed
 }
@@ -89,8 +92,8 @@ type Deps struct {
 func (d Deps) going(r run.Run) bool { return d.Going != nil && d.Going(r) }
 
 // procs is the process table, none when it can't be read.
-func (d Deps) procs() []snapshot.Proc {
-	list := snapshot.Procs
+func (d Deps) procs() []proc.Proc {
+	list := func() ([]proc.Proc, error) { return process.Procs(context.Background()) }
 	if d.Procs != nil {
 		list = d.Procs
 	}

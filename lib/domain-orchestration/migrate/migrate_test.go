@@ -19,6 +19,7 @@ import (
 	"wisp/lib/common/actor"
 	"wisp/lib/common/errs"
 	"wisp/lib/common/probe"
+	"wisp/lib/common/proc"
 	agentconfig "wisp/lib/domain-agent/config"
 	"wisp/lib/domain-platform-events/log"
 	"wisp/lib/domain-platform-policy/check"
@@ -26,7 +27,6 @@ import (
 	"wisp/lib/domain-platform-workflow/run"
 	sessionconfig "wisp/lib/domain-session/config"
 	"wisp/lib/domain-session/session"
-	"wisp/lib/domain-session/snapshot"
 	taskconfig "wisp/lib/domain-task/config"
 	"wisp/lib/domain-task/members"
 	"wisp/lib/domain-task/subtasks"
@@ -144,7 +144,7 @@ func (r *rig) deps() Deps {
 		Worktree: worktreeconfig.Section{OldRoot: r.old},
 		Session:  sessionconfig.Section{Windows: []sessionconfig.Window{{Name: "agent", Command: "claude"}}},
 		Agent:    agentconfig.Section{Restore: agentconfig.Restore{Allow: []string{"claude"}}},
-	}, Procs: func() ([]snapshot.Proc, error) { return nil, nil }}
+	}, Procs: func() ([]proc.Proc, error) { return nil, nil }}
 }
 
 // made is a record of the old layout the rig made: a lone worktree, or a
