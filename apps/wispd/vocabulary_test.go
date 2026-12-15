@@ -1,0 +1,56 @@
+package wispd
+
+import (
+	"slices"
+	"testing"
+
+	"wisp/lib/domain-agent/harness"
+	addtask "wisp/lib/domain-orchestration/add"
+	pruneplan "wisp/lib/domain-orchestration/prune"
+	wfrun "wisp/lib/domain-platform-workflow/run"
+	setupruns "wisp/lib/domain-setup/runs"
+	panestatus "wisp/lib/domain-status/status"
+	tasks "wisp/lib/domain-task/task"
+	"wisp/lib/wire"
+)
+
+// wire's words are copies of the domains' (Decision 6), so the apps can
+// use them without importing a domain. This pin keeps each copy its
+// domain's: wispd may import both.
+func TestWireVocabularyMatchesTheDomains(t *testing.T) {
+	for _, c := range []struct{ name, wire, domain string }{
+		{"StatusNone", wire.StatusNone, string(panestatus.None)},
+		{"StatusWorking", wire.StatusWorking, string(panestatus.Working)},
+		{"StatusNeedsYou", wire.StatusNeedsYou, string(panestatus.NeedsYou)},
+		{"StatusDone", wire.StatusDone, string(panestatus.Done)},
+		{"StatusIdle", wire.StatusIdle, string(panestatus.Idle)},
+		{"ReasonApproval", wire.ReasonApproval, panestatus.ReasonApproval},
+		{"ReasonQuestion", wire.ReasonQuestion, panestatus.ReasonQuestion},
+		{"ReasonFailed", wire.ReasonFailed, panestatus.ReasonFailed},
+		{"ReasonSetupFailed", wire.ReasonSetupFailed, panestatus.ReasonSetupFailed},
+		{"SetupNotRun", wire.SetupNotRun, setupruns.NotRun.String()},
+		{"SetupRunning", wire.SetupRunning, setupruns.Running.String()},
+		{"SetupSucceeded", wire.SetupSucceeded, setupruns.Succeeded.String()},
+		{"SetupDied", wire.SetupDied, setupruns.Died.String()},
+		{"RunRunning", wire.RunRunning, string(wfrun.Running)},
+		{"RunUndoing", wire.RunUndoing, string(wfrun.Undoing)},
+		{"RunParked", wire.RunParked, string(wfrun.Parked)},
+		{"RunCancelled", wire.RunCancelled, string(wfrun.Cancelled)},
+		{"PruneGone", wire.PruneGone, pruneplan.Gone},
+		{"UsageAdd", wire.UsageAdd, addtask.Usage},
+	} {
+		if c.wire != c.domain {
+			t.Errorf("wire.%s = %q, its domain's is %q", c.name, c.wire, c.domain)
+		}
+	}
+	if wire.DormantAfter != tasks.DormantAfter {
+		t.Errorf("wire.DormantAfter = %s, task.DormantAfter = %s", wire.DormantAfter, tasks.DormantAfter)
+	}
+	var names []string
+	for _, a := range harness.Adapters() {
+		names = append(names, a.Name())
+	}
+	if !slices.Equal(wire.Harnesses, names) {
+		t.Errorf("wire.Harnesses = %q, harness.Adapters() are %q", wire.Harnesses, names)
+	}
+}

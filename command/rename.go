@@ -4,7 +4,6 @@ import (
 	"context"
 
 	"wisp/lib/common/errs"
-	"wisp/lib/domain-orchestration/rename"
 	"wisp/lib/domain-task/task"
 	"wisp/lib/wire"
 )
@@ -26,7 +25,7 @@ import (
 func RunRename(args []string) error {
 	args, branch := takeFlag(args, "--branch")
 	if len(args) != 2 {
-		return errs.UsageText(rename.Usage)
+		return errs.UsageText(wire.UsageRename)
 	}
 	if err := task.ValidateName(args[1]); err != nil {
 		return err

@@ -15,7 +15,6 @@ import (
 	"wisp/lib/client"
 	"wisp/lib/common/errs"
 	"wisp/lib/common/qid"
-	setupruns "wisp/lib/domain-setup/runs"
 	"wisp/lib/gateway/launchd"
 	"wisp/lib/gateway/process"
 	"wisp/lib/gateway/scripts"
@@ -281,7 +280,7 @@ func waitForSetup(ref string) error {
 			continue
 		}
 		down = false
-		if s.State == setupruns.NotRun.String() || s.State == setupruns.Succeeded.String() {
+		if s.State == wire.SetupNotRun || s.State == wire.SetupSucceeded {
 			return nil
 		}
 		msg := "wisp: waiting for setup to finish…"

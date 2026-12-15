@@ -19,7 +19,6 @@ import (
 	"wisp/lib/common/errs"
 	"wisp/lib/common/shellquote"
 	policycheck "wisp/lib/domain-platform-policy/check"
-	"wisp/lib/domain-status/status"
 	"wisp/lib/gateway/claude"
 	"wisp/lib/gateway/process"
 	"wisp/lib/gateway/tmux"
@@ -91,12 +90,12 @@ func runPane(args []string, reach func() (hookReach, error), read func(target st
 		if len(args) < 2 {
 			return usage
 		}
-		s := status.Status(args[1])
+		s := args[1]
 		if s == "none" {
-			s = status.None
+			s = wire.StatusNone
 		}
 		switch s {
-		case status.None, status.Working, status.NeedsYou, status.Done, status.Idle:
+		case wire.StatusNone, wire.StatusWorking, wire.StatusNeedsYou, wire.StatusDone, wire.StatusIdle:
 		default:
 			return usage
 		}
@@ -130,7 +129,7 @@ func runPane(args []string, reach func() (hookReach, error), read func(target st
 		if p.WsSession == "" {
 			return nil // panes outside wisp sessions are left alone
 		}
-		return r.postPane(wire.EventPaneStatus, wire.PaneHook{Status: string(s), Reason: reason, Agent: agent}, p, nil, "")
+		return r.postPane(wire.EventPaneStatus, wire.PaneHook{Status: s, Reason: reason, Agent: agent}, p, nil, "")
 	default:
 		return usage
 	}

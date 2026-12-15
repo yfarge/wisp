@@ -14,7 +14,7 @@ It owns no data of its own and no tables.
 
 ## `view`: the read composer
 
-`view` is how every UI reads tasks: wispd calls `Composer.Gather`, then `Assemble`, and serves the `[]Item` it gets as `GET /v1/tasks` and `GET /v1/tasks/{ref}`; `wisp list`, `wisp info`, the picker and Tab completion read them from there and render them. `Facts` holds what the database, tmux, git and the files said, in each domain's own types and keyed by its ids; `Item` holds only derived values, in Go's built-in types and `time.Time`, with no methods. `wire.Task` is `Item` on the wire, with the same fields and JSON names.
+`view` is how every UI reads tasks: wispd calls `Composer.Gather`, then `Assemble`, and serves the `[]Item` it gets as `GET /v1/tasks` and `GET /v1/tasks/{ref}`; `wisp list`, `wisp info`, the picker and Tab completion read them from there and render them. `Facts` holds what the database, tmux, git and the files said, in each domain's own types and keyed by its ids; `Item` holds only derived values, in Go's built-in types and `time.Time`, with no methods. Each agent row carries its glyph and words (`AgentRow.Glyph` and `Said`, from `status.Glyph` and `status.Describe`), so a UI draws it without `status`. `wire.Task` is `Item` on the wire, with the same fields and JSON names.
 
 **What `Gather` reads, in order** (Decision 3):
 

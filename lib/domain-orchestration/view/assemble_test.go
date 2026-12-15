@@ -596,12 +596,50 @@ func TestAnAgentCarriesItsPaneAndConversation(t *testing.T) {
 
 	it := one(t, f)
 	want := []view.AgentRow{
-		{Pane: "agent", TmuxPane: "%5", Window: "shell", Harness: "claude", Status: "needs_you", Reason: "approval", Since: ago(time.Hour),
+		{Pane: "agent", TmuxPane: "%5", Window: "shell", Harness: "claude", Status: "needs_you", Reason: "approval",
+			Glyph: "!", Said: "needs you (approval)", Since: ago(time.Hour),
 			Title: "fix it", Recap: "fixed half", RecapAt: ago(time.Minute), LastPrompt: "go on", LastReply: "done half"},
-		{Pane: "setup", Window: "shell", Harness: "setup", Status: "working", Since: ago(2 * time.Hour)},
+		{Pane: "setup", Window: "shell", Harness: "setup", Status: "working", Glyph: "●", Said: "working", Since: ago(2 * time.Hour)},
 	}
 	if !reflect.DeepEqual(it.Agents, want) {
 		t.Errorf("agents\n got %+v\nwant %+v", it.Agents, want)
+	}
+}
+
+// Each agent carries its status's glyph and words, as status.Glyph and
+// status.Describe give them, so no UI needs status to draw it.
+func TestAssembleGivesEachAgentItsGlyphAndWords(t *testing.T) {
+	f := newFacts()
+	addTask(f, "a", "backend")
+	run(f, "a")
+	for _, p := range []struct {
+		id     string
+		s      status.Status
+		reason string
+	}{
+		{"approval", status.NeedsYou, status.ReasonApproval},
+		{"asking", status.NeedsYou, status.ReasonQuestion},
+		{"failed", status.NeedsYou, status.ReasonFailed},
+		{"done", status.Done, ""},
+		{"working", status.Working, ""},
+		{"idle", status.Idle, ""},
+	} {
+		addPane(f, "a", p.id, p.s, ago(time.Minute)).Reason = p.reason
+	}
+	want := map[string][2]string{
+		"approval": {"!", "needs you (approval)"},
+		"asking":   {"?", "needs you (question)"},
+		"failed":   {"✗", "needs you (failed)"},
+		"done":     {"✓", "done"},
+		"working":  {"●", "working"},
+		"idle":     {"", "idle"},
+	}
+	got := map[string][2]string{}
+	for _, a := range one(t, f).Agents {
+		got[a.Pane] = [2]string{a.Glyph, a.Said}
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("glyph and words by pane\n got %q\nwant %q", got, want)
 	}
 }
 

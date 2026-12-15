@@ -4,7 +4,6 @@ import (
 	"context"
 
 	"wisp/lib/common/errs"
-	"wisp/lib/domain-orchestration/remove"
 	"wisp/lib/gateway/git"
 	"wisp/lib/wire"
 )
@@ -53,7 +52,7 @@ func removeRequest(args []string) (wire.RemoveTask, error) {
 	args, in.DeleteBranch = takeFlag(args, "--delete-branch")
 	args, _ = takeFlag(args, "--task")
 	if len(args) != 1 {
-		return wire.RemoveTask{}, errs.UsageText(remove.Usage)
+		return wire.RemoveTask{}, errs.UsageText(wire.UsageRemove)
 	}
 	in.Ref = args[0]
 	return in, nil

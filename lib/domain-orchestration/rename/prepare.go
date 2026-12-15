@@ -20,9 +20,6 @@ import (
 	"wisp/lib/gateway/tmux"
 )
 
-// Usage is wisp rename's usage line.
-const Usage = "usage: wisp rename <old> <new> [--branch]"
-
 // Request is a wisp rename as its caller asked for it: the task to
 // rename, its new name, and --branch, which renames each branch named as
 // the task's worktrees are.

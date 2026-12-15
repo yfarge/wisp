@@ -13,7 +13,6 @@ import (
 	"wisp/lib/common/actor"
 	"wisp/lib/common/errs"
 	"wisp/lib/common/shellquote"
-	"wisp/lib/domain-agent/harness"
 	claudeh "wisp/lib/domain-agent/harness/claude"
 	"wisp/lib/gateway/claude"
 	"wisp/lib/gateway/process"
@@ -81,7 +80,7 @@ func shellArgv(getenv func(string) string, argv []string) []string {
 // agentArgs splits wisp agent's arguments into a harness wisp knows and
 // the command after --.
 func agentArgs(args []string) (name string, argv []string, err error) {
-	if len(args) < 3 || args[1] != "--" || !slices.ContainsFunc(harness.Adapters(), func(a harness.Adapter) bool { return a.Name() == args[0] }) {
+	if len(args) < 3 || args[1] != "--" || !slices.Contains(wire.Harnesses, args[0]) {
 		return "", nil, errs.UsageText(agentUsage)
 	}
 	return args[0], args[2:], nil
