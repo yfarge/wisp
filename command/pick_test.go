@@ -23,6 +23,7 @@ import (
 	"wisp/config"
 	"wisp/lib/client"
 	"wisp/lib/client/clienttest"
+	"wisp/lib/domain-orchestration/add/addtest"
 	"wisp/lib/domain-orchestration/resume"
 	"wisp/lib/domain-orchestration/view"
 	setupruns "wisp/lib/domain-setup/runs"
@@ -423,8 +424,8 @@ func TestPickerWatchesThroughWispd(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	addTaskWorktree(t, st, "backend", "a")
-	addTaskWorktree(t, st, "frontend", "b")
+	addtest.Worktree(t, st, "backend", "a")
+	addtest.Worktree(t, st, "frontend", "b")
 	// a was last used 40 days before wispd's clock: dormant at that time,
 	// and not at any real one.
 	if _, err := st.DB.Exec("UPDATE worktree SET last_activity_at = ? WHERE name = 'a'", sqlite.Stamp(at.AddDate(0, 0, -40))); err != nil {
@@ -612,8 +613,8 @@ func TestPickerShowsWispdDownAndKeepsItsRows(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	addTaskWorktree(t, st, "backend", "a")
-	addTaskWorktree(t, st, "backend", "b")
+	addtest.Worktree(t, st, "backend", "a")
+	addtest.Worktree(t, st, "backend", "b")
 	st.Close()
 	c := client.New(w.Socket, client.WithKind("picker"))
 	at := time.Now() // one clock for both frames, so the ages match

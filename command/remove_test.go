@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"wisp/lib/common/actor"
+	"wisp/lib/domain-orchestration/add/addtest"
 	"wisp/lib/domain-orchestration/remove"
 	"wisp/lib/domain-platform-workflow/activity"
 	"wisp/lib/domain-session/snapshot"
@@ -42,24 +43,6 @@ func openTestStore(t *testing.T) *sqlite.Store {
 	}
 	t.Cleanup(func() { st.Close() })
 	return st
-}
-
-// addTaskWorktree records a worktree in the task called name, in a folder
-// of its own, added by you.
-func addTaskWorktree(t *testing.T, st *sqlite.Store, repo, name string) *task.Worktree {
-	t.Helper()
-	return addTaskWorktreeBy(t, st, repo, name, actor.Actor{Kind: actor.User})
-}
-
-// addTaskWorktreeBy is addTaskWorktree, added by by.
-func addTaskWorktreeBy(t *testing.T, st *sqlite.Store, repo, name string, by actor.Actor) *task.Worktree {
-	t.Helper()
-	dir := filepath.Join(t.TempDir(), "tasks", name)
-	w := &task.Worktree{Name: name, Repo: "github.com/acme/" + repo, RepoName: repo, Path: filepath.Join(dir, repo)}
-	if err := recordAdd(st, w, dir, by, ""); err != nil {
-		t.Fatal(err)
-	}
-	return w
 }
 
 // agentOf is an agent acting from w's task.
@@ -138,9 +121,9 @@ func removeRecords(ctx context.Context, st *sqlite.Store, w *task.Worktree) erro
 // as they were, with no parent, and their own sub tasks stay theirs.
 func TestRemovingAParentLeavesItsSubTasks(t *testing.T) {
 	st := openTestStore(t)
-	p := addTaskWorktree(t, st, "backend", "P")
-	c := addTaskWorktreeBy(t, st, "backend", "C", agentOf(p))
-	d := addTaskWorktreeBy(t, st, "backend", "D", agentOf(c))
+	p := addtest.Worktree(t, st, "backend", "P")
+	c := addtest.WorktreeBy(t, st, "backend", "C", agentOf(p))
+	d := addtest.WorktreeBy(t, st, "backend", "D", agentOf(c))
 	kept := func() string {
 		t.Helper()
 		return rowsOf(t, st, `SELECT * FROM worktree WHERE id IN (?, ?) ORDER BY id`, c.ID, d.ID) + "\n" +
@@ -171,7 +154,7 @@ func TestRemovingAParentLeavesItsSubTasks(t *testing.T) {
 
 func TestRemovingTheLastWorktreeFreesThePortBlock(t *testing.T) {
 	st := openTestStore(t)
-	w := addTaskWorktree(t, st, "backend", "ENG-1")
+	w := addtest.Worktree(t, st, "backend", "ENG-1")
 	if _, err := setupruns.Begin(st, &setupruns.Target{ID: w.ID, TaskID: w.TaskID.Qid(), Label: w.Qualified(), Path: w.Path}); err != nil {
 		t.Fatal(err)
 	}
@@ -188,10 +171,10 @@ func TestRemovingTheLastWorktreeFreesThePortBlock(t *testing.T) {
 
 func TestRemovingOneOfTwoWorktreesKeepsThePortBlock(t *testing.T) {
 	st := openTestStore(t)
-	a := addTaskWorktree(t, st, "backend", "ENG-1")
+	a := addtest.Worktree(t, st, "backend", "ENG-1")
 	dir := filepath.Dir(a.Path)
 	b := &task.Worktree{Name: "ENG-1", Repo: "github.com/acme/frontend", RepoName: "frontend", Path: filepath.Join(dir, "frontend")}
-	if err := recordAdd(st, b, dir, actor.Actor{Kind: actor.User}, ""); err != nil {
+	if err := addtest.Record(st, b, dir, actor.Actor{Kind: actor.User}, ""); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := setupruns.Begin(st, &setupruns.Target{ID: a.ID, TaskID: a.TaskID.Qid(), Label: a.Qualified(), Path: a.Path}); err != nil {
@@ -217,10 +200,10 @@ func setupRunCount(t *testing.T, st *sqlite.Store, worktreeID worktree.ID) int {
 
 func TestRemovingAWorktreeDeletesItsSetupRuns(t *testing.T) {
 	st := openTestStore(t)
-	a := addTaskWorktree(t, st, "backend", "ENG-1")
+	a := addtest.Worktree(t, st, "backend", "ENG-1")
 	dir := filepath.Dir(a.Path)
 	b := &task.Worktree{Name: "ENG-1", Repo: "github.com/acme/frontend", RepoName: "frontend", Path: filepath.Join(dir, "frontend")}
-	if err := recordAdd(st, b, dir, actor.Actor{Kind: actor.User}, ""); err != nil {
+	if err := addtest.Record(st, b, dir, actor.Actor{Kind: actor.User}, ""); err != nil {
 		t.Fatal(err)
 	}
 	for _, w := range []*task.Worktree{a, b} {
@@ -248,7 +231,7 @@ func TestRemovingAWorktreeDeletesItsSetupRuns(t *testing.T) {
 
 func TestTheRecordsStepKeepsEverythingWhenAPartFails(t *testing.T) {
 	st := openTestStore(t)
-	w := addTaskWorktree(t, st, "backend", "ENG-1")
+	w := addtest.Worktree(t, st, "backend", "ENG-1")
 	if _, err := setupruns.Begin(st, &setupruns.Target{ID: w.ID, TaskID: w.TaskID.Qid(), Label: w.Qualified(), Path: w.Path}); err != nil {
 		t.Fatal(err)
 	}
@@ -298,7 +281,7 @@ func tableCounts(t *testing.T, st *sqlite.Store, tables ...string) map[string]in
 
 func TestRemovingTheLastWorktreeDeletesEverythingInOneTransaction(t *testing.T) {
 	st := openTestStore(t)
-	w := addTaskWorktree(t, st, "backend", "ENG-1")
+	w := addtest.Worktree(t, st, "backend", "ENG-1")
 	runID, err := setupruns.Begin(st, &setupruns.Target{ID: w.ID, TaskID: w.TaskID.Qid(), Label: w.Qualified(), Path: w.Path})
 	if err != nil {
 		t.Fatal(err)
@@ -329,7 +312,7 @@ func TestRemovingTheLastWorktreeDeletesEverythingInOneTransaction(t *testing.T) 
 // Removing an add's only worktree leaves nothing of it.
 func TestAddsRollbackLeavesNoMemberRow(t *testing.T) {
 	st := openTestStore(t)
-	w := addTaskWorktree(t, st, "backend", "ENG-1")
+	w := addtest.Worktree(t, st, "backend", "ENG-1")
 	if err := removeRecords(asUser, st, w); err != nil {
 		t.Fatal(err)
 	}

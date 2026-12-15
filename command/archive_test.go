@@ -1,13 +1,17 @@
 package command
 
-import "testing"
+import (
+	"testing"
+
+	"wisp/lib/domain-orchestration/add/addtest"
+)
 
 // Archiving a task touches only its own worktrees: its sub tasks keep
 // theirs, and their parent.
 func TestArchivingAParentLeavesItsSubTasks(t *testing.T) {
 	st := openTestStore(t)
-	p := addTaskWorktree(t, st, "backend", "P")
-	c := addTaskWorktreeBy(t, st, "backend", "C", agentOf(p))
+	p := addtest.Worktree(t, st, "backend", "P")
+	c := addtest.WorktreeBy(t, st, "backend", "C", agentOf(p))
 	if err := setTaskArchived(st, p.TaskID, true); err != nil {
 		t.Fatal(err)
 	}

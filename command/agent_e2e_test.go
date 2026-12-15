@@ -932,3 +932,8 @@ func TestAgentRunsAProgramItCantFindThroughTheShell(t *testing.T) {
 		t.Errorf("the shell ran %q (%v), want the function with its argument and no token", b, err)
 	}
 }
+
+// asAgent is env with testkit.AgentEnv added, for a wisp run as an agent's.
+func asAgent(env []string) []string {
+	return append(append([]string{}, env...), testkit.AgentEnv)
+}

@@ -16,14 +16,33 @@ import (
 	"wisp/lib/testkit"
 )
 
+// listedTask is a task as wisp list --json prints it.
+type listedTask struct {
+	Name     string       `json:"name"`
+	Folder   string       `json:"folder"`
+	About    string       `json:"about"`
+	Repos    []listedRepo `json:"repos"`
+	Archived bool         `json:"archived"`
+	Live     bool         `json:"live"`
+	Dormant  bool         `json:"dormant"`
+}
+
+// listedRepo is one repo's worktree in a listedTask.
+type listedRepo struct {
+	Repo    string `json:"repo"`
+	Path    string `json:"path"`
+	Branch  string `json:"branch"`
+	Missing bool   `json:"missing"`
+}
+
 // listAll is `wisp list --all --json`: every task.
-func (s *sandbox) listAll() []listTask {
+func (s *sandbox) listAll() []listedTask {
 	s.T.Helper()
 	out, err := s.Wisp(s.Home, "list", "--all", "--json")
 	if err != nil {
 		s.T.Fatalf("wisp list: %v\n%s", err, out)
 	}
-	var tasks []listTask
+	var tasks []listedTask
 	if err := json.Unmarshal([]byte(out), &tasks); err != nil {
 		s.T.Fatalf("wisp list --json: %v\n%s", err, out)
 	}

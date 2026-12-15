@@ -12,6 +12,7 @@ import (
 	"wisp/lib/common/actor"
 	"wisp/lib/common/errs"
 	claudeh "wisp/lib/domain-agent/harness/claude"
+	"wisp/lib/domain-orchestration/add/addtest"
 	"wisp/lib/domain-task/task"
 	"wisp/lib/gateway/sqlite"
 	"wisp/lib/testkit"
@@ -273,7 +274,7 @@ func recordTaskOf(t *testing.T, home, name string, repos ...string) string {
 	folder := filepath.Join(home, "tasks", name)
 	for _, r := range repos {
 		w := &task.Worktree{Name: name, Repo: "github.com/acme/" + r, RepoName: r, Path: filepath.Join(folder, r)}
-		if err := recordAdd(st, w, folder, actor.Actor{Kind: actor.User}, ""); err != nil {
+		if err := addtest.Record(st, w, folder, actor.Actor{Kind: actor.User}, ""); err != nil {
 			t.Fatal(err)
 		}
 	}

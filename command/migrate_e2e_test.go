@@ -14,6 +14,7 @@ import (
 	"wisp/lib/domain-agent/agent"
 	"wisp/lib/domain-agent/conversation"
 	claudeh "wisp/lib/domain-agent/harness/claude"
+	"wisp/lib/domain-orchestration/add/addtest"
 	"wisp/lib/domain-orchestration/migrate"
 	eventlog "wisp/lib/domain-platform-events/log"
 	repopkg "wisp/lib/domain-repo/repo"
@@ -178,7 +179,7 @@ func (s *sandbox) oldTask(name string, repos ...string) string {
 		path := filepath.Join(folder, r)
 		s.Run(s.Path("src/"+r), "git", "worktree", "add", "-q", "-b", name, path)
 		w := &task.Worktree{Name: name, Repo: repopkg.Of(context.Background(), path), RepoName: r, Path: path, CreatedAt: time.Now().UTC()}
-		if err := recordAdd(st, w, folder, actor.Actor{Kind: actor.User}, ""); err != nil {
+		if err := addtest.Record(st, w, folder, actor.Actor{Kind: actor.User}, ""); err != nil {
 			s.T.Fatal(err)
 		}
 	}
@@ -911,5 +912,30 @@ func TestMigrateSkipsATaskWhoseUndoDoesntFinish(t *testing.T) {
 	}
 	if !testkit.Exists(s.Path("worktrees/feat-b/backend")) || testkit.Exists(s.Path("worktrees/feat-c")) {
 		t.Error("the task moved")
+	}
+}
+
+// A step that fails is said on its own line, and once every step has run,
+// migrate says to run it again and exits 1, with nothing more.
+func TestMigrateWithAFailedStepFailsQuietly(t *testing.T) {
+	s := migrateSandbox(t, "")
+	s.Repo("backend")
+	old := s.oldLone("backend", "feat")
+	s.oldSession("backend/feat", old)
+	os.RemoveAll(s.Path("src/backend/.git/worktrees/feat")) // git can't follow the move: the step fails
+
+	stdout, stderr, code := s.WispSplit("migrate --yes", s.Home, nil, "", "migrate", "--yes")
+
+	if code != 1 {
+		t.Errorf("exit %d, want 1\nstdout:\n%s\nstderr:\n%s", code, stdout, stderr)
+	}
+	lines := strings.Split(strings.TrimSuffix(stderr, "\n"), "\n")
+	if len(lines) != 2 ||
+		!strings.HasPrefix(lines[0], "wisp: backend/feat: ") || !strings.Contains(lines[0], "can't find the backend repo") ||
+		lines[1] != "wisp: run wisp migrate again to finish what failed" {
+		t.Errorf("stderr:\n%s\nwant the step's failure, then only: wisp: run wisp migrate again to finish what failed", stderr)
+	}
+	if !testkit.Exists(old) || !s.HasRecord(old) {
+		t.Error("the worktree or its record moved")
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"wisp/lib/domain-orchestration/add/addtest"
 	"wisp/lib/domain-orchestration/resume"
 	"wisp/lib/domain-orchestration/view"
 	"wisp/lib/domain-setup/ports"
@@ -55,7 +56,7 @@ func TestNumberLineShowsThePortBlock(t *testing.T) {
 // and its sessions get no WISP_NUMBER.
 func TestATaskWhoseSetupNeverRanHasNoNumber(t *testing.T) {
 	st := openTestStore(t)
-	w := addTaskWorktree(t, st, "backend", "ENG-1")
+	w := addtest.Worktree(t, st, "backend", "ENG-1")
 
 	n, err := ports.Number(st.DB, w.TaskID.Qid())
 	if err != nil || n != 0 {

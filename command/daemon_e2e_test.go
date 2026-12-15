@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"wisp/lib/client"
+	"wisp/lib/domain-orchestration/add/addtest"
 	"wisp/lib/gateway/sqlite"
 	"wisp/lib/testkit"
 )
@@ -115,7 +116,7 @@ func TestTestDaemonsWispdAsksOnlyTheTestsTmuxServer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	addTaskWorktree(t, st, "backend", "a")
+	addtest.Worktree(t, st, "backend", "a")
 	st.Close()
 	if _, err := client.New(w.Socket).Tasks(context.Background(), 5*time.Second); err != nil {
 		t.Fatal(err)

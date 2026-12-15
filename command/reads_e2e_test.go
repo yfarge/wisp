@@ -1,7 +1,6 @@
 package command
 
 import (
-	"context"
 	"errors"
 	"flag"
 	"fmt"
@@ -15,15 +14,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/BurntSushi/toml"
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
-	"github.com/muesli/termenv"
-
 	"wisp/lib/common/qid"
 	"wisp/lib/common/qid/qidtest"
-	"wisp/lib/domain-orchestration/view"
-	"wisp/lib/domain-worktree/worktree"
 	"wisp/lib/gateway/sqlite"
 )
 
@@ -50,13 +42,6 @@ import (
 var updateReads = flag.Bool("update-reads", false, "write testdata/reads.golden from this build: only in a Decision's commit")
 
 const readsGolden = "testdata/reads.golden"
-
-var updatePicker = flag.Bool("update-picker", false, "write testdata/picker.golden from this build: only in a Decision's commit")
-
-const pickerGolden = "testdata/picker.golden"
-
-// The picker's frames are drawn at this size.
-const pickerWidth, pickerHeight = 160, 50
 
 // fixedCreated is every worktree's created_at, which info prints as a date.
 var fixedCreated = time.Date(2026, 11, 1, 10, 0, 0, 0, time.UTC)
@@ -331,102 +316,11 @@ var readCases = []exitCase{
 	{name: "info P/frontend", args: []string{"info", "P/frontend"}},
 }
 
-// pickerFrames draws the picker as RunPick builds it, in this process
-// against the sandbox's wispd and tmux server: its first frame, the frame
-// after . shows every task, then a frame with each row selected in turn.
-// Each frame's case is named "<label>: …". The sandbox's wispd is started
-// again with its clock at fixNow (WISP_TEST_NOW), so the items it
-// assembles are the ones drawn at fixNow.
-func pickerFrames(t *testing.T, s *sandbox, fixNow time.Time, label string) []string {
-	t.Helper()
-	t.Setenv("WISP_TMUX_SOCKET", s.Sock)
-	t.Setenv("HOME", s.Home)
-	t.Setenv("XDG_STATE_HOME", s.Path("state"))
-	// The frames are text: no colour, whatever the terminal.
-	profile := lipgloss.ColorProfile()
-	lipgloss.SetColorProfile(termenv.Ascii)
-	t.Cleanup(func() { lipgloss.SetColorProfile(profile) })
-
-	// No age may come from created_at, which is fixed: it would grow by a
-	// day each day. An Item's since comes from it only when it has no
-	// agent, and none of its worktrees has activity or a commit. The test
-	// reads the store itself to check; the picker doesn't.
-	st, err := sqlite.OpenCurrent(s.Path("state/wisp/wisp.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	f, err := view.New(st, tasksDirOf(t, s)).Gather(context.Background())
-	st.Close()
-	if err != nil {
-		t.Fatal(err)
-	}
-	items := view.Assemble(f, fixNow)
-	for _, it := range items {
-		known := len(it.Agents) > 0
-		for _, r := range it.Repos {
-			id := worktree.ID(r.ID)
-			known = known || !f.Worktrees[id].LastActivity.IsZero() || !f.LastCommit[id].IsZero()
-		}
-		if len(it.Repos) > 0 && !known {
-			t.Fatalf("%s's age comes from its created_at", it.Name)
-		}
-	}
-
-	s.RestartWispd("WISP_TEST_NOW=" + fixNow.Format(time.RFC3339))
-	r, err := defaultReach()
-	if err != nil {
-		t.Fatal(err)
-	}
-	c, err := r.ensure(context.Background(), "picker")
-	if err != nil {
-		t.Fatal(err)
-	}
-	m := pickerWithFirstList(t, c, r.paths, func() time.Time { return fixNow })
-	m.Update(tea.WindowSizeMsg{Width: pickerWidth, Height: pickerHeight})
-	var frames []string
-	// A frame is a case whose command names the keys pressed so far, and
-	// whose stdout is what the picker shows. Frames reuse the exits format,
-	// so each prints exit 0: no process exits, and the 0 only fills it.
-	frame := func(name, keys string) {
-		command := fmt.Sprintf("$ wisp pick   [%d×%d, keys: %s]", pickerWidth, pickerHeight, keys)
-		frames = append(frames, s.caseText(label+": "+name, command, 0, m.View(), ""))
-	}
-	frame("first frame", "none")
-	m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(".")})
-	frame("show all, "+m.Selected().Name+" selected", ".")
-	// Each down moves to the next row, until the last; a picker that
-	// wrapped would go on forever.
-	for downs := 1; ; downs++ {
-		if downs > len(items) {
-			t.Fatalf("the selection still moves after %d downs, with %d tasks", downs-1, len(items))
-		}
-		was := m.Selected()
-		m.Update(tea.KeyMsg{Type: tea.KeyDown})
-		if m.Selected() == was {
-			break
-		}
-		frame(m.Selected().Name+" selected", fmt.Sprintf(". down×%d", downs))
-	}
-	return frames
-}
-
 // doneAtToken replaces the date info prints for Q's done mark, which is
 // relative to fixNow so the picker's age of it stays put.
 func doneAtToken(text string, fixNow time.Time) string {
 	date := fixNow.Add(-3 * time.Hour).UTC().Format("Jan 2 15:04")
 	return strings.ReplaceAll(text, "(marked "+date+")", "(marked $DONE_AT)")
-}
-
-// tasksDirOf is the tasks folder the sandbox's config.toml names.
-func tasksDirOf(t *testing.T, s *sandbox) string {
-	t.Helper()
-	var c struct {
-		TasksDir string `toml:"tasks_dir"`
-	}
-	if _, err := toml.DecodeFile(s.Path(".config/wisp/config.toml"), &c); err != nil {
-		t.Fatal(err)
-	}
-	return c.TasksDir
 }
 
 func TestReadsMatchTheGoldenFile(t *testing.T) {
@@ -446,17 +340,6 @@ func TestReadsMatchTheGoldenFile(t *testing.T) {
 		got = append(got, second.runExitCase(c))
 	}
 	matchGolden(t, readsGolden, *updateReads, got)
-}
-
-func TestPickerMatchesTheGoldenFile(t *testing.T) {
-	s := readSandbox(t)
-	fixNow := readsFixture(t, s)
-	got := pickerFrames(t, s, fixNow, "picker")
-
-	second := readSandbox(t)
-	secondNow := runsFixture(t, second)
-	got = append(got, pickerFrames(t, second, secondNow, "runs: picker")...)
-	matchGolden(t, pickerGolden, *updatePicker, got)
 }
 
 // matchGolden compares the cases got with the golden file's, or, with
