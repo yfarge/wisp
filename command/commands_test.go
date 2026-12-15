@@ -85,14 +85,47 @@ var commandClass = map[string]string{
 	"agent": open,
 }
 
+// appSources are the packages whose functions calls reads, by the
+// prefix their names take in it: this package's own, with none, and each
+// app main.go runs a command in, as <package>.<name>. A command main.go
+// runs in a package not here fails TestEveryCommandHasAClass: its class
+// couldn't be checked.
+var appSources = map[string]string{
+	"":        "*.go",
+	"picker.": filepath.Join("..", "apps", "picker", "*.go"),
+	"hooks.":  filepath.Join("..", "apps", "hooks", "*.go"),
+	"wispd.":  filepath.Join("..", "apps", "wispd", "*.go"),
+	"cli.":    filepath.Join("..", "apps", "cli", "*.go"),
+}
+
 // mainCommands reads the switch in main.go's run: each command name and
-// the function it calls in command, or in picker as picker.<name>; "" for
-// none.
+// the function it calls in command, or in an app main.go imports (from
+// wisp/apps/) as <package>.<name>; "" for none. It fails on an app
+// main.go imports whose source appSources doesn't name.
 func mainCommands(t *testing.T) map[string]string {
 	t.Helper()
 	f, err := parser.ParseFile(token.NewFileSet(), filepath.Join("..", "main.go"), nil, 0)
 	if err != nil {
 		t.Fatal(err)
+	}
+	// prefixes are the packages a command may run in, by their name in
+	// main.go: command, and each app.
+	prefixes := map[string]string{}
+	for _, imp := range f.Imports {
+		path, _ := strconv.Unquote(imp.Path.Value)
+		name := filepath.Base(path)
+		if imp.Name != nil {
+			name = imp.Name.Name
+		}
+		switch {
+		case path == "wisp/command":
+			prefixes[name] = ""
+		case strings.HasPrefix(path, "wisp/apps/"):
+			prefixes[name] = filepath.Base(path) + "."
+			if _, ok := appSources[filepath.Base(path)+"."]; !ok {
+				t.Errorf("main.go imports %s, whose source this test doesn't read: add it to appSources", path)
+			}
+		}
 	}
 	cmds := map[string]string{}
 	for _, d := range f.Decls {
@@ -108,10 +141,10 @@ func mainCommands(t *testing.T) map[string]string {
 			run := ""
 			ast.Inspect(&ast.BlockStmt{List: cc.Body}, func(n ast.Node) bool {
 				if sel, ok := n.(*ast.SelectorExpr); ok && run == "" {
-					if x, ok := sel.X.(*ast.Ident); ok && x.Name == "command" {
-						run = sel.Sel.Name
-					} else if ok && x.Name == "picker" {
-						run = "picker." + sel.Sel.Name
+					if x, ok := sel.X.(*ast.Ident); ok {
+						if prefix, ok := prefixes[x.Name]; ok {
+							run = prefix + sel.Sel.Name
+						}
 					}
 				}
 				return true
@@ -131,15 +164,16 @@ func mainCommands(t *testing.T) map[string]string {
 	return cmds
 }
 
-// calls maps each function in this package, and in apps/picker as
-// picker.<name>, to the functions it calls by name, and to
-// policycheck.Check, the policy's check with the caller in a context.
+// calls maps each function in appSources, its name with its package's
+// prefix, to the functions it calls by name (with the same prefix), and
+// to policycheck.Check and policycheck.CheckActor, the policy's checks.
+// Every function is in it, those that call nothing too.
 func calls(t *testing.T) map[string][]string {
 	t.Helper()
 	out := map[string][]string{}
 	fset := token.NewFileSet()
-	for _, pkg := range []struct{ glob, prefix string }{{"*.go", ""}, {filepath.Join("..", "apps", "picker", "*.go"), "picker."}} {
-		callsIn(t, fset, pkg.glob, pkg.prefix, out)
+	for prefix, glob := range appSources {
+		callsIn(t, fset, glob, prefix, out)
 	}
 	return out
 }
@@ -168,6 +202,9 @@ func callsIn(t *testing.T, fset *token.FileSet, glob, prefix string, out map[str
 			fn, ok := d.(*ast.FuncDecl)
 			if !ok || fn.Recv != nil || fn.Body == nil {
 				continue
+			}
+			if _, ok := out[prefix+fn.Name.Name]; !ok {
+				out[prefix+fn.Name.Name] = nil
 			}
 			ast.Inspect(fn.Body, func(n ast.Node) bool {
 				call, ok := n.(*ast.CallExpr)
@@ -216,6 +253,9 @@ func TestEveryCommandHasAClass(t *testing.T) {
 	cmds := mainCommands(t)
 	graph := calls(t)
 	for name, run := range cmds {
+		if _, ok := graph[run]; run != "" && !ok {
+			t.Errorf("wisp %s runs %s, which this test didn't read: is its package in appSources?", name, run)
+		}
 		class, ok := commandClass[name]
 		if !ok {
 			t.Errorf("wisp %s has no class in commandClass: read, scoped, user only or open", name)

@@ -1,4 +1,4 @@
-package command
+package hooks
 
 import (
 	"context"
@@ -118,9 +118,4 @@ func setResume(r hookReach, rerr error, target string, args []string, read func(
 		owner, _ = claude.AgentArgs(os.Getppid(), p.PID, processes()) // the agent that ran this command
 	}
 	return r.postPane(wire.EventPaneSetResume, wire.PaneHook{Command: cmd}, p, hookOwner(owner, nil), cwd)
-}
-
-func exists(p string) bool {
-	_, err := os.Stat(p)
-	return err == nil
 }

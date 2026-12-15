@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"errors"
 	"io/fs"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -296,5 +298,45 @@ func TestRouteForNoRepoReadsNothing(t *testing.T) {
 	}
 	if got := Route("PreToolUse", []byte("not json"), featRepos, never); len(got) != 0 {
 		t.Errorf("bad input: Route = %+v, want none", got)
+	}
+}
+
+// A worktree recorded through a symlinked tasks folder is the target of
+// a call that names it by its real path, and the other way round: the
+// router runs backend's hook for a Write there (it was the router's
+// test, which ran the hook and saw it block).
+func TestRouterRouteMatchesAPathThroughASymlinkedTasksDir(t *testing.T) {
+	root := t.TempDir()
+	real := filepath.Join(root, "real")
+	for _, d := range []string{"feat/backend/lib", "feat/frontend"} {
+		if err := os.MkdirAll(filepath.Join(real, d), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	link := filepath.Join(root, "tasks")
+	if err := os.Symlink(real, link); err != nil {
+		t.Fatal(err)
+	}
+	// wisp recorded the worktrees through the link; Claude Code reports
+	// real paths, and a Write names a file that isn't there yet.
+	repos := []RepoDir{
+		{Name: "backend", Dir: filepath.Join(link, "feat/backend")},
+		{Name: "frontend", Dir: filepath.Join(link, "feat/frontend")},
+	}
+	var read []string
+	settings := settingsOf(map[string]string{repos[0].Dir: `{"hooks": {"PreToolUse": [{"matcher": "Write|Edit", "hooks": [{"type": "command", "command": "no-casting.sh", "timeout": 5}]}]}}`}, &read)
+	in := callInput(t, call("Write", map[string]any{"file_path": filepath.Join(real, "feat/backend/lib/new/a.go")}, filepath.Join(real, "feat")))
+	if got := Route("PreToolUse", in, repos, settings); len(got) != 1 || got[0].Name != "backend" || !strings.Contains(string(got[0].Hooks), "no-casting.sh") {
+		t.Errorf("Write through the real path: Route = %+v, want backend with its hook", got)
+	}
+	// And the other way round: recorded by the real path, called through the link.
+	repos[0].Dir, repos[1].Dir = filepath.Join(real, "feat/backend"), filepath.Join(real, "feat/frontend")
+	got := Targets(call("Bash", map[string]any{"command": "make"}, filepath.Join(link, "feat/backend/lib")), repos)
+	if want := []string{"backend"}; !reflect.DeepEqual(names(got), want) {
+		t.Errorf("Bash through the link: Targets = %v, want %v", names(got), want)
+	}
+	got = Targets(call("Bash", map[string]any{"command": "git -C frontend status"}, filepath.Join(link, "feat")), repos)
+	if want := []string{"frontend"}; !reflect.DeepEqual(names(got), want) {
+		t.Errorf("Bash from the task folder through the link: Targets = %v, want %v", names(got), want)
 	}
 }

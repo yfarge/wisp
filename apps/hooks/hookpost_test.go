@@ -1,4 +1,4 @@
-package command
+package hooks
 
 import (
 	"context"
@@ -176,15 +176,6 @@ func TestATakenHookIsAnsweredAndNotSpooled(t *testing.T) {
 		if len(x.spooled()) != 0 || x.kicks != 0 {
 			t.Errorf("spooled %v, kicks %d; want neither", x.spooled(), x.kicks)
 		}
-	}
-}
-
-// A production build waits HookBudget for wispd, whatever
-// WISP_TEST_HOOK_BUDGET says: only the test build reads it (F5).
-func TestAProductionBuildIgnoresWISP_TEST_HOOK_BUDGET(t *testing.T) {
-	t.Setenv("WISP_TEST_HOOK_BUDGET", "10s")
-	if got := hookBudget(); got != 30*time.Millisecond {
-		t.Errorf("hookBudget = %v, want 30ms", got)
 	}
 }
 

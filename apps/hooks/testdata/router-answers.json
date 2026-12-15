@@ -1,0 +1,1787 @@
+[
+  {
+    "name": "TestRouterRouteRunsOnlyTheTargetReposHooks#1",
+    "event": "PreToolUse",
+    "call": {
+      "tool_name": "Edit",
+      "tool_input": {
+        "file_path": "/tasks/feat/frontend/a.ts"
+      },
+      "cwd": "/tasks/feat"
+    },
+    "repos": [
+      {
+        "name": "backend",
+        "dir": "/tasks/feat/backend"
+      },
+      {
+        "name": "frontend",
+        "dir": "/tasks/feat/frontend"
+      }
+    ],
+    "settings": {
+      "/tasks/feat/backend": "{\"hooks\": {\n  \"PreToolUse\": [{\"matcher\": \"Write|Edit\", \"hooks\": [{\"type\": \"command\", \"command\": \"no-casting.sh\", \"timeout\": 5}]}],\n  \"UserPromptSubmit\": [{\"hooks\": [{\"type\": \"command\", \"command\": \"prompt-hook.sh\"}]}]\n}}"
+    },
+    "read": [
+      "/tasks/feat/frontend"
+    ],
+    "answer": {
+      "repos": [
+        {
+          "name": "frontend",
+          "dir": "/tasks/feat/frontend",
+          "hooks": null
+        }
+      ]
+    }
+  },
+  {
+    "name": "TestRouterRouteBlocksWithTheReposMessage#1",
+    "event": "PreToolUse",
+    "call": {
+      "tool_name": "Edit",
+      "tool_input": {
+        "file_path": "/tasks/feat/backend/a.go"
+      },
+      "cwd": "/tasks/feat"
+    },
+    "repos": [
+      {
+        "name": "backend",
+        "dir": "/tasks/feat/backend"
+      },
+      {
+        "name": "frontend",
+        "dir": "/tasks/feat/frontend"
+      }
+    ],
+    "settings": {
+      "/tasks/feat/backend": "{\"hooks\": {\n  \"PreToolUse\": [{\"matcher\": \"Write|Edit\", \"hooks\": [{\"type\": \"command\", \"command\": \"no-casting.sh\", \"timeout\": 5}]}],\n  \"UserPromptSubmit\": [{\"hooks\": [{\"type\": \"command\", \"command\": \"prompt-hook.sh\"}]}]\n}}"
+    },
+    "read": [
+      "/tasks/feat/backend"
+    ],
+    "answer": {
+      "repos": [
+        {
+          "name": "backend",
+          "dir": "/tasks/feat/backend",
+          "hooks": [
+            {
+              "type": "command",
+              "command": "no-casting.sh",
+              "timeout": 5
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "name": "TestRouterRouteRunsHooksInTheirRepo#1",
+    "event": "PostToolUse",
+    "call": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "go build"
+      },
+      "cwd": "/tasks/feat/backend"
+    },
+    "repos": [
+      {
+        "name": "backend",
+        "dir": "/tasks/feat/backend"
+      },
+      {
+        "name": "frontend",
+        "dir": "/tasks/feat/frontend"
+      }
+    ],
+    "settings": {
+      "/tasks/feat/backend": "{\"hooks\": {\"PostToolUse\": [\n\t\t{\"matcher\": \"*\", \"hooks\": [{\"type\": \"command\", \"command\": \"fmt.sh\"}]},\n\t\t{\"hooks\": [{\"type\": \"command\", \"command\": \"lint.sh\", \"timeout\": 5}]}\n\t]}}"
+    },
+    "read": [
+      "/tasks/feat/backend"
+    ],
+    "answer": {
+      "repos": [
+        {
+          "name": "backend",
+          "dir": "/tasks/feat/backend",
+          "hooks": [
+            {
+              "type": "command",
+              "command": "fmt.sh"
+            },
+            {
+              "type": "command",
+              "command": "lint.sh",
+              "timeout": 5
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "name": "TestRouterRouteDropsSessionLevelHooks#1",
+    "event": "UserPromptSubmit",
+    "call": {
+      "tool_name": "",
+      "cwd": "/tasks/feat/backend"
+    },
+    "repos": [
+      {
+        "name": "backend",
+        "dir": "/tasks/feat/backend"
+      },
+      {
+        "name": "frontend",
+        "dir": "/tasks/feat/frontend"
+      }
+    ],
+    "settings": {
+      "/tasks/feat/backend": "{\"hooks\": {\n  \"PreToolUse\": [{\"matcher\": \"Write|Edit\", \"hooks\": [{\"type\": \"command\", \"command\": \"no-casting.sh\", \"timeout\": 5}]}],\n  \"UserPromptSubmit\": [{\"hooks\": [{\"type\": \"command\", \"command\": \"prompt-hook.sh\"}]}]\n}}"
+    },
+    "read": null,
+    "answer": {
+      "repos": null
+    }
+  },
+  {
+    "name": "TestRouterRouteWithNoRepoReadsNothing#1",
+    "event": "PreToolUse",
+    "call": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "ls"
+      },
+      "cwd": "/tasks/feat"
+    },
+    "repos": [
+      {
+        "name": "backend",
+        "dir": "/tasks/feat/backend"
+      },
+      {
+        "name": "frontend",
+        "dir": "/tasks/feat/frontend"
+      }
+    ],
+    "read": null,
+    "answer": {
+      "repos": null
+    }
+  },
+  {
+    "name": "TestRouterRouteWithNoRepoReadsNothing#2",
+    "event": "PreToolUse",
+    "call": {
+      "tool_name": "mcp__linear__save_issue",
+      "tool_input": {
+        "title": "x"
+      },
+      "cwd": "/tasks/feat/backend"
+    },
+    "repos": [
+      {
+        "name": "backend",
+        "dir": "/tasks/feat/backend"
+      },
+      {
+        "name": "frontend",
+        "dir": "/tasks/feat/frontend"
+      }
+    ],
+    "read": null,
+    "answer": {
+      "repos": null
+    }
+  },
+  {
+    "name": "TestRouterRouteWithNoRepoReadsNothing#3",
+    "event": "PreToolUse",
+    "call": {
+      "tool_name": "Read",
+      "tool_input": {
+        "file_path": "/tasks/feat/BRIEF.md"
+      },
+      "cwd": "/tasks/feat"
+    },
+    "repos": [
+      {
+        "name": "backend",
+        "dir": "/tasks/feat/backend"
+      },
+      {
+        "name": "frontend",
+        "dir": "/tasks/feat/frontend"
+      }
+    ],
+    "read": null,
+    "answer": {
+      "repos": null
+    }
+  },
+  {
+    "name": "TestRouterRouteWithNoRepoReadsNothing#4",
+    "event": "PreToolUse",
+    "repos": [
+      {
+        "name": "backend",
+        "dir": "/tasks/feat/backend"
+      },
+      {
+        "name": "frontend",
+        "dir": "/tasks/feat/frontend"
+      }
+    ],
+    "read": null,
+    "answer": {
+      "repos": null
+    }
+  },
+  {
+    "name": "TestRouterRouteCombinesDecisionsAcrossRepos#1",
+    "event": "PreToolUse",
+    "call": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "make -C backend \u0026\u0026 cd frontend"
+      },
+      "cwd": "/tasks/feat"
+    },
+    "repos": [
+      {
+        "name": "backend",
+        "dir": "/tasks/feat/backend"
+      },
+      {
+        "name": "frontend",
+        "dir": "/tasks/feat/frontend"
+      }
+    ],
+    "settings": {
+      "/tasks/feat/backend": "{\"hooks\": {\"PreToolUse\": [{\"matcher\": \"Bash\", \"hooks\": [{\"type\": \"command\", \"command\": \"b-allow\"}, {\"type\": \"command\", \"command\": \"b-ask\"}]}]}}",
+      "/tasks/feat/frontend": "{\"hooks\": {\"PreToolUse\": [{\"matcher\": \"\", \"hooks\": [{\"type\": \"command\", \"command\": \"f-deny\"}, {\"type\": \"command\", \"command\": \"f-fails\"}]}]}}"
+    },
+    "read": [
+      "/tasks/feat/backend",
+      "/tasks/feat/frontend"
+    ],
+    "answer": {
+      "repos": [
+        {
+          "name": "backend",
+          "dir": "/tasks/feat/backend",
+          "hooks": [
+            {
+              "type": "command",
+              "command": "b-allow"
+            },
+            {
+              "type": "command",
+              "command": "b-ask"
+            }
+          ]
+        },
+        {
+          "name": "frontend",
+          "dir": "/tasks/feat/frontend",
+          "hooks": [
+            {
+              "type": "command",
+              "command": "f-deny"
+            },
+            {
+              "type": "command",
+              "command": "f-fails"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "name": "TestRouterRouteFirstBlockWinsAndStopsPreToolUse#1",
+    "event": "PreToolUse",
+    "call": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "ls backend frontend"
+      },
+      "cwd": "/tasks/feat"
+    },
+    "repos": [
+      {
+        "name": "backend",
+        "dir": "/tasks/feat/backend"
+      },
+      {
+        "name": "frontend",
+        "dir": "/tasks/feat/frontend"
+      }
+    ],
+    "settings": {
+      "/tasks/feat/backend": "{\"hooks\": {\"PreToolUse\": [{\"hooks\": [{\"type\": \"command\", \"command\": \"b-block\"}]}]}}",
+      "/tasks/feat/frontend": "{\"hooks\": {\"PreToolUse\": [{\"hooks\": [{\"type\": \"command\", \"command\": \"f-block\"}]}]}}"
+    },
+    "read": [
+      "/tasks/feat/backend",
+      "/tasks/feat/frontend"
+    ],
+    "answer": {
+      "repos": [
+        {
+          "name": "backend",
+          "dir": "/tasks/feat/backend",
+          "hooks": [
+            {
+              "type": "command",
+              "command": "b-block"
+            }
+          ]
+        },
+        {
+          "name": "frontend",
+          "dir": "/tasks/feat/frontend",
+          "hooks": [
+            {
+              "type": "command",
+              "command": "f-block"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "name": "TestRouterRouteTreatsADecisionToBlockAsABlock#1",
+    "event": "PostToolUse",
+    "call": {
+      "tool_name": "Edit",
+      "tool_input": {
+        "file_path": "/tasks/feat/backend/a.go"
+      },
+      "cwd": "/tasks/feat"
+    },
+    "repos": [
+      {
+        "name": "backend",
+        "dir": "/tasks/feat/backend"
+      },
+      {
+        "name": "frontend",
+        "dir": "/tasks/feat/frontend"
+      }
+    ],
+    "settings": {
+      "/tasks/feat/backend": "{\"hooks\": {\"PostToolUse\": [{\"hooks\": [{\"type\": \"command\", \"command\": \"lint\"}]}]}}"
+    },
+    "read": [
+      "/tasks/feat/backend"
+    ],
+    "answer": {
+      "repos": [
+        {
+          "name": "backend",
+          "dir": "/tasks/feat/backend",
+          "hooks": [
+            {
+              "type": "command",
+              "command": "lint"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "name": "TestRouterRouteSkipsARepoWithNoSettings#1",
+    "event": "PreToolUse",
+    "call": {
+      "tool_name": "Edit",
+      "tool_input": {
+        "file_path": "/tasks/feat/backend/a.go"
+      },
+      "cwd": "/tasks/feat"
+    },
+    "repos": [
+      {
+        "name": "backend",
+        "dir": "/tasks/feat/backend"
+      },
+      {
+        "name": "frontend",
+        "dir": "/tasks/feat/frontend"
+      }
+    ],
+    "read": [
+      "/tasks/feat/backend"
+    ],
+    "answer": {
+      "repos": [
+        {
+          "name": "backend",
+          "dir": "/tasks/feat/backend",
+          "hooks": null
+        }
+      ]
+    }
+  },
+  {
+    "name": "TestRouterRouteAllowsByTheTargetReposRules#1",
+    "event": "PreToolUse",
+    "call": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "sqlfluff lint x"
+      },
+      "cwd": "/tasks/feat/tools"
+    },
+    "repos": [
+      {
+        "name": "backend",
+        "dir": "/tasks/feat/backend"
+      },
+      {
+        "name": "tools",
+        "dir": "/tasks/feat/tools"
+      }
+    ],
+    "settings": {
+      "/tasks/feat/backend": "{\"permissions\": {\"allow\": [\"Bash(pnpm test:*)\"], \"deny\": [\"Bash(rm *)\"]}}",
+      "/tasks/feat/tools": "{\"permissions\": {\"allow\": [\"Bash(sqlfluff lint:*)\", \"Bash(rm tmp/*)\"]}}"
+    },
+    "read": [
+      "/tasks/feat/tools"
+    ],
+    "answer": {
+      "repos": [
+        {
+          "name": "tools",
+          "dir": "/tasks/feat/tools",
+          "hooks": null,
+          "rule": {
+            "decision": "allow",
+            "rule": "permissions.allow: Bash(sqlfluff lint:*)"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "name": "TestRouterRouteAllowsByTheTargetReposRules#2",
+    "event": "PreToolUse",
+    "call": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "sqlfluff lint x"
+      },
+      "cwd": "/tasks/feat/backend"
+    },
+    "repos": [
+      {
+        "name": "backend",
+        "dir": "/tasks/feat/backend"
+      },
+      {
+        "name": "tools",
+        "dir": "/tasks/feat/tools"
+      }
+    ],
+    "settings": {
+      "/tasks/feat/backend": "{\"permissions\": {\"allow\": [\"Bash(pnpm test:*)\"], \"deny\": [\"Bash(rm *)\"]}}",
+      "/tasks/feat/tools": "{\"permissions\": {\"allow\": [\"Bash(sqlfluff lint:*)\", \"Bash(rm tmp/*)\"]}}"
+    },
+    "read": [
+      "/tasks/feat/backend"
+    ],
+    "answer": {
+      "repos": [
+        {
+          "name": "backend",
+          "dir": "/tasks/feat/backend",
+          "hooks": null
+        }
+      ]
+    }
+  },
+  {
+    "name": "TestRouterRouteAllowsByTheTargetReposRules#3",
+    "event": "PreToolUse",
+    "call": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "cd tools \u0026\u0026 sqlfluff lint x"
+      },
+      "cwd": "/tasks/feat"
+    },
+    "repos": [
+      {
+        "name": "backend",
+        "dir": "/tasks/feat/backend"
+      },
+      {
+        "name": "tools",
+        "dir": "/tasks/feat/tools"
+      }
+    ],
+    "settings": {
+      "/tasks/feat/backend": "{\"permissions\": {\"allow\": [\"Bash(pnpm test:*)\"], \"deny\": [\"Bash(rm *)\"]}}",
+      "/tasks/feat/tools": "{\"permissions\": {\"allow\": [\"Bash(sqlfluff lint:*)\", \"Bash(rm tmp/*)\"]}}"
+    },
+    "read": [
+      "/tasks/feat/tools"
+    ],
+    "answer": {
+      "repos": [
+        {
+          "name": "tools",
+          "dir": "/tasks/feat/tools",
+          "hooks": null,
+          "rule": {
+            "decision": "allow",
+            "rule": "permissions.allow: Bash(sqlfluff lint:*)"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "name": "TestRouterRouteAllowsByTheTargetReposRules#4",
+    "event": "PreToolUse",
+    "call": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "sqlfluff lint tools/x backend/y"
+      },
+      "cwd": "/tasks/feat"
+    },
+    "repos": [
+      {
+        "name": "backend",
+        "dir": "/tasks/feat/backend"
+      },
+      {
+        "name": "tools",
+        "dir": "/tasks/feat/tools"
+      }
+    ],
+    "settings": {
+      "/tasks/feat/backend": "{\"permissions\": {\"allow\": [\"Bash(pnpm test:*)\"], \"deny\": [\"Bash(rm *)\"]}}",
+      "/tasks/feat/tools": "{\"permissions\": {\"allow\": [\"Bash(sqlfluff lint:*)\", \"Bash(rm tmp/*)\"]}}"
+    },
+    "read": [
+      "/tasks/feat/backend",
+      "/tasks/feat/tools"
+    ],
+    "answer": {
+      "repos": [
+        {
+          "name": "backend",
+          "dir": "/tasks/feat/backend",
+          "hooks": null
+        },
+        {
+          "name": "tools",
+          "dir": "/tasks/feat/tools",
+          "hooks": null,
+          "rule": {
+            "decision": "allow",
+            "rule": "permissions.allow: Bash(sqlfluff lint:*)"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "name": "TestRouterRouteAllowsByTheTargetReposRules#5",
+    "event": "PreToolUse",
+    "call": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "rm tmp/a tools/tmp/b backend/x"
+      },
+      "cwd": "/tasks/feat"
+    },
+    "repos": [
+      {
+        "name": "backend",
+        "dir": "/tasks/feat/backend"
+      },
+      {
+        "name": "tools",
+        "dir": "/tasks/feat/tools"
+      }
+    ],
+    "settings": {
+      "/tasks/feat/backend": "{\"permissions\": {\"allow\": [\"Bash(pnpm test:*)\"], \"deny\": [\"Bash(rm *)\"]}}",
+      "/tasks/feat/tools": "{\"permissions\": {\"allow\": [\"Bash(sqlfluff lint:*)\", \"Bash(rm tmp/*)\"]}}"
+    },
+    "read": [
+      "/tasks/feat/backend",
+      "/tasks/feat/tools"
+    ],
+    "answer": {
+      "repos": [
+        {
+          "name": "backend",
+          "dir": "/tasks/feat/backend",
+          "hooks": null,
+          "rule": {
+            "decision": "deny",
+            "rule": "permissions.deny: Bash(rm *)"
+          }
+        },
+        {
+          "name": "tools",
+          "dir": "/tasks/feat/tools",
+          "hooks": null,
+          "rule": {
+            "decision": "allow",
+            "rule": "permissions.allow: Bash(rm tmp/*)"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "name": "TestRouterRouteAllowsByTheTargetReposRules#6",
+    "event": "PostToolUse",
+    "call": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "sqlfluff lint x"
+      },
+      "cwd": "/tasks/feat/tools"
+    },
+    "repos": [
+      {
+        "name": "backend",
+        "dir": "/tasks/feat/backend"
+      },
+      {
+        "name": "tools",
+        "dir": "/tasks/feat/tools"
+      }
+    ],
+    "settings": {
+      "/tasks/feat/backend": "{\"permissions\": {\"allow\": [\"Bash(pnpm test:*)\"], \"deny\": [\"Bash(rm *)\"]}}",
+      "/tasks/feat/tools": "{\"permissions\": {\"allow\": [\"Bash(sqlfluff lint:*)\", \"Bash(rm tmp/*)\"]}}"
+    },
+    "read": [
+      "/tasks/feat/tools"
+    ],
+    "answer": {
+      "repos": [
+        {
+          "name": "tools",
+          "dir": "/tasks/feat/tools",
+          "hooks": null
+        }
+      ]
+    }
+  },
+  {
+    "name": "TestRouterRouteCombinesAHooksDecisionWithTheRules#1",
+    "event": "PreToolUse",
+    "call": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "make x"
+      },
+      "cwd": "/tasks/feat/backend"
+    },
+    "repos": [
+      {
+        "name": "backend",
+        "dir": "/tasks/feat/backend"
+      },
+      {
+        "name": "frontend",
+        "dir": "/tasks/feat/frontend"
+      }
+    ],
+    "settings": {
+      "/tasks/feat/backend": "{\"hooks\": {\"PreToolUse\": [{\"matcher\": \"Bash\", \"hooks\": [{\"type\": \"command\", \"command\": \"decide\"}]}]}, \"permissions\": {\"allow\":[],\"ask\":[],\"deny\":[\"Bash(make *)\"]}}"
+    },
+    "read": [
+      "/tasks/feat/backend"
+    ],
+    "answer": {
+      "repos": [
+        {
+          "name": "backend",
+          "dir": "/tasks/feat/backend",
+          "hooks": [
+            {
+              "type": "command",
+              "command": "decide"
+            }
+          ],
+          "rule": {
+            "decision": "deny",
+            "rule": "permissions.deny: Bash(make *)"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "name": "TestRouterRouteCombinesAHooksDecisionWithTheRules#2",
+    "event": "PreToolUse",
+    "call": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "make x"
+      },
+      "cwd": "/tasks/feat/backend"
+    },
+    "repos": [
+      {
+        "name": "backend",
+        "dir": "/tasks/feat/backend"
+      },
+      {
+        "name": "frontend",
+        "dir": "/tasks/feat/frontend"
+      }
+    ],
+    "settings": {
+      "/tasks/feat/backend": "{\"hooks\": {\"PreToolUse\": [{\"matcher\": \"Bash\", \"hooks\": [{\"type\": \"command\", \"command\": \"decide\"}]}]}, \"permissions\": {\"allow\":[\"Bash(make *)\"],\"ask\":[],\"deny\":[]}}"
+    },
+    "read": [
+      "/tasks/feat/backend"
+    ],
+    "answer": {
+      "repos": [
+        {
+          "name": "backend",
+          "dir": "/tasks/feat/backend",
+          "hooks": [
+            {
+              "type": "command",
+              "command": "decide"
+            }
+          ],
+          "rule": {
+            "decision": "allow",
+            "rule": "permissions.allow: Bash(make *)"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "name": "TestRouterRouteCombinesAHooksDecisionWithTheRules#3",
+    "event": "PreToolUse",
+    "call": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "make x"
+      },
+      "cwd": "/tasks/feat/backend"
+    },
+    "repos": [
+      {
+        "name": "backend",
+        "dir": "/tasks/feat/backend"
+      },
+      {
+        "name": "frontend",
+        "dir": "/tasks/feat/frontend"
+      }
+    ],
+    "settings": {
+      "/tasks/feat/backend": "{\"hooks\": {\"PreToolUse\": [{\"matcher\": \"Bash\", \"hooks\": [{\"type\": \"command\", \"command\": \"decide\"}]}]}, \"permissions\": {\"allow\":[],\"ask\":[\"Bash(make *)\"],\"deny\":[]}}"
+    },
+    "read": [
+      "/tasks/feat/backend"
+    ],
+    "answer": {
+      "repos": [
+        {
+          "name": "backend",
+          "dir": "/tasks/feat/backend",
+          "hooks": [
+            {
+              "type": "command",
+              "command": "decide"
+            }
+          ],
+          "rule": {
+            "decision": "ask",
+            "rule": "permissions.ask: Bash(make *)"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "name": "TestRouterRouteCombinesAHooksDecisionWithTheRules#4",
+    "event": "PreToolUse",
+    "call": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "make x"
+      },
+      "cwd": "/tasks/feat/backend"
+    },
+    "repos": [
+      {
+        "name": "backend",
+        "dir": "/tasks/feat/backend"
+      },
+      {
+        "name": "frontend",
+        "dir": "/tasks/feat/frontend"
+      }
+    ],
+    "settings": {
+      "/tasks/feat/backend": "{\"hooks\": {\"PreToolUse\": [{\"matcher\": \"Bash\", \"hooks\": [{\"type\": \"command\", \"command\": \"decide\"}]}]}, \"permissions\": {\"allow\":[],\"ask\":[],\"deny\":[]}}"
+    },
+    "read": [
+      "/tasks/feat/backend"
+    ],
+    "answer": {
+      "repos": [
+        {
+          "name": "backend",
+          "dir": "/tasks/feat/backend",
+          "hooks": [
+            {
+              "type": "command",
+              "command": "decide"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "name": "TestRouterRouteCombinesAHooksDecisionWithTheRules#5",
+    "event": "PreToolUse",
+    "call": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "make x"
+      },
+      "cwd": "/tasks/feat/backend"
+    },
+    "repos": [
+      {
+        "name": "backend",
+        "dir": "/tasks/feat/backend"
+      },
+      {
+        "name": "frontend",
+        "dir": "/tasks/feat/frontend"
+      }
+    ],
+    "settings": {
+      "/tasks/feat/backend": "{\"hooks\": {\"PreToolUse\": [{\"matcher\": \"Bash\", \"hooks\": [{\"type\": \"command\", \"command\": \"decide\"}]}]}, \"permissions\": {\"allow\":[\"Bash(make *)\"],\"ask\":[],\"deny\":[]}}"
+    },
+    "read": [
+      "/tasks/feat/backend"
+    ],
+    "answer": {
+      "repos": [
+        {
+          "name": "backend",
+          "dir": "/tasks/feat/backend",
+          "hooks": [
+            {
+              "type": "command",
+              "command": "decide"
+            }
+          ],
+          "rule": {
+            "decision": "allow",
+            "rule": "permissions.allow: Bash(make *)"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "name": "TestRouterRouteCombinesAHooksDecisionWithTheRules#6",
+    "event": "PreToolUse",
+    "call": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "make x"
+      },
+      "cwd": "/tasks/feat/backend"
+    },
+    "repos": [
+      {
+        "name": "backend",
+        "dir": "/tasks/feat/backend"
+      },
+      {
+        "name": "frontend",
+        "dir": "/tasks/feat/frontend"
+      }
+    ],
+    "settings": {
+      "/tasks/feat/backend": "{\"permissions\": {\"allow\":[\"Bash(make *)\"],\"ask\":[],\"deny\":[]}}"
+    },
+    "read": [
+      "/tasks/feat/backend"
+    ],
+    "answer": {
+      "repos": [
+        {
+          "name": "backend",
+          "dir": "/tasks/feat/backend",
+          "hooks": null,
+          "rule": {
+            "decision": "allow",
+            "rule": "permissions.allow: Bash(make *)"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "name": "TestRouterUnreadableRepoSettingsBlockThatRepo#1",
+    "event": "PreToolUse",
+    "call": {
+      "tool_name": "Edit",
+      "tool_input": {
+        "file_path": "/tasks/feat/backend/a.go"
+      },
+      "cwd": "/tasks/feat"
+    },
+    "repos": [
+      {
+        "name": "backend",
+        "dir": "/tasks/feat/backend"
+      },
+      {
+        "name": "frontend",
+        "dir": "/tasks/feat/frontend"
+      }
+    ],
+    "settings": {
+      "/tasks/feat/backend": "{\"hooks\": {"
+    },
+    "read": [
+      "/tasks/feat/backend"
+    ],
+    "answer": {
+      "repos": [
+        {
+          "name": "backend",
+          "dir": "/tasks/feat/backend",
+          "hooks": null,
+          "error": "unexpected end of JSON input"
+        }
+      ]
+    }
+  },
+  {
+    "name": "TestRouterUnreadableRepoSettingsBlockThatRepo#2",
+    "event": "PreToolUse",
+    "call": {
+      "tool_name": "Edit",
+      "tool_input": {
+        "file_path": "/tasks/feat/frontend/a.ts"
+      },
+      "cwd": "/tasks/feat"
+    },
+    "repos": [
+      {
+        "name": "backend",
+        "dir": "/tasks/feat/backend"
+      },
+      {
+        "name": "frontend",
+        "dir": "/tasks/feat/frontend"
+      }
+    ],
+    "settings": {
+      "/tasks/feat/backend": "{\"hooks\": {"
+    },
+    "read": [
+      "/tasks/feat/frontend"
+    ],
+    "answer": {
+      "repos": [
+        {
+          "name": "frontend",
+          "dir": "/tasks/feat/frontend",
+          "hooks": null
+        }
+      ]
+    }
+  },
+  {
+    "name": "TestRouterUnreadableRepoSettingsBlockThatRepo#3",
+    "event": "PreToolUse",
+    "call": {
+      "tool_name": "Edit",
+      "tool_input": {
+        "file_path": "/tasks/feat/backend/a.go"
+      },
+      "cwd": "/tasks/feat"
+    },
+    "repos": [
+      {
+        "name": "backend",
+        "dir": "/tasks/feat/backend"
+      },
+      {
+        "name": "frontend",
+        "dir": "/tasks/feat/frontend"
+      }
+    ],
+    "unreadable": true,
+    "read": [
+      "/tasks/feat/backend"
+    ],
+    "answer": {
+      "repos": [
+        {
+          "name": "backend",
+          "dir": "/tasks/feat/backend",
+          "hooks": null,
+          "error": "permission denied"
+        }
+      ]
+    }
+  },
+  {
+    "name": "TestRouterUnreadableRepoSettingsBlockThatRepo#4",
+    "event": "PreToolUse",
+    "call": {
+      "tool_name": "Edit",
+      "tool_input": {
+        "file_path": "/tasks/feat/backend/a.go"
+      },
+      "cwd": "/tasks/feat"
+    },
+    "repos": [
+      {
+        "name": "backend",
+        "dir": "/tasks/feat/backend"
+      },
+      {
+        "name": "frontend",
+        "dir": "/tasks/feat/frontend"
+      }
+    ],
+    "settings": {
+      "/tasks/feat/backend": " \n"
+    },
+    "read": [
+      "/tasks/feat/backend"
+    ],
+    "answer": {
+      "repos": [
+        {
+          "name": "backend",
+          "dir": "/tasks/feat/backend",
+          "hooks": null
+        }
+      ]
+    }
+  },
+  {
+    "name": "TestRouterRouteBlocksWhenAHookThatMustNotFailFails#1",
+    "event": "PreToolUse",
+    "call": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "make"
+      },
+      "cwd": "/tasks/feat/backend"
+    },
+    "repos": [
+      {
+        "name": "backend",
+        "dir": "/tasks/feat/backend"
+      },
+      {
+        "name": "frontend",
+        "dir": "/tasks/feat/frontend"
+      }
+    ],
+    "settings": {
+      "/tasks/feat/backend": "{\"hooks\": {\"PreToolUse\": [{\"hooks\": [{\"type\": \"command\", \"command\": \"guard\", \"onFailure\": \"block\"}]}]}}"
+    },
+    "read": [
+      "/tasks/feat/backend"
+    ],
+    "answer": {
+      "repos": [
+        {
+          "name": "backend",
+          "dir": "/tasks/feat/backend",
+          "hooks": [
+            {
+              "type": "command",
+              "command": "guard",
+              "onFailure": "block"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "name": "TestRouterRouteBlocksWhenAHookThatMustNotFailFails#2",
+    "event": "PreToolUse",
+    "call": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "make"
+      },
+      "cwd": "/tasks/feat/backend"
+    },
+    "repos": [
+      {
+        "name": "backend",
+        "dir": "/tasks/feat/backend"
+      },
+      {
+        "name": "frontend",
+        "dir": "/tasks/feat/frontend"
+      }
+    ],
+    "settings": {
+      "/tasks/feat/backend": "{\"hooks\": {\"PreToolUse\": [{\"hooks\": [{\"type\": \"command\", \"command\": \"guard\", \"onFailure\": \"block\"}]}]}}"
+    },
+    "read": [
+      "/tasks/feat/backend"
+    ],
+    "answer": {
+      "repos": [
+        {
+          "name": "backend",
+          "dir": "/tasks/feat/backend",
+          "hooks": [
+            {
+              "type": "command",
+              "command": "guard",
+              "onFailure": "block"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "name": "TestRouterRouteBlocksWhenAHookThatMustNotFailFails#3",
+    "event": "PreToolUse",
+    "call": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "make"
+      },
+      "cwd": "/tasks/feat/backend"
+    },
+    "repos": [
+      {
+        "name": "backend",
+        "dir": "/tasks/feat/backend"
+      },
+      {
+        "name": "frontend",
+        "dir": "/tasks/feat/frontend"
+      }
+    ],
+    "settings": {
+      "/tasks/feat/backend": "{\"hooks\": {\"PreToolUse\": [{\"hooks\": [{\"type\": \"command\", \"command\": \"guard\", \"onFailure\": \"block\"}]}]}}"
+    },
+    "read": [
+      "/tasks/feat/backend"
+    ],
+    "answer": {
+      "repos": [
+        {
+          "name": "backend",
+          "dir": "/tasks/feat/backend",
+          "hooks": [
+            {
+              "type": "command",
+              "command": "guard",
+              "onFailure": "block"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "name": "TestRouterRouteBlocksWhenAHookThatMustNotFailFails#4",
+    "event": "PreToolUse",
+    "call": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "make"
+      },
+      "cwd": "/tasks/feat/backend"
+    },
+    "repos": [
+      {
+        "name": "backend",
+        "dir": "/tasks/feat/backend"
+      },
+      {
+        "name": "frontend",
+        "dir": "/tasks/feat/frontend"
+      }
+    ],
+    "settings": {
+      "/tasks/feat/backend": "{\"hooks\": {\"PreToolUse\": [{\"hooks\": [{\"type\": \"command\", \"command\": \"guard\", \"onFailure\": \"block\"}]}]}}"
+    },
+    "read": [
+      "/tasks/feat/backend"
+    ],
+    "answer": {
+      "repos": [
+        {
+          "name": "backend",
+          "dir": "/tasks/feat/backend",
+          "hooks": [
+            {
+              "type": "command",
+              "command": "guard",
+              "onFailure": "block"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "name": "TestRouterRouteBlocksWhenAHookThatMustNotFailFails#5",
+    "event": "PreToolUse",
+    "call": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "make"
+      },
+      "cwd": "/tasks/feat/backend"
+    },
+    "repos": [
+      {
+        "name": "backend",
+        "dir": "/tasks/feat/backend"
+      },
+      {
+        "name": "frontend",
+        "dir": "/tasks/feat/frontend"
+      }
+    ],
+    "settings": {
+      "/tasks/feat/backend": "{\"hooks\": {\"PreToolUse\": [{\"hooks\": [{\"type\": \"command\", \"command\": \"guard\", \"onFailure\": \"block\"}]}]}}"
+    },
+    "read": [
+      "/tasks/feat/backend"
+    ],
+    "answer": {
+      "repos": [
+        {
+          "name": "backend",
+          "dir": "/tasks/feat/backend",
+          "hooks": [
+            {
+              "type": "command",
+              "command": "guard",
+              "onFailure": "block"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "name": "TestRouterRouteBlocksWhenAHookThatMustNotFailFails#6",
+    "event": "PreToolUse",
+    "call": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "make"
+      },
+      "cwd": "/tasks/feat/backend"
+    },
+    "repos": [
+      {
+        "name": "backend",
+        "dir": "/tasks/feat/backend"
+      },
+      {
+        "name": "frontend",
+        "dir": "/tasks/feat/frontend"
+      }
+    ],
+    "settings": {
+      "/tasks/feat/backend": "{\"hooks\": {\"PreToolUse\": [{\"hooks\": [{\"type\": \"command\", \"command\": \"guard\", \"onFailure\": \"continue\"}]}]}}"
+    },
+    "read": [
+      "/tasks/feat/backend"
+    ],
+    "answer": {
+      "repos": [
+        {
+          "name": "backend",
+          "dir": "/tasks/feat/backend",
+          "hooks": [
+            {
+              "type": "command",
+              "command": "guard",
+              "onFailure": "continue"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "name": "TestRouterRouteBlocksWhenAHookThatMustNotFailFails#7",
+    "event": "PreToolUse",
+    "call": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "make"
+      },
+      "cwd": "/tasks/feat/backend"
+    },
+    "repos": [
+      {
+        "name": "backend",
+        "dir": "/tasks/feat/backend"
+      },
+      {
+        "name": "frontend",
+        "dir": "/tasks/feat/frontend"
+      }
+    ],
+    "settings": {
+      "/tasks/feat/backend": "{\"hooks\": {\"PreToolUse\": [{\"hooks\": [{\"type\": \"command\", \"command\": \"guard\", \"onFailure\": \"\"}]}]}}"
+    },
+    "read": [
+      "/tasks/feat/backend"
+    ],
+    "answer": {
+      "repos": [
+        {
+          "name": "backend",
+          "dir": "/tasks/feat/backend",
+          "hooks": [
+            {
+              "type": "command",
+              "command": "guard",
+              "onFailure": ""
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "name": "TestRouterRouteRunsAnExecFormHook#1",
+    "event": "PreToolUse",
+    "call": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "make"
+      },
+      "cwd": "/tasks/feat/backend"
+    },
+    "repos": [
+      {
+        "name": "backend",
+        "dir": "/tasks/feat/backend"
+      },
+      {
+        "name": "frontend",
+        "dir": "/tasks/feat/frontend"
+      }
+    ],
+    "settings": {
+      "/tasks/feat/backend": "{\"hooks\": {\"PreToolUse\": [{\"matcher\": \"Bash\",\n\t\t\"hooks\": [{\"type\": \"command\", \"command\": \"${CLAUDE_PROJECT_DIR}/bin/guard\", \"args\": [\"${CLAUDE_PROJECT_DIR}/check.js\", \"--it's $HOME\"]},\n\t\t          {\"type\": \"command\", \"command\": \"plain.sh\"},\n\t\t          {\"type\": \"command\", \"command\": \"noargs\", \"args\": []}]}]}}"
+    },
+    "read": [
+      "/tasks/feat/backend"
+    ],
+    "answer": {
+      "repos": [
+        {
+          "name": "backend",
+          "dir": "/tasks/feat/backend",
+          "hooks": [
+            {
+              "type": "command",
+              "command": "${CLAUDE_PROJECT_DIR}/bin/guard",
+              "args": [
+                "${CLAUDE_PROJECT_DIR}/check.js",
+                "--it's $HOME"
+              ]
+            },
+            {
+              "type": "command",
+              "command": "plain.sh"
+            },
+            {
+              "type": "command",
+              "command": "noargs",
+              "args": []
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "name": "TestRouterRouteBlocksOnAHookItCantRun#1",
+    "event": "PreToolUse",
+    "call": {
+      "tool_name": "Edit",
+      "tool_input": {
+        "file_path": "/tasks/feat/backend/a.go"
+      },
+      "cwd": "/tasks/feat"
+    },
+    "repos": [
+      {
+        "name": "backend",
+        "dir": "/tasks/feat/backend"
+      },
+      {
+        "name": "frontend",
+        "dir": "/tasks/feat/frontend"
+      }
+    ],
+    "settings": {
+      "/tasks/feat/backend": "{\"hooks\": {\"PreToolUse\": [{\"matcher\": \"Edit\",\n\t\t\t\"hooks\": [{\"type\": \"http\", \"url\": \"http://x\", \"prompt\": \"p\"}]}]}}"
+    },
+    "read": [
+      "/tasks/feat/backend"
+    ],
+    "answer": {
+      "repos": [
+        {
+          "name": "backend",
+          "dir": "/tasks/feat/backend",
+          "hooks": [
+            {
+              "type": "http",
+              "url": "http://x",
+              "prompt": "p"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "name": "TestRouterRouteBlocksOnAHookItCantRun#2",
+    "event": "PreToolUse",
+    "call": {
+      "tool_name": "Read",
+      "tool_input": {
+        "file_path": "/tasks/feat/backend/a.go"
+      },
+      "cwd": "/tasks/feat"
+    },
+    "repos": [
+      {
+        "name": "backend",
+        "dir": "/tasks/feat/backend"
+      },
+      {
+        "name": "frontend",
+        "dir": "/tasks/feat/frontend"
+      }
+    ],
+    "settings": {
+      "/tasks/feat/backend": "{\"hooks\": {\"PreToolUse\": [{\"matcher\": \"Edit\",\n\t\t\t\"hooks\": [{\"type\": \"http\", \"url\": \"http://x\", \"prompt\": \"p\"}]}]}}"
+    },
+    "read": [
+      "/tasks/feat/backend"
+    ],
+    "answer": {
+      "repos": [
+        {
+          "name": "backend",
+          "dir": "/tasks/feat/backend",
+          "hooks": null
+        }
+      ]
+    }
+  },
+  {
+    "name": "TestRouterRouteBlocksOnAHookItCantRun#3",
+    "event": "PreToolUse",
+    "call": {
+      "tool_name": "Edit",
+      "tool_input": {
+        "file_path": "/tasks/feat/backend/a.go"
+      },
+      "cwd": "/tasks/feat"
+    },
+    "repos": [
+      {
+        "name": "backend",
+        "dir": "/tasks/feat/backend"
+      },
+      {
+        "name": "frontend",
+        "dir": "/tasks/feat/frontend"
+      }
+    ],
+    "settings": {
+      "/tasks/feat/backend": "{\"hooks\": {\"PreToolUse\": [{\"matcher\": \"Edit\",\n\t\t\t\"hooks\": [{\"type\": \"mcp_tool\", \"url\": \"http://x\", \"prompt\": \"p\"}]}]}}"
+    },
+    "read": [
+      "/tasks/feat/backend"
+    ],
+    "answer": {
+      "repos": [
+        {
+          "name": "backend",
+          "dir": "/tasks/feat/backend",
+          "hooks": [
+            {
+              "type": "mcp_tool",
+              "url": "http://x",
+              "prompt": "p"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "name": "TestRouterRouteBlocksOnAHookItCantRun#4",
+    "event": "PreToolUse",
+    "call": {
+      "tool_name": "Read",
+      "tool_input": {
+        "file_path": "/tasks/feat/backend/a.go"
+      },
+      "cwd": "/tasks/feat"
+    },
+    "repos": [
+      {
+        "name": "backend",
+        "dir": "/tasks/feat/backend"
+      },
+      {
+        "name": "frontend",
+        "dir": "/tasks/feat/frontend"
+      }
+    ],
+    "settings": {
+      "/tasks/feat/backend": "{\"hooks\": {\"PreToolUse\": [{\"matcher\": \"Edit\",\n\t\t\t\"hooks\": [{\"type\": \"mcp_tool\", \"url\": \"http://x\", \"prompt\": \"p\"}]}]}}"
+    },
+    "read": [
+      "/tasks/feat/backend"
+    ],
+    "answer": {
+      "repos": [
+        {
+          "name": "backend",
+          "dir": "/tasks/feat/backend",
+          "hooks": null
+        }
+      ]
+    }
+  },
+  {
+    "name": "TestRouterRouteBlocksOnAHookItCantRun#5",
+    "event": "PreToolUse",
+    "call": {
+      "tool_name": "Edit",
+      "tool_input": {
+        "file_path": "/tasks/feat/backend/a.go"
+      },
+      "cwd": "/tasks/feat"
+    },
+    "repos": [
+      {
+        "name": "backend",
+        "dir": "/tasks/feat/backend"
+      },
+      {
+        "name": "frontend",
+        "dir": "/tasks/feat/frontend"
+      }
+    ],
+    "settings": {
+      "/tasks/feat/backend": "{\"hooks\": {\"PreToolUse\": [{\"matcher\": \"Edit\",\n\t\t\t\"hooks\": [{\"type\": \"prompt\", \"url\": \"http://x\", \"prompt\": \"p\"}]}]}}"
+    },
+    "read": [
+      "/tasks/feat/backend"
+    ],
+    "answer": {
+      "repos": [
+        {
+          "name": "backend",
+          "dir": "/tasks/feat/backend",
+          "hooks": [
+            {
+              "type": "prompt",
+              "url": "http://x",
+              "prompt": "p"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "name": "TestRouterRouteBlocksOnAHookItCantRun#6",
+    "event": "PreToolUse",
+    "call": {
+      "tool_name": "Read",
+      "tool_input": {
+        "file_path": "/tasks/feat/backend/a.go"
+      },
+      "cwd": "/tasks/feat"
+    },
+    "repos": [
+      {
+        "name": "backend",
+        "dir": "/tasks/feat/backend"
+      },
+      {
+        "name": "frontend",
+        "dir": "/tasks/feat/frontend"
+      }
+    ],
+    "settings": {
+      "/tasks/feat/backend": "{\"hooks\": {\"PreToolUse\": [{\"matcher\": \"Edit\",\n\t\t\t\"hooks\": [{\"type\": \"prompt\", \"url\": \"http://x\", \"prompt\": \"p\"}]}]}}"
+    },
+    "read": [
+      "/tasks/feat/backend"
+    ],
+    "answer": {
+      "repos": [
+        {
+          "name": "backend",
+          "dir": "/tasks/feat/backend",
+          "hooks": null
+        }
+      ]
+    }
+  },
+  {
+    "name": "TestRouterRouteBlocksOnAHookItCantRun#7",
+    "event": "PreToolUse",
+    "call": {
+      "tool_name": "Edit",
+      "tool_input": {
+        "file_path": "/tasks/feat/backend/a.go"
+      },
+      "cwd": "/tasks/feat"
+    },
+    "repos": [
+      {
+        "name": "backend",
+        "dir": "/tasks/feat/backend"
+      },
+      {
+        "name": "frontend",
+        "dir": "/tasks/feat/frontend"
+      }
+    ],
+    "settings": {
+      "/tasks/feat/backend": "{\"hooks\": {\"PreToolUse\": [{\"matcher\": \"Edit\",\n\t\t\t\"hooks\": [{\"type\": \"agent\", \"url\": \"http://x\", \"prompt\": \"p\"}]}]}}"
+    },
+    "read": [
+      "/tasks/feat/backend"
+    ],
+    "answer": {
+      "repos": [
+        {
+          "name": "backend",
+          "dir": "/tasks/feat/backend",
+          "hooks": [
+            {
+              "type": "agent",
+              "url": "http://x",
+              "prompt": "p"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "name": "TestRouterRouteBlocksOnAHookItCantRun#8",
+    "event": "PreToolUse",
+    "call": {
+      "tool_name": "Read",
+      "tool_input": {
+        "file_path": "/tasks/feat/backend/a.go"
+      },
+      "cwd": "/tasks/feat"
+    },
+    "repos": [
+      {
+        "name": "backend",
+        "dir": "/tasks/feat/backend"
+      },
+      {
+        "name": "frontend",
+        "dir": "/tasks/feat/frontend"
+      }
+    ],
+    "settings": {
+      "/tasks/feat/backend": "{\"hooks\": {\"PreToolUse\": [{\"matcher\": \"Edit\",\n\t\t\t\"hooks\": [{\"type\": \"agent\", \"url\": \"http://x\", \"prompt\": \"p\"}]}]}}"
+    },
+    "read": [
+      "/tasks/feat/backend"
+    ],
+    "answer": {
+      "repos": [
+        {
+          "name": "backend",
+          "dir": "/tasks/feat/backend",
+          "hooks": null
+        }
+      ]
+    }
+  },
+  {
+    "name": "TestRouterRouteBlocksWithTheReposMessage#2",
+    "event": "PreToolUse",
+    "call": {
+      "tool_name": "Read",
+      "tool_input": {
+        "file_path": "/tasks/feat/backend/a.go"
+      },
+      "cwd": "/tasks/feat"
+    },
+    "repos": [
+      {
+        "name": "backend",
+        "dir": "/tasks/feat/backend"
+      },
+      {
+        "name": "frontend",
+        "dir": "/tasks/feat/frontend"
+      }
+    ],
+    "settings": {
+      "/tasks/feat/backend": "{\"hooks\": {\n  \"PreToolUse\": [{\"matcher\": \"Write|Edit\", \"hooks\": [{\"type\": \"command\", \"command\": \"no-casting.sh\", \"timeout\": 5}]}],\n  \"UserPromptSubmit\": [{\"hooks\": [{\"type\": \"command\", \"command\": \"prompt-hook.sh\"}]}]\n}}"
+    },
+    "read": [
+      "/tasks/feat/backend"
+    ],
+    "answer": {
+      "repos": [
+        {
+          "name": "backend",
+          "dir": "/tasks/feat/backend",
+          "hooks": null
+        }
+      ]
+    }
+  }
+]

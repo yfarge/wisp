@@ -11,6 +11,11 @@ graph TD
   apps/cli --> wire
   apps/hooks --> client
   apps/hooks --> common/*
+  apps/hooks --> gateway/claude
+  apps/hooks --> gateway/process
+  apps/hooks --> gateway/scripts
+  apps/hooks --> gateway/tmux
+  apps/hooks --> testkit
   apps/hooks --> wire
   apps/picker --> client
   apps/picker --> common/*
@@ -52,7 +57,6 @@ graph TD
   command --> gateway/tmux
   command --> log
   command --> skill
-  command --> taskhook
   command --> testkit
   command --> wire
   common/*
@@ -133,13 +137,13 @@ graph TD
   gateway/* --> common/*
   log
   main --> apps/cli
+  main --> apps/hooks
   main --> apps/picker
   main --> apps/wispd
   main --> command
   main --> common/*
   main --> log
   skill
-  taskhook --> gateway/claude
   testkit --> client
   testkit --> common/*
   testkit --> gateway/*

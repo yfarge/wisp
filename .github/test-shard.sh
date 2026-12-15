@@ -5,7 +5,7 @@
 # by name.
 set -euo pipefail
 shard=$1 n=$2
-slow=(./command ./apps/picker ./e2e)
+slow=(./command ./apps/picker ./apps/hooks ./e2e)
 if [ "$shard" = 0 ]; then
   # Every package but the slow ones, by import path.
   skip=$(go list "${slow[@]}" | sed 's/^/^/; s/$/$/' | paste -sd'|' -)

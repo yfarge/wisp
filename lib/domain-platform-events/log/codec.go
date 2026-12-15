@@ -43,8 +43,8 @@ func envelopeFromRow(r db.Event) (Envelope, error) {
 
 // detailKeeps are the keys an old kind's writer puts in its detail as
 // well as in the event's own fields: hook_blocked's names its repo
-// (command/hook_router.go). Find leaves them in the detail, as it read them
-// before the envelope.
+// (apps/hooks/hook_router.go). Find leaves them in the detail, as it read
+// them before the envelope.
 var detailKeeps = map[string]string{HookBlocked: "repo"}
 
 // eventFromRow reads an event as Record wrote it: the task, its id and the
