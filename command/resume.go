@@ -125,9 +125,9 @@ func goOnAfter(ctx context.Context, c *client.Client, started wire.Started, werr
 	switch {
 	case err != nil:
 		return fromWire(err)
-	case x.State == "completed":
+	case x.State == wire.RunCompleted:
 		return nil
-	case started.Undoing && (x.State == "cancelled" || x.State == "failed"):
+	case started.Undoing && (x.State == wire.RunCancelled || x.State == wire.RunFailed):
 		fmt.Fprintf(os.Stderr, "wisp: the %s of %s is undone; going on\n", x.Workflow, x.Task)
 		return nil
 	case werr != nil:

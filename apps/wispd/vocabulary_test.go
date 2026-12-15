@@ -16,7 +16,8 @@ import (
 
 // wire's words are copies of the domains' (Decision 6), so the apps can
 // use them without importing a domain. This pin keeps each copy its
-// domain's: wispd may import both.
+// domain's: wispd may import both. It checks only the constants it lists,
+// so a state added to a domain needs a line here too.
 func TestWireVocabularyMatchesTheDomains(t *testing.T) {
 	for _, c := range []struct{ name, wire, domain string }{
 		{"StatusNone", wire.StatusNone, string(panestatus.None)},
@@ -31,11 +32,14 @@ func TestWireVocabularyMatchesTheDomains(t *testing.T) {
 		{"SetupNotRun", wire.SetupNotRun, setupruns.NotRun.String()},
 		{"SetupRunning", wire.SetupRunning, setupruns.Running.String()},
 		{"SetupSucceeded", wire.SetupSucceeded, setupruns.Succeeded.String()},
+		{"SetupFailed", wire.SetupFailed, setupruns.Failed.String()},
 		{"SetupDied", wire.SetupDied, setupruns.Died.String()},
 		{"RunRunning", wire.RunRunning, string(wfrun.Running)},
 		{"RunUndoing", wire.RunUndoing, string(wfrun.Undoing)},
 		{"RunParked", wire.RunParked, string(wfrun.Parked)},
+		{"RunCompleted", wire.RunCompleted, string(wfrun.Completed)},
 		{"RunCancelled", wire.RunCancelled, string(wfrun.Cancelled)},
+		{"RunFailed", wire.RunFailed, string(wfrun.Failed)},
 		{"PruneGone", wire.PruneGone, pruneplan.Gone},
 		{"UsageAdd", wire.UsageAdd, addtask.Usage},
 	} {

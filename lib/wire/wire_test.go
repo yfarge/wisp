@@ -210,7 +210,6 @@ func TestRunCommandsKeepTheirJSONNames(t *testing.T) {
 	}
 }
 
-// wisp explain's and wisp import's bodies keep their JSON names.
 // An agent's glyph and words travel with it: the glyph is left out when
 // it has none (idle, no status), the words never are.
 func TestTaskAgentRoundTrips(t *testing.T) {
@@ -243,6 +242,7 @@ func TestTaskAgentRoundTrips(t *testing.T) {
 	}
 }
 
+// wisp explain's and wisp import's bodies keep their JSON names.
 func TestExplainAndImportKeepTheirJSONNames(t *testing.T) {
 	at := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
 	for _, c := range []struct {

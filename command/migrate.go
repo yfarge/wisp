@@ -215,7 +215,7 @@ func finishUndos(ctx context.Context, c *client.Client, sigs <-chan os.Signal, s
 			return nil
 		}
 		got, err := c.Run(ctx, readBudget, u.Run.ID)
-		if err == nil && (got.State == "cancelled" || got.State == "failed") {
+		if err == nil && (got.State == wire.RunCancelled || got.State == wire.RunFailed) {
 			fmt.Fprintf(os.Stderr, "wisp: the %s of %s is undone; going on\n", got.Workflow, u.Task)
 			continue
 		}

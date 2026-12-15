@@ -32,6 +32,7 @@ const (
 	SetupNotRun    = "not run"
 	SetupRunning   = "running"
 	SetupSucceeded = "succeeded"
+	SetupFailed    = "failed"
 	SetupDied      = "died"
 )
 
@@ -41,7 +42,9 @@ const (
 	RunRunning   = "running"
 	RunUndoing   = "undoing"
 	RunParked    = "parked"
+	RunCompleted = "completed"
 	RunCancelled = "cancelled"
+	RunFailed    = "failed"
 )
 
 // PruneGone is a prune candidate's state when its worktree's folder is
