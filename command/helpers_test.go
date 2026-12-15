@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"wisp/lib/client"
 	"wisp/lib/common/actor"
 	agentcaller "wisp/lib/domain-agent/caller"
 )
@@ -49,7 +50,7 @@ func TestCallerLogsWhatFailedWhileDeciding(t *testing.T) {
 	if got := caller().Kind; got != actor.User {
 		t.Errorf("caller().Kind = %s, want you", got)
 	}
-	b, err := os.ReadFile(hookLog())
+	b, err := os.ReadFile(client.DefaultLogFile("hook.log"))
 	if err != nil || !strings.Contains(string(b), " deciding who is calling: reading the acting pane: tmux list-panes: ") {
 		t.Errorf("hook.log = %q (%v), want it to say why tmux failed", b, err)
 	}

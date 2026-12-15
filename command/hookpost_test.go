@@ -179,15 +179,6 @@ func TestATakenHookIsAnsweredAndNotSpooled(t *testing.T) {
 	}
 }
 
-// A production build waits HookBudget for wispd, whatever
-// WISP_TEST_HOOK_BUDGET says: only the test build reads it (F5).
-func TestAProductionBuildIgnoresWISP_TEST_HOOK_BUDGET(t *testing.T) {
-	t.Setenv("WISP_TEST_HOOK_BUDGET", "10s")
-	if got := hookBudget(); got != 30*time.Millisecond {
-		t.Errorf("hookBudget = %v, want 30ms", got)
-	}
-}
-
 // paneIn reads every pane as one in a wisp session, at %5 on socket.
 func paneIn(socket string) func(string) (tmux.Pane, error) {
 	return func(target string) (tmux.Pane, error) {

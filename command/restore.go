@@ -119,8 +119,3 @@ func setResume(r hookReach, rerr error, target string, args []string, read func(
 	}
 	return r.postPane(wire.EventPaneSetResume, wire.PaneHook{Command: cmd}, p, hookOwner(owner, nil), cwd)
 }
-
-func exists(p string) bool {
-	_, err := os.Stat(p)
-	return err == nil
-}

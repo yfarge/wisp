@@ -13,6 +13,7 @@ import (
 
 	"wisp/config"
 	"wisp/lib/client"
+	"wisp/lib/client/spool"
 	"wisp/lib/common/errs"
 	"wisp/lib/common/qid"
 	"wisp/lib/gateway/launchd"
@@ -168,7 +169,7 @@ func setupInWindow(ref, address string) error {
 		fmt.Printf("\nlog: %s\n", run.Log)
 		if waitKey("r retry · q close") != 'r' {
 			if err := c.Do(ctx, client.ReadBudget, http.MethodPost, wire.SetupAction(run.ID, wire.SetupClosedAction), struct{}{}, &wire.Said{}); err != nil {
-				logErr("clearing the setup window's status", client.FromWire(err))
+				hookLogErr("clearing the setup window's status", client.FromWire(err))
 			}
 			return errs.Quiet(errs.Internal)
 		}
@@ -222,17 +223,29 @@ func finishSetup(ctx context.Context, c *client.Client, id string, code int) {
 	}
 	payload, err := json.Marshal(wire.SetupFinishedEvent{Run: id, SetupFinished: in})
 	if err != nil {
-		logErr("spooling the setup run's end", err)
+		hookLogErr("spooling the setup run's end", err)
 		return
 	}
-	r, err := defaultHookReach()
+	p, err := client.DefaultPaths()
 	if err == nil {
 		var env wire.HookEnvelope
 		if env, err = wire.NewEnvelope(wire.HarnessWisp, wire.EventSetupFinished, payload, time.Now()); err == nil {
-			r.spool(env)
+			spoolEnvelope(p, env)
 		}
 	}
-	logErr("spooling the setup run's end", err)
+	hookLogErr("spooling the setup run's end", err)
+}
+
+// spoolEnvelope keeps env in p's spool for wispd to apply when it starts
+// (spool.Put), and kicks launchd (client.KickQuietly), as a hook does.
+// What goes wrong goes to hook.log.
+func spoolEnvelope(p client.Paths, env wire.HookEnvelope) {
+	sp, err := spool.Open(p.Spool)
+	if err == nil {
+		err = sp.Put(env)
+	}
+	hookLogErr("spooling hook "+env.ID+" ("+env.Event+")", err)
+	client.KickQuietly(p, client.KickDetached, time.Now())
 }
 
 // waitForSetup is `wisp setup --wait <task>/<repo>`: it reads the

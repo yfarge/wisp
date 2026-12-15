@@ -2,8 +2,12 @@ package claude
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+
+	"wisp/lib/gateway/process"
 )
 
 func TestTaskSettingsHasOnlyTheBaseAndTheRouter(t *testing.T) {
@@ -104,4 +108,43 @@ type hookSpec struct {
 	Type    string  `json:"type"`
 	Command string  `json:"command"`
 	Timeout float64 `json:"timeout"`
+}
+
+// Writing a task's settings over a symlinked settings.json replaces the
+// link with a file, and leaves the link's target as it was.
+func TestTaskSettingsReplaceALinkAndLeaveItsTarget(t *testing.T) {
+	home := t.TempDir()
+	base := filepath.Join(home, "task.json")
+	if err := os.WriteFile(base, []byte(`{"model": "opus"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	folder := filepath.Join(home, "feat-x")
+	if err := os.MkdirAll(filepath.Join(folder, ".claude"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	old := filepath.Join(home, "old.json")
+	if err := os.WriteFile(old, []byte(`{"old": true}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(folder, ".claude", "settings.json")
+	if err := os.Symlink(old, link); err != nil {
+		t.Fatal(err)
+	}
+
+	WriteTaskSettings(base, folder, process.Self(), os.Stderr)
+
+	fi, err := os.Lstat(link)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !fi.Mode().IsRegular() {
+		t.Errorf("settings.json is %v, want a regular file", fi.Mode())
+	}
+	got, _ := os.ReadFile(link)
+	if !strings.Contains(string(got), `"opus"`) || !strings.Contains(string(got), "_hook PreToolUse") || strings.Contains(string(got), `"old"`) {
+		t.Errorf("settings.json = %s, want the base and the router", got)
+	}
+	if b, _ := os.ReadFile(old); string(b) != `{"old": true}` {
+		t.Errorf("the link's target changed: %s", b)
+	}
 }

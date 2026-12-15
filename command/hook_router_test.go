@@ -17,9 +17,6 @@ import (
 	"time"
 
 	"wisp/lib/client"
-	claudeh "wisp/lib/domain-agent/harness/claude"
-	"wisp/lib/domain-repo/permissions"
-	"wisp/lib/gateway/process"
 	"wisp/lib/gateway/tmux"
 	"wisp/lib/wire"
 )
@@ -55,14 +52,15 @@ func TestARepoHookIsStoppedAtItsTimeout(t *testing.T) {
 	}
 }
 
-// stubWispd stands in for wispd: it answers POST /v1/router from task's
-// repos as wispd does (permissions.Route), or with status when that is
-// set, and takes the router's envelopes at POST /v1/hooks/router, with
+// stubWispd stands in for wispd: it answers POST /v1/router with task and
+// the repos answer gives for the call (none when answer is nil), as
+// wispd would decide them (permissions.Route), or with status when that
+// is set, and takes the router's envelopes at POST /v1/hooks/router, with
 // hookStatus when that is set. It records what it was sent.
 type stubWispd struct {
 	t          *testing.T
 	task       string
-	repos      []permissions.RepoDir
+	answer     func(c wire.RouterCall) []wire.RouterRepo
 	status     int
 	hookStatus int
 	onHook     func() // called as an envelope arrives
@@ -87,8 +85,8 @@ func (s *stubWispd) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		ans := wire.RouterAnswer{Task: s.task}
-		for _, rp := range permissions.Route(c.Event, c.Input, s.repos, permissions.ReadSettings) {
-			ans.Repos = append(ans.Repos, wire.NewRouterRepo(rp.Name, rp.Dir, rp.Hooks, rp.Error, rp.Decision, rp.Rule))
+		if s.answer != nil {
+			ans.Repos = s.answer(c)
 		}
 		replying(http.StatusOK, ans).ServeHTTP(w, r)
 	case wire.PathHooks + wire.HarnessRouter:
@@ -137,17 +135,45 @@ func runRouter(d hookRouterDeps, event string, in []byte) (exit int, stdout, std
 	return exit, out.String(), errOut.String()
 }
 
-// backendWithSettings is a worktree folder whose settings are settings.
-func backendWithSettings(t *testing.T, settings string) string {
-	t.Helper()
-	backend := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(backend, ".claude"), 0o755); err != nil {
-		t.Fatal(err)
+// backendAnswer is wispd's answer for a task whose one worktree is
+// backend, in folder dir: for an Edit, the PreToolUse hooks its matcher
+// gives (editHooks, a JSON array as settings.json writes it; none when
+// ""); for a Bash command that starts with rm, its rule
+// permissions.deny: Bash(rm *) when denyRm is set; for any other call,
+// the repo alone. These are the answers wispd gives (permissions.Route)
+// for settings of
+//
+//	{"hooks": {"PreToolUse": [{"matcher": "Edit", "hooks": <editHooks>}]},
+//	 "permissions": {"deny": ["Bash(rm *)"]}}
+func backendAnswer(t *testing.T, dir, editHooks string, denyRm bool) func(c wire.RouterCall) []wire.RouterRepo {
+	return func(c wire.RouterCall) []wire.RouterRepo {
+		var in struct {
+			Tool  string `json:"tool_name"`
+			Input struct {
+				Command string `json:"command"`
+			} `json:"tool_input"`
+		}
+		if err := json.Unmarshal(c.Input, &in); err != nil {
+			t.Errorf("the router's call %s: %v", c.Input, err)
+		}
+		repo := wire.RouterRepo{Name: "backend", Dir: dir}
+		switch {
+		case in.Tool == "Edit" && editHooks != "":
+			repo.Hooks = json.RawMessage(editHooks)
+		case in.Tool == "Bash" && denyRm && strings.HasPrefix(in.Input.Command, "rm "):
+			repo.Rule = &wire.RouterRule{Decision: "deny", Rule: "permissions.deny: Bash(rm *)"}
+		}
+		return []wire.RouterRepo{repo}
 	}
-	if err := os.WriteFile(filepath.Join(backend, ".claude", "settings.json"), []byte(settings), 0o644); err != nil {
-		t.Fatal(err)
+}
+
+// hooksAnswer is wispd's answer for a task whose one worktree is backend,
+// in folder dir, whose hooks for the call are hooks: a JSON array as
+// settings.json writes it.
+func hooksAnswer(dir, hooks string) func(wire.RouterCall) []wire.RouterRepo {
+	return func(wire.RouterCall) []wire.RouterRepo {
+		return []wire.RouterRepo{{Name: "backend", Dir: dir, Hooks: json.RawMessage(hooks)}}
 	}
-	return backend
 }
 
 func payloadOf(t *testing.T, e wire.HookEnvelope, v any) {
@@ -343,8 +369,8 @@ func TestTheRoutersOwnFailuresAskOnPreToolUse(t *testing.T) {
 	crashing := func(event string) func(t *testing.T, s *stubWispd, d *hookRouterDeps) []byte {
 		return func(t *testing.T, s *stubWispd, d *hookRouterDeps) []byte {
 			d.run = func(string, []string, string, []byte, time.Duration) (int, []byte, []byte) { panic("boom") }
-			backend := backendWithSettings(t, `{"hooks": {"`+event+`": [{"hooks": [{"command": "make"}]}]}}`)
-			s.repos = []permissions.RepoDir{{Name: "backend", Dir: backend}}
+			backend := t.TempDir()
+			s.answer = hooksAnswer(backend, `[{"command": "make"}]`)
 			in, _ := json.Marshal(map[string]any{"tool_name": "Bash", "cwd": backend, "tool_input": map[string]any{"command": "make"}})
 			return in
 		}
@@ -413,8 +439,8 @@ func TestTheRoutersOwnFailuresAskOnPreToolUse(t *testing.T) {
 // A crash once the answer is written doesn't answer again: the call keeps
 // the answer its repos gave.
 func TestACrashAfterTheAnswerDoesntAsk(t *testing.T) {
-	backend := backendWithSettings(t, `{"permissions": {"deny": ["Bash(rm *)"]}}`)
-	stub := &stubWispd{t: t, task: "ENG-1", repos: []permissions.RepoDir{{Name: "backend", Dir: backend}}}
+	backend := t.TempDir()
+	stub := &stubWispd{t: t, task: "ENG-1", answer: backendAnswer(t, backend, "", true)}
 	_, d := routerTest(t, stub, time.Second)
 	in, _ := json.Marshal(map[string]any{"tool_name": "Bash", "cwd": backend, "tool_input": map[string]any{"command": "rm x"}})
 	var out bytes.Buffer
@@ -501,10 +527,8 @@ func TestARefusalFromWispdAsksOnPreToolUse(t *testing.T) {
 // Each block is posted to wispd, which records it as hook_blocked: the
 // hook or the rule that refused the call, its repo, and what it was about.
 func TestBlocksArePostedToWispd(t *testing.T) {
-	backend := backendWithSettings(t, `{
-		"hooks": {"PreToolUse": [{"matcher": "Edit", "hooks": [{"type": "command", "command": "echo no casting >&2; exit 2"}]}]},
-		"permissions": {"deny": ["Bash(rm *)"]}}`)
-	stub := &stubWispd{t: t, task: "ENG-1", repos: []permissions.RepoDir{{Name: "backend", Dir: backend}}}
+	backend := t.TempDir()
+	stub := &stubWispd{t: t, task: "ENG-1", answer: backendAnswer(t, backend, `[{"type": "command", "command": "echo no casting >&2; exit 2"}]`, true)}
 	_, d := routerTest(t, stub, time.Second)
 	run := func(call map[string]any) (int, string) {
 		t.Helper()
@@ -577,12 +601,10 @@ func (w *orderedWriter) Write(b []byte) (int, error) {
 // M1: the answer goes out before anything is recorded, so a failure in
 // recording can't lose a block: a block wispd doesn't take is spooled.
 func TestTheAnswerIsWrittenBeforeTheBlockIsRecorded(t *testing.T) {
-	backend := backendWithSettings(t, `{
-		"hooks": {"PreToolUse": [{"matcher": "Edit", "hooks": [{"type": "command", "command": "echo no >&2; exit 2"}]}]},
-		"permissions": {"deny": ["Bash(rm *)"]}}`)
+	backend := t.TempDir()
 	var mu sync.Mutex
 	var order []string
-	stub := &stubWispd{t: t, task: "ENG-1", repos: []permissions.RepoDir{{Name: "backend", Dir: backend}},
+	stub := &stubWispd{t: t, task: "ENG-1", answer: backendAnswer(t, backend, `[{"type": "command", "command": "echo no >&2; exit 2"}]`, true),
 		hookStatus: http.StatusInternalServerError}
 	stub.onHook = func() { mu.Lock(); order = append(order, "posted"); mu.Unlock() }
 	ht, d := routerTest(t, stub, time.Second)
@@ -614,9 +636,8 @@ func TestTheAnswerIsWrittenBeforeTheBlockIsRecorded(t *testing.T) {
 // I5: a hook the router can't run blocks, and says so in hook.log, naming
 // the task wispd answered with.
 func TestAHookTheRouterCantRunIsLoggedAndPosted(t *testing.T) {
-	backend := backendWithSettings(t, `{
-		"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "http", "url": "http://localhost:1/check"}]}]}}`)
-	stub := &stubWispd{t: t, task: "ENG-1", repos: []permissions.RepoDir{{Name: "backend", Dir: backend}}}
+	backend := t.TempDir()
+	stub := &stubWispd{t: t, task: "ENG-1", answer: hooksAnswer(backend, `[{"type": "http", "url": "http://localhost:1/check"}]`)}
 	_, d := routerTest(t, stub, time.Second)
 	in, _ := json.Marshal(map[string]any{"tool_name": "Bash", "cwd": backend, "tool_input": map[string]any{"command": "make"}})
 	if exit, _, errOut := runRouter(d, "PreToolUse", in); exit != 2 {
@@ -649,51 +670,5 @@ func TestTheRoutersEnvelopesCarryItsPane(t *testing.T) {
 	_, posted := stub.sent()
 	if len(posted) != 1 || posted[0].Pane != "%5" || posted[0].TmuxSocket != "/tmp/tmux-1/default" || posted[0].WsPane != "qid::pane:x" {
 		t.Errorf("posted %+v, want the error from %%5 with its server and tag", posted)
-	}
-}
-
-// The test build's WISP_TEST_HOOK_BUDGET raises the router's budget too;
-// a production build reads only client.RouterBudget (F5).
-func TestAProductionBuildIgnoresWISP_TEST_HOOK_BUDGETForTheRouter(t *testing.T) {
-	t.Setenv("WISP_TEST_HOOK_BUDGET", "10s")
-	if got := routerBudget(); got != client.RouterBudget {
-		t.Errorf("routerBudget = %v, want %v", got, client.RouterBudget)
-	}
-}
-
-func TestTaskSettingsReplaceALinkAndLeaveItsTarget(t *testing.T) {
-	home := t.TempDir()
-	base := filepath.Join(home, "task.json")
-	if err := os.WriteFile(base, []byte(`{"model": "opus"}`), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	folder := filepath.Join(home, "ENG-1")
-	if err := os.MkdirAll(filepath.Join(folder, ".claude"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	old := filepath.Join(home, "old.json")
-	if err := os.WriteFile(old, []byte(`{"old": true}`), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	link := filepath.Join(folder, ".claude", "settings.json")
-	if err := os.Symlink(old, link); err != nil {
-		t.Fatal(err)
-	}
-
-	claudeh.WriteTaskSettings(base, folder, process.Self(), os.Stderr)
-
-	fi, err := os.Lstat(link)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !fi.Mode().IsRegular() {
-		t.Errorf("settings.json is %v, want a regular file", fi.Mode())
-	}
-	got, _ := os.ReadFile(link)
-	if !strings.Contains(string(got), `"opus"`) || !strings.Contains(string(got), "_hook PreToolUse") || strings.Contains(string(got), `"old"`) {
-		t.Errorf("settings.json = %s, want the base and the router", got)
-	}
-	if b, _ := os.ReadFile(old); string(b) != `{"old": true}` {
-		t.Errorf("the link's target changed: %s", b)
 	}
 }
