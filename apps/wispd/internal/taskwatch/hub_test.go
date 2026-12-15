@@ -968,8 +968,13 @@ func TestAWatchWhoseContextHasEndedCloses(t *testing.T) {
 		}
 	}
 
-	_, f := r.watchFresh(t.Context())
-	if f.Snapshot == nil {
+	// Those watchers may have begun a read before they left, and its fake
+	// Read may not have recorded its start yet, so watchFresh can't tell
+	// whether Gap holds the next read back. Moving the clock Gap on makes
+	// the next read due at once either way: every watcher above has left,
+	// so no read can begin later than now.
+	r.clock.advance(gap)
+	if f := next(t, r.watch(t.Context())); f.Snapshot == nil {
 		t.Errorf("first frame = %+v, want a snapshot", f)
 	}
 }
