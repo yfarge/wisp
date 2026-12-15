@@ -11,8 +11,10 @@
 // rules' as the router always has: every block names its repo and hook,
 // and the reasons of several repos are joined.
 //
-// It knows nothing of wisp's store, wispd or commands, and imports nothing
-// of wisp's: the caller gives it the answer and a way to run a hook. What
+// It knows nothing of wisp's store, wispd or commands, and imports only
+// gateway/claude, for a hook's shape and the settings file's place
+// (claude.HookSpec, claude.SettingsFile): the caller gives it the answer
+// and a way to run a hook. What
 // happens with no answer is the caller's: on PreToolUse, `wisp _hook` asks
 // you, and runs no hook; a PostToolUse wispd didn't answer is spooled, and
 // its repos' hooks don't run.

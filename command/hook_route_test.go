@@ -40,16 +40,6 @@ func routed(event string, in []byte, repos []permissions.RepoDir, settings func(
 	return taskhook.Run(event, routerAnswer(got), in, run)
 }
 
-// fieldsOf is a struct's fields: name, type and tag.
-func fieldsOf(t reflect.Type) []string {
-	var out []string
-	for i := range t.NumField() {
-		f := t.Field(i)
-		out = append(out, f.Name+" "+f.Type.String()+" `"+string(f.Tag)+"`")
-	}
-	return out
-}
-
 // A task folder tasks/feat with backend and frontend worktrees, as the
 // paths wispd gives; nothing on disk.
 const taskDir = "/tasks/feat"
@@ -69,19 +59,6 @@ func names(rs []permissions.RepoDir) []string {
 
 func call(tool string, input map[string]any, cwd string) map[string]any {
 	return map[string]any{"tool_name": tool, "tool_input": input, "cwd": cwd, "hook_event_name": "PreToolUse"}
-}
-
-// taskhook keeps its own copy of the settings file's place and of a
-// hook's shape, since it may import nothing: they are permissions'.
-func TestTaskhookAgreesWithPermissions(t *testing.T) {
-	// A hook's shape: permissions reads a settings file by it, and refuses
-	// one whose hooks don't fit; taskhook runs the hooks by it.
-	if p, h := fieldsOf(reflect.TypeOf(permissions.HookSpec{})), fieldsOf(reflect.TypeOf(taskhook.HookSpec{})); !reflect.DeepEqual(p, h) {
-		t.Errorf("permissions.HookSpec has %v, taskhook.HookSpec %v", p, h)
-	}
-	if taskhook.SettingsFile != permissions.SettingsFile {
-		t.Errorf("taskhook.SettingsFile = %q, permissions.SettingsFile = %q", taskhook.SettingsFile, permissions.SettingsFile)
-	}
 }
 
 // backendSettings is a repo whose Edit and Write hook refuses the call.
@@ -511,6 +488,7 @@ func TestRouterSettingsOfTheWrongTypeBlockWithTheOldText(t *testing.T) {
 	for _, c := range []struct{ settings, oldType string }{
 		{`{"hooks": {"PreToolUse": {}}}`, "taskhook.group"},
 		{`{"hooks": {"PreToolUse": [{"hooks": {}}]}}`, "taskhook.hookSpec"},
+		{`{"hooks": {"PreToolUse": [{"hooks": [5]}]}}`, "taskhook.hookSpec"},
 		{`{"permissions": []}`, "taskhook.Permissions"},
 	} {
 		want := prefix + oldSettingsError(t, c.settings)

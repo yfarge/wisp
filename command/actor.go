@@ -107,14 +107,3 @@ func readOnce[T any](read func() (T, error)) func() (T, error) {
 
 // readProcesses is processes' ps, with its error; tests stand in for it.
 var readProcesses = func() ([]proc.Proc, error) { return process.Procs(context.Background()) }
-
-// withoutAgentVars is a shell command line that runs line without an
-// agent's variables (actor.AgentVars), for what tmux runs for you: a
-// server started under an agent hands them to everything it runs.
-func withoutAgentVars(line string) string {
-	words := []string{"env"}
-	for _, name := range actor.AgentVars() {
-		words = append(words, "-u", name)
-	}
-	return strings.Join(append(words, line), " ")
-}

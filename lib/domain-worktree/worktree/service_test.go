@@ -17,6 +17,7 @@ import (
 	"wisp/lib/common/qid"
 	"wisp/lib/common/qid/qidtest"
 	"wisp/lib/domain-platform-policy/check"
+	"wisp/lib/gateway/git"
 	"wisp/lib/gateway/git/gittest"
 	"wisp/lib/gateway/sqlite"
 )
@@ -734,23 +735,6 @@ func remoteWorktree(t *testing.T) string {
 	return path
 }
 
-func TestUnsavedInCountsChangesAndUnpushedCommits(t *testing.T) {
-	path := remoteWorktree(t)
-	if u, err := UnsavedIn(context.Background(), path); err != nil || u != (Unsaved{}) {
-		t.Errorf("clean: UnsavedIn = %+v, %v; want none", u, err)
-	}
-	gittest.Run(t, path, "commit", "-q", "--allow-empty", "-m", "one")
-	gittest.Run(t, path, "commit", "-q", "--allow-empty", "-m", "two")
-	for _, f := range []string{"a", "b", "c"} {
-		if err := os.WriteFile(filepath.Join(path, f), []byte(f), 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if u, err := UnsavedIn(context.Background(), path); err != nil || u != (Unsaved{Dirty: 3, Unpushed: 2}) {
-		t.Errorf("UnsavedIn = %+v, %v; want 3 dirty, 2 unpushed", u, err)
-	}
-}
-
 func TestRefuseUnsaved(t *testing.T) {
 	path := remoteWorktree(t)
 	if err := RefuseUnsaved(context.Background(), path, "T/backend", false); err != nil {
@@ -801,7 +785,7 @@ func TestRefuseUnsavedWhenGitCantSayWhatWouldBeLost(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(broken, ".git"), []byte("gitdir: /nowhere\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := UnsavedIn(context.Background(), broken); err == nil {
+	if _, err := git.UnsavedIn(context.Background(), broken); err == nil {
 		t.Fatal("UnsavedIn of a broken worktree: no error")
 	}
 	err := RefuseUnsaved(context.Background(), broken, "T/backend", false)

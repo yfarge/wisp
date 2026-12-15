@@ -1,10 +1,14 @@
 // Package actor is who is running a command: the user, an agent, or wispd
-// itself.
+// itself. It holds an agent token's text too: Issue makes
+// wa1.<agent-id>.<secret>, Parse reads it, and HeldToken carries one an
+// env file holds as its agent id and its secret's hash. WithoutAgentVars
+// runs a command line without an agent's variables.
 package actor
 
 import (
 	"context"
 	"slices"
+	"strings"
 	"sync"
 )
 
@@ -43,6 +47,17 @@ const (
 // for you (tmux's windows, the picker, prefix + N, a resumed run) runs
 // without them.
 func AgentVars() []string { return []string{EnvClaudeCode, EnvAIAgent, EnvToken} }
+
+// WithoutAgentVars is a shell command line that runs line without an
+// agent's variables (AgentVars), for what tmux runs for you: a server
+// started under an agent hands them to everything it runs.
+func WithoutAgentVars(line string) string {
+	words := []string{"env"}
+	for _, name := range AgentVars() {
+		words = append(words, "-u", name)
+	}
+	return strings.Join(append(words, line), " ")
+}
 
 // Scope is the tasks and worktrees an agent may act on: its own task, the
 // sub tasks under it, and their worktrees. Both hold ids. Every caller

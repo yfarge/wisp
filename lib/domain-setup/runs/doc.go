@@ -5,10 +5,10 @@
 //
 // wispd writes every run: Begin, Started (its script and pane) and
 // Finished (its end, the lockfiles' hashes on success, and setup.failed,
-// SetupFailed, for a non-zero exit), then Prune. RunScript runs the
-// commands with no store, in the setup window's process (wisp _setup,
+// SetupFailed, for a non-zero exit), then Prune. scripts.RunLogged runs
+// the commands with no store, in the setup window's process (wisp _setup,
 // which OpenWindow types) or in wisp setup's terminal, which holds the
-// worktree's lock by its path (LockFile, Hold).
+// worktree's lock by its path (LockFile, scripts.HoldLock).
 //
 // Where setup stands and whether it went stale are pure rules over what was
 // read: StateFrom, StaleFrom and WantsRerun. StateOf reads one worktree

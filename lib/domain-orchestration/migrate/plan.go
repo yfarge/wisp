@@ -274,7 +274,7 @@ func (s *Step) place(cfg Config) {
 }
 
 // newPath is where a worktree's folder goes.
-func (s Step) newPath(w *task.Worktree) string { return task.MovePath(w.Path, s.From, s.To) }
+func (s Step) newPath(w *task.Worktree) string { return paths.Moved(w.Path, s.From, s.To) }
 
 // nameKey is how --name names what a step moves: <repo>/<name> for a lone
 // worktree, the task's name for a task.

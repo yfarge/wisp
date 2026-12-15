@@ -62,3 +62,18 @@ func TestInsideIsStrict(t *testing.T) {
 		}
 	}
 }
+
+func TestMovedOnlyMovesWhatIsInsideTheFolder(t *testing.T) {
+	cases := []struct{ p, want string }{
+		{"/wt/feat-1", "/wt/feat-2"},
+		{"/wt/feat-1/backend/apps", "/wt/feat-2/backend/apps"},
+		{"/wt/feat-10/backend", "/wt/feat-10/backend"}, // a sibling sharing the prefix
+		{"/elsewhere", "/elsewhere"},
+		{"", ""},
+	}
+	for _, c := range cases {
+		if got := Moved(c.p, "/wt/feat-1", "/wt/feat-2"); got != c.want {
+			t.Errorf("Moved(%q) = %q, want %q", c.p, got, c.want)
+		}
+	}
+}

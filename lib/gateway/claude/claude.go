@@ -2,9 +2,10 @@
 // and what each event signals (SignalOf), what its transcripts hold, what
 // `claude agents --json` says, what its processes' command lines say
 // (IsClaude, AgentArgs, UnderPrintRun, ResumedSession), the folders its
-// state file trusts (TrustTasksFolder), and its tool calls (ToolEvents,
-// PathKey, MayTarget). It runs the claude command; it knows nothing of
-// wisp's statuses.
+// state file trusts (TrustTasksFolder), its tool calls (ToolEvents,
+// PathKey, MayTarget), and where a worktree's settings are and a hook's
+// shape in them (SettingsFile, HookSpec). It runs the claude command; it
+// knows nothing of wisp's statuses.
 package claude
 
 import (

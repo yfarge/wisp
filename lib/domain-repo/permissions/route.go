@@ -14,9 +14,6 @@ import (
 	"wisp/lib/gateway/claude"
 )
 
-// SettingsFile is where a worktree keeps its Claude Code settings.
-const SettingsFile = ".claude/settings.json"
-
 // RepoDir is a worktree of the task: its repo's name and its folder.
 type RepoDir struct{ Name, Dir string }
 
@@ -73,25 +70,13 @@ func Route(event string, input []byte, repos []RepoDir, settings func(dir string
 	return out
 }
 
-// hookSpec and group are a settings file's hooks:
+// group is one matcher's hooks in a settings file, each a claude.HookSpec:
 // {"hooks": {"PreToolUse": [{"matcher": "Edit|Write", "hooks": [{"type": "command", "command": "…", "timeout": 60}]}]}}
-// Their names are in the errors a settings file that can't be read gives.
-type hookSpec struct {
-	Type      string   `json:"type"`
-	Command   string   `json:"command"`
-	Args      []string `json:"args"`
-	Timeout   float64  `json:"timeout"`
-	OnFailure string   `json:"onFailure"`
-}
-
-// HookSpec is hookSpec, by a name a test in command can reach: it pins
-// the shape to taskhook.HookSpec, by which the router runs the hooks. An
-// alias, so the errors still name hookSpec.
-type HookSpec = hookSpec
-
+// Go names the types in the errors a settings file that can't be read
+// gives (asTaskhooks).
 type group struct {
-	Matcher string     `json:"matcher"`
-	Hooks   []hookSpec `json:"hooks"`
+	Matcher string            `json:"matcher"`
+	Hooks   []claude.HookSpec `json:"hooks"`
 }
 
 // repoSettings is what the router reads of a worktree's settings.
@@ -131,7 +116,8 @@ func readRepoSettings(settings func(dir string) ([]byte, error), dir string) (re
 
 // asTaskhooks keeps a type error's text as the router gave it while these
 // types were taskhook's: the text is what a blocked call tells Claude, and
-// Go names the type in it with its package (of type []permissions.group).
+// Go names the type in it with its package (of type []permissions.group,
+// or []claude.HookSpec for what was taskhook's hookSpec).
 func asTaskhooks(err error) error {
 	var te *json.UnmarshalTypeError
 	if !errors.As(err, &te) || te.Type == nil {
@@ -142,8 +128,11 @@ func asTaskhooks(err error) error {
 	if !strings.HasSuffix(msg, ours) {
 		return err
 	}
-	return errors.New(strings.TrimSuffix(msg, ours) + " of type " + strings.ReplaceAll(te.Type.String(), "permissions.", "taskhook."))
+	return errors.New(strings.TrimSuffix(msg, ours) + " of type " + taskhookNames.Replace(te.Type.String()))
 }
+
+// taskhookNames gives the settings types the names they had in taskhook.
+var taskhookNames = strings.NewReplacer("permissions.", "taskhook.", "claude.HookSpec", "taskhook.hookSpec")
 
 // hooks are the hooks for event whose matcher takes tool, as written:
 // command hooks with a command, and hooks of the other types, which the
@@ -382,7 +371,7 @@ func realPath(p string) string {
 // ReadSettings reads a worktree's settings file. A worktree without one
 // has no hooks to run.
 func ReadSettings(dir string) ([]byte, error) {
-	data, err := os.ReadFile(filepath.Join(dir, SettingsFile))
+	data, err := os.ReadFile(filepath.Join(dir, claude.SettingsFile))
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
 	}

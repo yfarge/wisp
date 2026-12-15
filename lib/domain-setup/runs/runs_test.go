@@ -15,7 +15,6 @@ import (
 	"testing"
 	"time"
 
-	"wisp/lib/common/errs"
 	"wisp/lib/common/qid"
 	"wisp/lib/common/qid/qidtest"
 	"wisp/lib/domain-session/pane"
@@ -73,8 +72,8 @@ func (f *fixture) run(t *testing.T, exec string, cmds ...string) *Run {
 }
 
 // runOf runs cmds as a setup run of w, as wispd and the setup window
-// share it: Begin, Started, RunScript, Finished, then Prune. It returns
-// the run.
+// share it: Begin, Started, scripts.RunLogged, Finished, then Prune. It
+// returns the run.
 func runOf(t *testing.T, st *sqlite.Store, w *Target, env scripts.Env, out io.Writer, cmds ...string) *Run {
 	t.Helper()
 	id, err := Begin(st, w)
@@ -88,7 +87,7 @@ func runOf(t *testing.T, st *sqlite.Store, w *Target, env scripts.Env, out io.Wr
 	if err != nil {
 		t.Fatal(err)
 	}
-	code, err := RunScript(context.Background(), cmds, env, r.LogPath, out)
+	code, err := scripts.RunLogged(context.Background(), cmds, env, r.LogPath, out)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -265,7 +264,7 @@ func TestStateTellsARunInProgressFromOneThatDied(t *testing.T) {
 	if NeedsRerun(f.st, f.ws.ID) {
 		t.Error("a run in progress needs rerunning")
 	}
-	if _, err := Lock(f.st, f.ws.ID); !errors.Is(err, ErrRunning) {
+	if _, err := Lock(f.st, f.ws.ID); !errors.Is(err, scripts.ErrRunning) {
 		t.Errorf("a second Lock: %v, want ErrRunning", err)
 	}
 	release()
@@ -289,7 +288,7 @@ func TestTheSetupLockIsNamedByTheDisplayID(t *testing.T) {
 	if err := syscall.Flock(int(old.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Lock(f.st, f.ws.ID); !errors.Is(err, ErrRunning) {
+	if _, err := Lock(f.st, f.ws.ID); !errors.Is(err, scripts.ErrRunning) {
 		t.Errorf("Lock while the display id's lock is held: %v, want ErrRunning", err)
 	}
 }
@@ -506,22 +505,6 @@ func TestLatestRunOfAPane(t *testing.T) {
 
 	if got, err := LatestInPane(f.st, qidtest.ID[qid.Pane](99)); err != nil || got != nil {
 		t.Errorf("LatestInPane of a pane with no run = %+v, %v; want nil", got, err)
-	}
-}
-
-func TestErrRunningIsAConflict(t *testing.T) {
-	f := newFixture(t)
-	release, err := Lock(f.st, f.ws.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer release()
-	_, err = Lock(f.st, f.ws.ID)
-	if !errors.Is(err, ErrRunning) {
-		t.Fatalf("a second Lock: %v, want ErrRunning", err)
-	}
-	if got := errs.CodeOf(err); got != errs.Conflict {
-		t.Errorf("CodeOf = %q, want conflict", got)
 	}
 }
 
@@ -825,38 +808,19 @@ func TestFinishedRaisesSetupFailedForANonZeroExit(t *testing.T) {
 	}
 }
 
-// RunScript runs the commands with no store: the setup window's process
-// runs it, and writes the log wispd named.
-func TestRunScriptWritesTheLogItIsGiven(t *testing.T) {
-	dir := t.TempDir()
-	log := filepath.Join(dir, "logs", "setup.log")
-	var out bytes.Buffer
-	code, err := RunScript(context.Background(), []string{"echo one", "exit 4", "echo never"}, scripts.Env{WorktreePath: dir}, log, &out)
-	if err != nil || code != 4 {
-		t.Fatalf("RunScript = %d, %v; want 4", code, err)
-	}
-	got, err := os.ReadFile(log)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if string(got) != out.String() || !strings.Contains(out.String(), "one\n") || strings.Contains(out.String(), "never") {
-		t.Errorf("out %q, log %q; want the same, and the run stopped at exit 4", out.String(), got)
-	}
-}
-
 // The lock is a file wispd names (LockFile), which the process that runs
-// the commands holds by its path (Hold), as Lock holds it.
+// the commands holds by its path (scripts.HoldLock), as Lock holds it.
 func TestHoldTakesTheLockLockFileNames(t *testing.T) {
 	f := newFixture(t)
-	release, err := Hold(LockFile(f.st, f.ws.ID))
+	release, err := scripts.HoldLock(LockFile(f.st, f.ws.ID))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !Locked(f.st, f.ws.ID) {
-		t.Error("not locked while Hold holds the lock file")
+		t.Error("not locked while HoldLock holds the lock file")
 	}
-	if _, err := Lock(f.st, f.ws.ID); !errors.Is(err, ErrRunning) {
-		t.Errorf("Lock while Hold holds it = %v, want ErrRunning", err)
+	if _, err := Lock(f.st, f.ws.ID); !errors.Is(err, scripts.ErrRunning) {
+		t.Errorf("Lock while HoldLock holds it = %v, want ErrRunning", err)
 	}
 	release()
 	if Locked(f.st, f.ws.ID) {

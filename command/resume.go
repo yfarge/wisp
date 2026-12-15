@@ -14,7 +14,6 @@ import (
 	"wisp/lib/client"
 	"wisp/lib/common/actor"
 	"wisp/lib/common/errs"
-	"wisp/lib/domain-orchestration/restore"
 	"wisp/lib/wire"
 )
 
@@ -212,7 +211,7 @@ func (s *summary) add(task string, got wire.Resumed, err error) {
 	switch {
 	case err != nil:
 		if e, ok := errors.AsType[*errs.Error](err); !ok || !e.Quiet {
-			s.skipped = append(s.skipped, restore.SkipLine(task, err))
+			s.skipped = append(s.skipped, errs.Line(task, err))
 		}
 		return
 	case got.Error != "" && !got.Running:

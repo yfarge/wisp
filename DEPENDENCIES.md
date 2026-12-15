@@ -135,7 +135,7 @@ graph TD
   pick --> domain-orchestration
   pick --> domain-status
   skill
-  taskhook
+  taskhook --> gateway/claude
   testkit --> client
   testkit --> common/*
   testkit --> gateway/*

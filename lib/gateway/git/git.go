@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -169,6 +170,16 @@ func WorktreeRepair(ctx context.Context, repoDir, path string) ([]byte, error) {
 // folder.
 func CommonDir(ctx context.Context, dir string) ([]byte, error) {
 	return output(ctx, dir, "rev-parse", "--path-format=absolute", "--git-common-dir")
+}
+
+// MainCheckout is the folder of the main checkout of the repo that path
+// (or the current folder, for "") is in, or git's error when it is in none.
+func MainCheckout(ctx context.Context, path string) (string, error) {
+	out, err := CommonDir(ctx, path)
+	if err != nil {
+		return "", err
+	}
+	return filepath.Dir(strings.TrimSpace(string(out))), nil
 }
 
 // RemoteURL is the URL of the worktree's origin remote.

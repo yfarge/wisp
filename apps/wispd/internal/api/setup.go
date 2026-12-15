@@ -21,6 +21,7 @@ import (
 	"wisp/lib/domain-status/report"
 	"wisp/lib/domain-status/status"
 	"wisp/lib/domain-task/task"
+	"wisp/lib/gateway/scripts"
 	"wisp/lib/gateway/tmux"
 	"wisp/lib/wire"
 )
@@ -115,7 +116,7 @@ func (d Deps) setupStep(cfg compose.Config, wt *task.Worktree) wire.SetupStep {
 		return failed(fmt.Errorf("the setup window is already open in %s:%s (press r there to retry)", session, window))
 	}
 	if state, _ := runs.StateOf(d.Store, wt.ID, func() bool { return tmux.WindowExists(session, window) }); state == runs.Running {
-		return failed(fmt.Errorf("%w for %s (wisp setup in a terminal)", runs.ErrRunning, wt.Address()))
+		return failed(fmt.Errorf("%w for %s (wisp setup in a terminal)", scripts.ErrRunning, wt.Address()))
 	}
 	id, err := resume.BeginSetup(d.Store, wt, d.logErr)
 	if err != nil {

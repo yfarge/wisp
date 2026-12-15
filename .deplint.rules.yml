@@ -47,7 +47,7 @@ allow:
   log: ['-']
   pick: [domain-orchestration, domain-status]
   skill: ['-']
-  taskhook: ['-']
+  taskhook: [gateway/claude]
 
 exec:
   - gateway/*

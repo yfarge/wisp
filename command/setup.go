@@ -98,9 +98,9 @@ func rerun(name string) error {
 // the picker shows it running. wispd begins the run once the lock is
 // held, and records its end.
 func setupHere(ctx context.Context, c *client.Client, h wire.SetupHere) error {
-	release, err := setupruns.Hold(h.Lock)
-	if errors.Is(err, setupruns.ErrRunning) {
-		return fmt.Errorf("%w for %s", setupruns.ErrRunning, h.Address)
+	release, err := scripts.HoldLock(h.Lock)
+	if errors.Is(err, scripts.ErrRunning) {
+		return fmt.Errorf("%w for %s", scripts.ErrRunning, h.Address)
 	}
 	if err != nil {
 		return err
@@ -192,9 +192,9 @@ func onTerminal(f *os.File) bool {
 }
 
 // runSetupScript runs a setup run's commands as wispd gave them, here,
-// writing to the terminal and the run's log (setupruns.RunScript).
+// writing to the terminal and the run's log (scripts.RunLogged).
 func runSetupScript(ctx context.Context, s wire.SetupScript) (int, error) {
-	return setupruns.RunScript(ctx, s.Script, scripts.EnvFrom(s.Env, s.Exec), s.Log, os.Stdout)
+	return scripts.RunLogged(ctx, s.Script, scripts.EnvFrom(s.Env, s.Exec), s.Log, os.Stdout)
 }
 
 // finishSetup posts run id's end, with exit code code (POST

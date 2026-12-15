@@ -1,6 +1,6 @@
 # domain-agent/caller
 
-Who is calling: you, or an agent and which one. Agent tokens live here too.
+Who is calling: you, or an agent and which one. A token's claim lives here too; the token's text is `common/actor`'s.
 
 ## Deciding
 
@@ -22,7 +22,7 @@ Every signal can only restrict. When a read fails, `Decide` returns the caller a
 
 ## Tokens
 
-A token is `wa1.<agent id>.<secret>`. `Issue` makes one and the sha256 of its secret; only the hash is stored (`agent.token_hash`). `ClaimOf` reads a header, and `Matches` compares in constant time.
+A token is `wa1.<agent id>.<secret>`. `common/actor`'s `Issue` makes one and the sha256 of its secret, and its `Parse` reads one; only the hash is stored (`agent.token_hash`). `ClaimOf` reads a header, and `Matches` compares in constant time.
 
 - A reopened agent (restore, or a resume of a conversation whose agent ended) holds no token: it is cleared when the agent reopens.
 - An ended agent's token names an agent with no task.

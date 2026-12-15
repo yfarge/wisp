@@ -15,7 +15,6 @@ import (
 	"wisp/lib/common/errs"
 	"wisp/lib/common/paths"
 	policycheck "wisp/lib/domain-platform-policy/check"
-	"wisp/lib/domain-task/task"
 	"wisp/lib/wire"
 )
 
@@ -141,7 +140,7 @@ func RunMigrate(args []string) error {
 			fmt.Printf("wisp: moved %s to %s\n", s.OldName, s.To)
 		}
 		if cwd == s.From || paths.Inside(cwd, s.From) {
-			fmt.Printf("wisp: your shell's folder moved: cd %s\n", task.MovePath(cwd, s.From, s.To))
+			fmt.Printf("wisp: your shell's folder moved: cd %s\n", paths.Moved(cwd, s.From, s.To))
 		}
 	}
 	if signalled.Load() {

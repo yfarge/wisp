@@ -515,8 +515,8 @@ func queueMissed(err error) bool {
 // as wispd's queue has it (GET /v1/queue). When wispd doesn't answer it
 // says so, kicks launchd, and fails.
 // It's the user's: prefix + N runs it without an agent's variables
-// (withoutAgentVars), so a tmux server started under an agent doesn't make
-// it an agent's.
+// (actor.WithoutAgentVars), so a tmux server started under an agent
+// doesn't make it an agent's.
 func RunJump(args []string) error {
 	if err := refuseAgent(caller(), "pane", "jump", policycheck.Facts{}); err != nil {
 		return err
@@ -605,7 +605,7 @@ func RunTmuxInit(args []string) error {
 		hook("pane-focus-in[90]", `run-shell -b "`+ws+` pane seen #{pane_id}"`),
 		hook("client-session-changed[90]", `run-shell -b "`+ws+` pane seen #{pane_id}"`),
 		hook("session-window-changed[90]", `run-shell -b "`+ws+` pane seen #{pane_id}"`),
-		func() error { return tmux.BindRunShell("N", withoutAgentVars(ws+" jump")) },
+		func() error { return tmux.BindRunShell("N", actor.WithoutAgentVars(ws+" jump")) },
 	}
 	// Snapshots are saved at once when windows and panes come, go or are
 	// renamed; the 5-second check catches the rest.

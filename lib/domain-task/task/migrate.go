@@ -1,6 +1,10 @@
 package task
 
-import "strings"
+import (
+	"strings"
+
+	"wisp/lib/common/paths"
+)
 
 // Move is how wisp migrate moves a task from the old layout: the folder
 // From goes to To, and the task, named Name, has Folder as its folder
@@ -23,7 +27,7 @@ func (m Move) Path(p string, agent bool) string {
 	if agent && p == m.From && m.From != "" {
 		return m.Folder
 	}
-	return MovePath(p, m.From, m.To)
+	return paths.Moved(p, m.From, m.To)
 }
 
 // Window is a window's name after the move.

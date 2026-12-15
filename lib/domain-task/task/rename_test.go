@@ -10,21 +10,6 @@ import (
 	"wisp/lib/domain-task/task"
 )
 
-func TestMovePathOnlyMovesWhatIsInsideTheFolder(t *testing.T) {
-	cases := []struct{ p, want string }{
-		{"/wt/ENG-1", "/wt/ENG-2"},
-		{"/wt/ENG-1/backend/apps", "/wt/ENG-2/backend/apps"},
-		{"/wt/ENG-10/backend", "/wt/ENG-10/backend"}, // a sibling sharing the prefix
-		{"/elsewhere", "/elsewhere"},
-		{"", ""},
-	}
-	for _, c := range cases {
-		if got := task.MovePath(c.p, "/wt/ENG-1", "/wt/ENG-2"); got != c.want {
-			t.Errorf("MovePath(%q) = %q, want %q", c.p, got, c.want)
-		}
-	}
-}
-
 // Rename writes only the task row: its worktrees are domain-worktree's,
 // and the session's tmux name, the snapshot's pane folders and the resume
 // folders are session's, snapshot's and agent's, each changed by the

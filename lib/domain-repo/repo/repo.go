@@ -19,20 +19,10 @@ func DetectRepoName(ctx context.Context) (string, error) {
 	return filepath.Base(repoRoot), nil
 }
 
-// FindMainCheckout is the folder of the main checkout of the repo that path
-// (or the current folder, for "") is in, or git's error when it is in none.
-func FindMainCheckout(ctx context.Context, path string) (string, error) {
-	out, err := git.CommonDir(ctx, path)
-	if err != nil {
-		return "", err
-	}
-	return filepath.Dir(strings.TrimSpace(string(out))), nil
-}
-
 // MainCheckout is the repo a worktree belongs to: the folder of its main
 // checkout, or "" when path is in no repo.
 func MainCheckout(ctx context.Context, path string) string {
-	dir, err := FindMainCheckout(ctx, path)
+	dir, err := git.MainCheckout(ctx, path)
 	if err != nil {
 		return ""
 	}

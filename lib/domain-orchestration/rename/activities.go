@@ -7,6 +7,7 @@ import (
 	"fmt"
 
 	"wisp/lib/common/errs"
+	"wisp/lib/common/paths"
 	"wisp/lib/common/probe"
 	"wisp/lib/domain-agent/agent"
 	"wisp/lib/domain-platform-events/log"
@@ -261,17 +262,17 @@ func records() activity.Def {
 				return nil, err
 			}
 			key := in.TaskID.Qid()
-			paths := map[worktree.ID]string{}
+			newPaths := map[worktree.ID]string{}
 			for _, mv := range in.Moves {
-				paths[mv.Worktree] = mv.To
+				newPaths[mv.Worktree] = mv.To
 			}
-			if err := task.RenameRecords(ctx, call.Tx, in.TaskID, in.NewName, in.NewSession, in.NewFolder, paths); err != nil {
+			if err := task.RenameRecords(ctx, call.Tx, in.TaskID, in.NewName, in.NewSession, in.NewFolder, newPaths); err != nil {
 				return nil, err
 			}
 			if err := session.RenameIn(ctx, call.Tx, check.Rename, key, in.NewSession); err != nil {
 				return nil, err
 			}
-			moved := func(p string) string { return task.MovePath(p, in.OldFolder, in.NewFolder) }
+			moved := func(p string) string { return paths.Moved(p, in.OldFolder, in.NewFolder) }
 			if _, err := snapshot.MoveDirsIn(ctx, call.Tx, check.Rename, key, func(dir string, _ bool) string { return moved(dir) }, nil, nil); err != nil {
 				return nil, err
 			}
