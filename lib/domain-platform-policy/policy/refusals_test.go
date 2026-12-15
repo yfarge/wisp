@@ -13,7 +13,6 @@ import (
 )
 
 // The policy keys every check names, read from wisp's source: the
-// refuseAgent(by, resource, action, facts) calls, and the
 // check.Check(ctx, resource, action, facts) and check.CheckActor(by,
 // resource, action, facts) calls anywhere, by whatever name a file imports
 // check as. Each must name a rule in the policy file by string literals,
@@ -53,18 +52,13 @@ func TestRefuseAgentCallsMatchPolicy(t *testing.T) {
 				return true
 			}
 			name := ""
-			switch fun := call.Fun.(type) {
-			case *ast.Ident:
-				if fun.Name == "refuseAgent" {
-					name = "refuseAgent"
-				}
-			case *ast.SelectorExpr:
+			if fun, ok := call.Fun.(*ast.SelectorExpr); ok {
 				if x, ok := fun.X.(*ast.Ident); ok && checkName != "" && x.Name == checkName && (fun.Sel.Name == "Check" || fun.Sel.Name == "CheckActor") {
 					name = checkName + "." + fun.Sel.Name
 				}
 			}
-			if name == "" || (strings.HasSuffix(name, ".CheckActor") && filepath.Base(path) == "actor.go") {
-				return true // refuseAgent itself passes on what its callers name
+			if name == "" {
+				return true
 			}
 			pos := fset.Position(call.Pos())
 			if len(call.Args) != 4 {
@@ -95,7 +89,7 @@ func TestRefuseAgentCallsMatchPolicy(t *testing.T) {
 	}
 	for key := range p {
 		if !used[key] {
-			t.Errorf("policy rule %s is checked by no refuseAgent or check.Check call", key)
+			t.Errorf("policy rule %s is checked by no check.Check or check.CheckActor call", key)
 		}
 	}
 }

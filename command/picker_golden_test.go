@@ -4,12 +4,13 @@ import (
 	"context"
 	"flag"
 	"fmt"
+	"testing"
+	"time"
+
 	"github.com/BurntSushi/toml"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/muesli/termenv"
-	"testing"
-	"time"
 
 	"wisp/lib/client"
 	"wisp/lib/domain-orchestration/view"
