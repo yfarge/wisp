@@ -1028,7 +1028,7 @@ func TestAWorktreeDeletedByHandShowsAsGone(t *testing.T) {
 
 // wispd's tmux failing reaches the picker as a task read as not running:
 // the picker never writes on stderr, its screen. The CLI's half, list and
-// info, is TestListAndInfoLogATmuxErrorWhenVerboseAndThePickerDoesNot.
+// info, is TestListAndInfoSayNothingOfAFailedTmuxWhichWispdLogsOnce.
 func TestThePickerWritesNothingOnStderrWhenWispdsTmuxFails(t *testing.T) {
 	s := newSandbox(t, "")
 	t.Setenv("WISP_TMUX_SOCKET", s.Sock)

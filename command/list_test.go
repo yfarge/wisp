@@ -192,7 +192,7 @@ func TestListFailsWhenTheDatabaseFails(t *testing.T) {
 // asks tmux, logs why, once; the commands say nothing of it, with -v or
 // without. The picker's half is the picker's
 // TestThePickerWritesNothingOnStderrWhenWispdsTmuxFails.
-func TestListAndInfoLogATmuxErrorWhenVerboseAndThePickerDoesNot(t *testing.T) {
+func TestListAndInfoSayNothingOfAFailedTmuxWhichWispdLogsOnce(t *testing.T) {
 	// wispd's tmux fails.
 	bin := t.TempDir()
 	if err := os.WriteFile(filepath.Join(bin, "tmux"), []byte("#!/bin/sh\necho 'tmux broke' >&2\nexit 1\n"), 0o755); err != nil {

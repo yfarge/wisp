@@ -10,10 +10,11 @@ import (
 
 // command reads no @ws_session or @ws_pane: wispd reads them, through the
 // domains, as qids. tmux.PaneInfo and tmux.ListPanes read them raw, so
-// command calls neither, nor tmux.ListAllPanes: snapshots
-// are captured by domain-session's snapshot.Capturer, which resolves each
-// line through what it's given. taskhook and the apps (the picker and its
-// pick among them) don't read the tags at all; wispd passes the tmux reads to the domains as values.
+// command calls neither, nor tmux.ListAllPanes: snapshots are captured by
+// domain-session's snapshot.Capturer, which resolves each line through
+// what it's given. taskhook and the apps (the picker and its pick among
+// them) don't read the tags at all; wispd passes the tmux reads to the
+// domains as values.
 func TestTheAppsReadNoTags(t *testing.T) {
 	raw := regexp.MustCompile(`@ws_session|@ws_pane|\btmux\.(PaneInfo|ListPanes|SessionOption|ListAllPanes)\(|\b(sessionTag|paneTag)\b`)
 	var files []string

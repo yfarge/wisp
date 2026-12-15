@@ -11,7 +11,7 @@
 // has it. Leaving the picker for a task or a pane passes through the
 // session it was opened from, so prefix + L never lands on the picker.
 //
-// It imports no domain but the two Decision 8 allows: domain-agent/caller
-// and domain-platform-policy/check, its local check before wispd is
-// reached.
+// It imports only two domain packages, domain-agent/caller and
+// domain-platform-policy/check, to refuse an agent before it reaches
+// wispd. Neither opens the store.
 package picker
