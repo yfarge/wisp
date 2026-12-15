@@ -238,3 +238,15 @@ func TestByDisplayIDFindsTheWorktree(t *testing.T) {
 		t.Errorf("ByDisplayID of no worktree = %q, %v; want none", got, err)
 	}
 }
+
+// InRepo on a database that fails returns its error, not "no such repo".
+func TestInRepoReturnsTheDatabasesError(t *testing.T) {
+	st, err := sqlite.Open(filepath.Join(t.TempDir(), "wisp.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.Close()
+	if _, err := InRepo(st.DB, "backend"); err == nil || !strings.Contains(err.Error(), "sql: database is closed") {
+		t.Errorf("InRepo on a closed store: %v, want sql: database is closed", err)
+	}
+}

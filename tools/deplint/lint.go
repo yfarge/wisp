@@ -7,6 +7,26 @@ import (
 
 const modulePrefix = "wisp/"
 
+// testkitUnit is the tests' kit: the sandbox and the test wispd. Only test
+// files import it, so it never reaches the binary.
+const testkitUnit = "testkit"
+
+// addtestPath is the workflows' tests' way to record an add. Only test
+// files import it, though the domain's rules let its workflows do.
+const addtestPath = "wisp/lib/domain-orchestration/addtest"
+
+// forTestsOnly returns the name of what imp is when only test files may
+// import it ("testkit", "addtest"), or "".
+func forTestsOnly(imp string) string {
+	if unit, _ := UnitOf(imp); isWisp(imp) && unit == testkitUnit {
+		return testkitUnit
+	}
+	if imp == addtestPath {
+		return "addtest"
+	}
+	return ""
+}
+
 // Violation is one broken rule. From and To are import paths or unit names.
 type Violation struct {
 	From, To, Reason string
@@ -56,7 +76,8 @@ func (p Package) allImports() []string {
 }
 
 // Lint checks pkgs (their test imports too) against the root rules and the per-domain rules, keyed by
-// domain unit name (for example "domain-task").
+// domain unit name (for example "domain-task"). A package's own imports
+// (not its tests') must not name testkit, whatever the rules allow.
 func Lint(root Rules, domains map[string]Rules, pkgs []Package) []Violation {
 	var vs []Violation
 	units := map[string]bool{}
@@ -85,6 +106,11 @@ func Lint(root Rules, domains map[string]Rules, pkgs []Package) []Violation {
 		if missingFile && !reported["file:"+unit] {
 			reported["file:"+unit] = true
 			vs = append(vs, Violation{From: unit, Reason: "no rules file"})
+		}
+		for _, imp := range p.Imports {
+			if name := forTestsOnly(imp); name != "" && name != forTestsOnly(p.ImportPath) {
+				vs = append(vs, Violation{p.ImportPath, imp, name + " is for tests"})
+			}
 		}
 		for _, imp := range p.allImports() {
 			if imp == "os/exec" && !anyMatch(root.Exec, unit) {

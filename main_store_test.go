@@ -33,7 +33,7 @@ type storeFunc struct {
 }
 
 // Only wispd opens the store (Decision 31). It reads every non-test file outside apps/wispd, the sqlite
-// gateway and tools, test builds' files included. An opener is a function
+// gateway, tools and lib/testkit, test builds' files included. An opener is a function
 // that names sqlite.Open or sqlite.OpenCurrent, or another opener, and
 // gives a *sqlite.Store back, as openStore does; a caller is
 // any other function that names one of them, and so opens the store
@@ -52,7 +52,9 @@ func TestOnlyWispdOpensTheStore(t *testing.T) {
 		}
 		if d.IsDir() {
 			switch {
-			case path == "apps/wispd", path == "lib/gateway/sqlite", path == "tools",
+			// lib/testkit's Sandbox.SQL opens the store for tests only:
+			// deplint's "testkit is for tests" keeps it out of the binary.
+			case path == "apps/wispd", path == "lib/gateway/sqlite", path == "tools", path == "lib/testkit",
 				d.Name() == "testdata", path != "." && strings.HasPrefix(d.Name(), "."):
 				return filepath.SkipDir
 			}

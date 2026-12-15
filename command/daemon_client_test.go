@@ -19,6 +19,7 @@ import (
 	"wisp/lib/gateway/launchd"
 	"wisp/lib/gateway/launchd/launchdtest"
 	"wisp/lib/gateway/process"
+	"wisp/lib/testkit"
 	"wisp/lib/wire"
 )
 
@@ -159,11 +160,11 @@ func TestDaemonStillOnAnotherBuildAfterTheRestartSaysSo(t *testing.T) {
 // The test binary and the wisp it builds both report build devel (R1), so
 // a command run by a test finds the test's wispd already on its build.
 func TestTheTestBuildAndTheBuiltWispdSeeNoSkew(t *testing.T) {
-	builtWisp(t) // before HOME moves: go build keeps its caches under HOME
+	testkit.Wisp(t) // before HOME moves: go build keeps its caches under HOME
 	home := t.TempDir()
-	state, p := daemonState(t)
-	startDaemon(t, wispdEnv(home, state))
-	waitHealthy(t, p.Socket)
+	state, p := testkit.DaemonState(t)
+	testkit.StartDaemon(t, testkit.WispdEnv(home, state))
+	testkit.WaitHealthy(t, p.Socket)
 
 	var kick, restart kicks
 	if _, err := testReach(p, &kick, &restart).daemon(context.Background()); err != nil {
@@ -175,7 +176,7 @@ func TestTheTestBuildAndTheBuiltWispdSeeNoSkew(t *testing.T) {
 }
 
 func TestDaemonDownFailsWithTheLogTail(t *testing.T) {
-	_, p := daemonState(t)
+	_, p := testkit.DaemonState(t)
 	if err := os.MkdirAll(filepath.Dir(p.Log), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -216,7 +217,7 @@ func TestDaemonDownFailsWithTheLogTail(t *testing.T) {
 
 func TestDaemonNotInstalledSaysInstallHooks(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
-	state, _ := daemonState(t)
+	state, _ := testkit.DaemonState(t)
 	t.Setenv("XDG_STATE_HOME", state)
 	f := launchdtest.NewFake(t)
 	f.Answer("kickstart", "Could not find service \"dev.wisp.daemon\" in domain for user gui: 501\n", 113)
@@ -234,7 +235,7 @@ func TestDaemonNotInstalledSaysInstallHooks(t *testing.T) {
 }
 
 func TestDaemonWithoutLaunchctlSaysStartIt(t *testing.T) {
-	_, p := daemonState(t)
+	_, p := testkit.DaemonState(t)
 	var restart kicks
 	kick := kicks{err: launchd.ErrNoLaunchctl}
 	_, err := testReach(p, &kick, &restart).daemon(context.Background())
@@ -245,7 +246,7 @@ func TestDaemonWithoutLaunchctlSaysStartIt(t *testing.T) {
 
 func TestKickQuietlyKicksOncePerTwoSeconds(t *testing.T) {
 	t.Setenv("HOME", t.TempDir()) // a failure logs to hook.log, which must be the test's
-	state, p := daemonState(t)
+	state, p := testkit.DaemonState(t)
 	t.Setenv("XDG_STATE_HOME", state)
 	var k kicks
 	t0 := time.Date(2026, 12, 12, 9, 0, 0, 0, time.UTC)
@@ -266,7 +267,7 @@ func TestKickQuietlyKicksOncePerTwoSeconds(t *testing.T) {
 
 func TestKickQuietlyLogsItsErrorToHookLog(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
-	state, p := daemonState(t)
+	state, p := testkit.DaemonState(t)
 	t.Setenv("XDG_STATE_HOME", state)
 	k := kicks{err: errors.New("launchctl broke")}
 	kickQuietly(p, k.kick, time.Now())

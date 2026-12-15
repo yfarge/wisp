@@ -17,8 +17,9 @@ import (
 	"time"
 
 	"wisp/lib/client"
+	claudeh "wisp/lib/domain-agent/harness/claude"
 	"wisp/lib/domain-repo/permissions"
-	taskconfig "wisp/lib/domain-task/config"
+	"wisp/lib/gateway/process"
 	"wisp/lib/gateway/tmux"
 	"wisp/lib/wire"
 )
@@ -679,7 +680,7 @@ func TestTaskSettingsReplaceALinkAndLeaveItsTarget(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	writeTaskSettings(taskconfig.Section{Task: taskconfig.Task{Settings: base}}, folder, os.Stderr)
+	claudeh.WriteTaskSettings(base, folder, process.Self(), os.Stderr)
 
 	fi, err := os.Lstat(link)
 	if err != nil {

@@ -6,8 +6,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"wisp/lib/gateway/sqlite"
 )
 
 // The helpers return their errors; none exits the process, so this test
@@ -32,16 +30,5 @@ func TestLoadConfigSaysWhatFailed(t *testing.T) {
 	}
 	if errors.Unwrap(err) == nil {
 		t.Errorf("error %q doesn't wrap the config's own error", err)
-	}
-}
-
-func TestIsRepoNameReturnsItsError(t *testing.T) {
-	st, err := sqlite.Open(filepath.Join(t.TempDir(), "wisp.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	st.Close()
-	if _, err := isRepoName(st, "backend"); err == nil || !strings.Contains(err.Error(), "sql: database is closed") {
-		t.Errorf("isRepoName on a closed store: %v, want sql: database is closed", err)
 	}
 }

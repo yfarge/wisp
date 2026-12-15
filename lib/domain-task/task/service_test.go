@@ -510,12 +510,20 @@ func TestSetArchivedInSetsEveryMemberAndNoOther(t *testing.T) {
 	st := testStore(t)
 	p := mustCreate(t, st, planned("P", "", "backend", "frontend"))
 	mustCreate(t, st, planned("U", "", "backend"))
-	archived := func() int { return count(t, st, "SELECT count(*) FROM worktree WHERE archived = 1") }
-	if err := task.SetArchivedIn(asUser, st.DB, p.TaskID, true); err != nil || archived() != 2 {
-		t.Errorf("SetArchivedIn(P, true) = %v, %d archived; want P's two", err, archived())
+	// archived is the archived worktrees' paths, in order.
+	archived := func() string {
+		t.Helper()
+		var paths string
+		if err := st.DB.QueryRow(`SELECT COALESCE(group_concat(path, ' '), '') FROM (SELECT path FROM worktree WHERE archived = 1 ORDER BY path)`).Scan(&paths); err != nil {
+			t.Fatal(err)
+		}
+		return paths
 	}
-	if err := task.SetArchivedIn(asUser, st.DB, p.TaskID, false); err != nil || archived() != 0 {
-		t.Errorf("SetArchivedIn(P, false) = %v, %d archived; want none", err, archived())
+	if err := task.SetArchivedIn(asUser, st.DB, p.TaskID, true); err != nil || archived() != "/t/P/backend /t/P/frontend" {
+		t.Errorf("SetArchivedIn(P, true) = %v, archived %q; want P's two and not U's", err, archived())
+	}
+	if err := task.SetArchivedIn(asUser, st.DB, p.TaskID, false); err != nil || archived() != "" {
+		t.Errorf("SetArchivedIn(P, false) = %v, archived %q; want none", err, archived())
 	}
 }
 

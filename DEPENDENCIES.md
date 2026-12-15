@@ -29,7 +29,6 @@ graph TD
   command --> domain-agent
   command --> domain-orchestration
   command --> domain-platform-events
-  command --> domain-platform-notification
   command --> domain-platform-policy
   command --> domain-platform-workflow
   command --> domain-repo
@@ -41,7 +40,6 @@ graph TD
   command --> gateway/claude
   command --> gateway/git
   command --> gateway/launchd
-  command --> gateway/notify
   command --> gateway/process
   command --> gateway/scripts
   command --> gateway/sqlite
@@ -50,6 +48,7 @@ graph TD
   command --> pick
   command --> skill
   command --> taskhook
+  command --> testkit
   command --> wire
   common/*
   config --> domain-agent
@@ -119,6 +118,12 @@ graph TD
   domain-worktree --> domain-platform-events
   domain-worktree --> domain-platform-policy
   domain-worktree --> domain-repo
+  e2e --> client
+  e2e --> common/*
+  e2e --> domain-*
+  e2e --> gateway/*
+  e2e --> testkit
+  e2e --> wire
   gateway/* --> common/*
   log
   main --> apps/cli
@@ -130,6 +135,10 @@ graph TD
   pick --> domain-status
   skill
   taskhook
+  testkit --> client
+  testkit --> common/*
+  testkit --> gateway/*
+  testkit --> wire
   tools/deplint
   wire --> common/*
   end

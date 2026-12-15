@@ -12,12 +12,14 @@ import (
 	"wisp/lib/common/actor"
 	"wisp/lib/common/errs"
 	claudeh "wisp/lib/domain-agent/harness/claude"
+	"wisp/lib/domain-orchestration/addtest"
 	"wisp/lib/domain-task/task"
 	"wisp/lib/gateway/sqlite"
+	"wisp/lib/testkit"
 )
 
 // isolatedState gives a test that runs a command in this process a HOME
-// and a state folder of its own, with a wispd there (testDaemon) that made
+// and a state folder of its own, with a wispd there (testkit.DaemonIn) that made
 // the store. HOME holds .config/wisp/config.toml, whose tasks_dir is
 // $HOME/tasks, followed by any toml given. Claude Code's config is under
 // that HOME too, never CLAUDE_CONFIG_DIR. Like stateDir, it clears
@@ -29,7 +31,7 @@ func isolatedState(t *testing.T, toml ...string) string {
 
 // isolated is isolatedWispd's wispd and HOME.
 type isolated struct {
-	testWispd
+	testkit.Wispd
 	home string
 }
 
@@ -47,7 +49,7 @@ func isolatedWispd(t *testing.T, toml ...string) (w isolated) {
 	if err := os.WriteFile(filepath.Join(dir, "config.toml"), []byte(config), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	w.testWispd, w.home = testDaemonIn(t, home), home
+	w.Wispd, w.home = testkit.DaemonIn(t, home), home
 	t.Setenv("WISP_STATE_DIR", "")
 	t.Setenv("TMUX_PANE", "") // no tmux lookups for the actor
 	return w
@@ -272,7 +274,7 @@ func recordTaskOf(t *testing.T, home, name string, repos ...string) string {
 	folder := filepath.Join(home, "tasks", name)
 	for _, r := range repos {
 		w := &task.Worktree{Name: name, Repo: "github.com/acme/" + r, RepoName: r, Path: filepath.Join(folder, r)}
-		if err := recordAdd(st, w, folder, actor.Actor{Kind: actor.User}, ""); err != nil {
+		if err := addtest.Record(st, w, folder, actor.Actor{Kind: actor.User}, ""); err != nil {
 			t.Fatal(err)
 		}
 	}

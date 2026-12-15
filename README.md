@@ -470,3 +470,7 @@ Every domain's SQL is in a `queries.sql` next to its code, and sqlc turns it int
 In a query, write every `sqlc.arg` before any `sqlc.slice`. For an optional filter, write `col = sqlc.narg(x) OR sqlc.narg(x) IS NULL`, in that order; the reverse makes sqlc type the argument `interface{}`. For an optional `IS NOT NULL` filter, use a boolean toggle, as `lib/domain-status/status/queries.sql` does: `(col IS NOT NULL OR NOT CAST(sqlc.arg(x) AS BOOLEAN))`.
 
 The latest-agent subquery is copied into each query that needs it, and `lib/domain-agent/agent/latest_test.go` fails if a copy drifts. A package may keep SQL that sqlc cannot express in a `raw.go`, listed in its README; no package has one today.
+
+### Tests
+
+Tests that run wisp for real use `lib/testkit`: `testkit.Wisp` builds the test build once, `testkit.NewSandbox` gives a fake HOME with its own state folder, a private tmux server (`tmux -L`) and a wispd of its own, and `testkit.Daemon` starts a wispd for a test that runs commands in its own process. A package with such tests has `func TestMain(m *testing.M) { os.Exit(testkit.Main(m)) }`, which keeps them off your shell's agent variables, your tmux server, launchd and Claude. A package whose tests add sandbox methods wraps the sandbox in its own type, `type sandbox struct{ *testkit.Sandbox }`. Only test files may import `testkit`: `go run ./tools/deplint lint` fails any other import ("testkit is for tests").

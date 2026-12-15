@@ -23,11 +23,13 @@ import (
 	"wisp/config"
 	"wisp/lib/client"
 	"wisp/lib/client/clienttest"
+	"wisp/lib/domain-orchestration/addtest"
 	"wisp/lib/domain-orchestration/resume"
 	"wisp/lib/domain-orchestration/view"
 	setupruns "wisp/lib/domain-setup/runs"
 	"wisp/lib/domain-task/task"
 	"wisp/lib/gateway/sqlite"
+	"wisp/lib/testkit"
 	"wisp/lib/wire"
 	"wisp/pick"
 )
@@ -71,16 +73,16 @@ func TestRerunAsksForTheReposThatWantIt(t *testing.T) {
 // client attached to B. It returns the client's name.
 func pickerSandbox(t *testing.T) (*sandbox, string) {
 	s := newSandbox(t, "")
-	t.Setenv("WISP_TMUX_SOCKET", s.sock)
+	t.Setenv("WISP_TMUX_SOCKET", s.Sock)
 	for _, name := range []string{"A", "A2", "B", pickSession} {
-		s.tmux("new-session", "-d", "-s", name)
+		s.Tmux("new-session", "-d", "-s", name)
 	}
-	s.attach("B")
-	return s, s.tmux("list-clients", "-F", "#{client_name}")
+	s.Attach("B")
+	return s, s.Tmux("list-clients", "-F", "#{client_name}")
 }
 
 func clientState(s *sandbox, client string) (session, last string) {
-	out := s.tmux("display-message", "-p", "-c", client, "#{client_session}\t#{client_last_session}")
+	out := s.Tmux("display-message", "-p", "-c", client, "#{client_session}\t#{client_last_session}")
 	session, last, _ = strings.Cut(out, "\t")
 	return session, last
 }
@@ -88,17 +90,17 @@ func clientState(s *sandbox, client string) (session, last string) {
 // openPicker does what prefix + s does: from session, it records the
 // opener and switches to the picker.
 func openPicker(s *sandbox, client, from string) opener {
-	s.tmux("switch-client", "-c", client, "-t", "="+from)
+	s.Tmux("switch-client", "-c", client, "-t", "="+from)
 	_, last := clientState(s, client)
-	s.tmux("switch-client", "-c", client, "-t", "="+pickSession)
+	s.Tmux("switch-client", "-c", client, "-t", "="+pickSession)
 	return opener{client: client, prev: from, last: last}
 }
 
 func TestEnterStillSwitchesAfterTheSessionYouCameFromIsGone(t *testing.T) {
 	s, client := pickerSandbox(t)
-	s.tmux("switch-client", "-c", client, "-t", "=keep")
+	s.Tmux("switch-client", "-c", client, "-t", "=keep")
 	o := openPicker(s, client, "A")    // keep before it
-	s.tmux("kill-session", "-t", "=A") // removed or archived in the picker
+	s.Tmux("kill-session", "-t", "=A") // removed or archived in the picker
 
 	if err := switchFrom(o, "B", "B"); err != nil {
 		t.Fatal(err)
@@ -127,7 +129,7 @@ func TestEnterOnTheSessionYouCameFromKeepsTheOneBefore(t *testing.T) {
 func TestEscReturnsEvenWhenTheSessionBeforeIsGone(t *testing.T) {
 	s, client := pickerSandbox(t)
 	o := openPicker(s, client, "A")
-	s.tmux("kill-session", "-t", "=B")
+	s.Tmux("kill-session", "-t", "=B")
 
 	if err := switchFrom(o, o.prev, o.prev); err != nil {
 		t.Fatal(err)
@@ -140,11 +142,11 @@ func TestEscReturnsEvenWhenTheSessionBeforeIsGone(t *testing.T) {
 func TestEscAfterRemovingTheSessionYouCameFromGoesToTheOneBefore(t *testing.T) {
 	s, client := pickerSandbox(t)
 	o := openPicker(s, client, "A") // B before it
-	s.tmux("kill-session", "-t", "=A")
+	s.Tmux("kill-session", "-t", "=A")
 	// What prefix + s recorded.
-	s.tmux("set-option", "-g", "@ws_pick_client", o.client)
-	s.tmux("set-option", "-g", "@ws_pick_prev", o.prev)
-	s.tmux("set-option", "-g", "@ws_pick_last", o.last)
+	s.Tmux("set-option", "-g", "@ws_pick_client", o.client)
+	s.Tmux("set-option", "-g", "@ws_pick_prev", o.prev)
+	s.Tmux("set-option", "-g", "@ws_pick_last", o.last)
 
 	if err := (&pickActions{serve: true}).Leave(); err != nil {
 		t.Fatal(err)
@@ -158,12 +160,12 @@ func TestEscAfterRemovingTheSessionYouCameFromGoesToTheOneBefore(t *testing.T) {
 // Assemble make from the run, its window and the setup lock.
 func TestThePickerSaysSetupFailedOnlyWhenItFailedOrDied(t *testing.T) {
 	s := newSandbox(t, "")
-	t.Setenv("WISP_TMUX_SOCKET", s.sock)
-	s.repo("backend")
-	if out, err := s.wisp(s.path("src/backend"), "add", "feat", "--no-attach"); err != nil {
+	t.Setenv("WISP_TMUX_SOCKET", s.Sock)
+	s.Repo("backend")
+	if out, err := s.Wisp(s.Path("src/backend"), "add", "feat", "--no-attach"); err != nil {
 		t.Fatalf("wisp add: %v\n%s", err, out)
 	}
-	st, err := sqlite.Open(s.path("state/wisp/wisp.db"))
+	st, err := sqlite.Open(s.Path("state/wisp/wisp.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -183,11 +185,11 @@ func TestThePickerSaysSetupFailedOnlyWhenItFailedOrDied(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s.tmux("new-window", "-d", "-t", "="+w.SessionName()+":", "-n", setupWindowName(w))
+	s.Tmux("new-window", "-d", "-t", "="+w.SessionName()+":", "-n", setupruns.WindowName(w.RepoName, w.InTask))
 	if got := state(); got.State != "running" || !got.Running || got.Failed {
 		t.Errorf("a setup still running in its window: %+v, want running", got)
 	}
-	s.tmux("kill-window", "-t", "="+w.SessionName()+":"+setupWindowName(w))
+	s.Tmux("kill-window", "-t", "="+w.SessionName()+":"+setupruns.WindowName(w.RepoName, w.InTask))
 	if got := state(); got.State != "died" || !got.Failed {
 		t.Errorf("a setup whose window went without finishing: %+v, want died, counted as failed", got)
 	}
@@ -213,7 +215,7 @@ func TestThePickerSaysSetupFailedOnlyWhenItFailedOrDied(t *testing.T) {
 // task called name.
 func sandboxItem(t *testing.T, s *sandbox, st *sqlite.Store, name string) view.Item {
 	t.Helper()
-	cfg, err := config.LoadFromPath(s.path(".config/wisp/config.toml"))
+	cfg, err := config.LoadFromPath(s.Path(".config/wisp/config.toml"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -242,7 +244,7 @@ func TestThePickerCanRemoveAWorktreeWhoseWorktreeIsGone(t *testing.T) {
 func TestEnterAfterRemovingTheSessionYouCameFromPassesThroughTheOneBefore(t *testing.T) {
 	s, client := pickerSandbox(t)
 	o := openPicker(s, client, "A") // B before it
-	s.tmux("kill-session", "-t", "=A")
+	s.Tmux("kill-session", "-t", "=A")
 
 	if err := switchFrom(o, "A2", "A2"); err != nil {
 		t.Fatal(err)
@@ -255,8 +257,8 @@ func TestEnterAfterRemovingTheSessionYouCameFromPassesThroughTheOneBefore(t *tes
 func TestEnterOnAPaneThatClosedStaysInThePicker(t *testing.T) {
 	s, client := pickerSandbox(t)
 	o := openPicker(s, client, "A")
-	pane := s.tmux("split-window", "-d", "-P", "-F", "#{pane_id}", "-t", "=A2:")
-	s.tmux("kill-pane", "-t", pane)
+	pane := s.Tmux("split-window", "-d", "-P", "-F", "#{pane_id}", "-t", "=A2:")
+	s.Tmux("kill-pane", "-t", pane)
 
 	if err := switchFrom(o, pane, "A2"); err == nil {
 		t.Error("no error for a pane that's gone")
@@ -271,13 +273,13 @@ func TestEnterOnAPaneThatClosedStaysInThePicker(t *testing.T) {
 func TestEnterWorksForAClientThatAttachedToThePicker(t *testing.T) {
 	s, first := pickerSandbox(t)
 	o := openPicker(s, first, "A")
-	s.tmux("detach-client", "-t", first)
-	s.waitFor("the first client gone", func() bool {
-		out, _ := s.try(s.home, "tmux", "-L", s.sock, "list-clients")
+	s.Tmux("detach-client", "-t", first)
+	s.WaitFor("the first client gone", func() bool {
+		out, _ := s.Try(s.Home, "tmux", "-L", s.Sock, "list-clients")
 		return out == ""
 	})
-	s.attach(pickSession)
-	second := s.tmux("list-clients", "-F", "#{client_name}")
+	s.Attach(pickSession)
+	second := s.Tmux("list-clients", "-F", "#{client_name}")
 	if second == first {
 		o.client = "/dev/ttys-gone" // the new terminal got another tty
 	}
@@ -416,14 +418,14 @@ func serveWatch(t *testing.T, s *watchStub) (*client.Client, client.Paths) {
 // (WISP_TEST_NOW), with no kick.
 func TestPickerWatchesThroughWispd(t *testing.T) {
 	at := time.Date(2030, 6, 1, 10, 0, 0, 0, time.UTC) // after any real clock running this
-	w := testDaemon(t, "WISP_TEST_NOW="+at.Format(time.RFC3339))
+	w := testkit.Daemon(t, "WISP_TEST_NOW="+at.Format(time.RFC3339))
 	st, err := sqlite.OpenCurrent(w.DB)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	addTaskWorktree(t, st, "backend", "a")
-	addTaskWorktree(t, st, "frontend", "b")
+	addtest.Worktree(t, st, "backend", "a")
+	addtest.Worktree(t, st, "frontend", "b")
 	// a was last used 40 days before wispd's clock: dormant at that time,
 	// and not at any real one.
 	if _, err := st.DB.Exec("UPDATE worktree SET last_activity_at = ? WHERE name = 'a'", sqlite.Stamp(at.AddDate(0, 0, -40))); err != nil {
@@ -606,13 +608,13 @@ func TestTheFeedKeepsOnlyTheLatest(t *testing.T) {
 // feed stops before wispd does, so the new feed sees no stopping frame
 // (F2).
 func TestPickerShowsWispdDownAndKeepsItsRows(t *testing.T) {
-	w := testDaemon(t)
+	w := testkit.Daemon(t)
 	st, err := sqlite.OpenCurrent(w.DB)
 	if err != nil {
 		t.Fatal(err)
 	}
-	addTaskWorktree(t, st, "backend", "a")
-	addTaskWorktree(t, st, "backend", "b")
+	addtest.Worktree(t, st, "backend", "a")
+	addtest.Worktree(t, st, "backend", "b")
 	st.Close()
 	c := client.New(w.Socket, client.WithKind("picker"))
 	at := time.Now() // one clock for both frames, so the ages match
@@ -627,7 +629,7 @@ func TestPickerShowsWispdDownAndKeepsItsRows(t *testing.T) {
 		t.Fatalf("the picker's rows don't show a and b:\n%s", text)
 	}
 
-	w.stop(t)
+	w.Stop(t)
 	clock := newFeedClock()
 	start := clock.Now()
 	out, _ := runFeed(t, c, w.Paths, detachedKick, clock)
@@ -681,14 +683,14 @@ func TestPickerShowsWispdDownAndKeepsItsRows(t *testing.T) {
 // is restarting until its list comes.
 func TestThePickerRidesAWispdRestart(t *testing.T) {
 	s := newSandbox(t, "")
-	t.Setenv("WISP_TMUX_SOCKET", s.sock)
-	s.repo("backend")
+	t.Setenv("WISP_TMUX_SOCKET", s.Sock)
+	s.Repo("backend")
 	for _, name := range []string{"a", "b"} {
-		if out, err := s.wisp(s.path("src/backend"), "add", name, "--no-attach"); err != nil {
+		if out, err := s.Wisp(s.Path("src/backend"), "add", name, "--no-attach"); err != nil {
 			t.Fatalf("wisp add %s: %v\n%s", name, err, out)
 		}
 	}
-	p := client.PathsIn(s.path("state/wisp"))
+	p := client.PathsIn(s.Path("state/wisp"))
 	c := client.New(p.Socket, client.WithKind("picker"))
 	pid := func() int {
 		t.Helper()
@@ -741,7 +743,7 @@ func TestThePickerRidesAWispdRestart(t *testing.T) {
 	start := clock.Now()
 	restart()
 	clock.waitSleeping(t, 1) // the stream ended, and the next attempt failed
-	s.restartWispd()
+	s.RestartWispd()
 	if f, ok := waiting(out); ok {
 		if f.Problem != "" {
 			t.Fatalf("before the clock moved the feed sent problem %q; want none", f.Problem)
@@ -784,7 +786,7 @@ func TestThePickerRidesAWispdRestart(t *testing.T) {
 	if line := ansi.Strip(m.View()); !strings.Contains(line, "wispd is restarting; trying again") {
 		t.Errorf("the picker doesn't say wispd is restarting:\n%s", line)
 	}
-	s.restartWispd()
+	s.RestartWispd()
 	clock.advanceToNext(t)
 	f = feedWhere(t, out, "the new wispd's list", hasList)
 	if f.Problem != "" {
@@ -922,7 +924,7 @@ func TestAStartOverReconnectsAtOnce(t *testing.T) {
 // list, in doctor's words, and a fixed one clears it.
 func TestABadConfigReachesThePicker(t *testing.T) {
 	home := t.TempDir()
-	w := testDaemonIn(t, home)
+	w := testkit.DaemonIn(t, home)
 	out, _ := runFeed(t, client.New(w.Socket, client.WithKind("picker")), w.Paths, detachedKick, nil)
 	if f := feedWhere(t, out, "the first list", hasList); f.List.Config != "" {
 		t.Fatalf("the first list's config error is %q, want none", f.List.Config)
@@ -968,9 +970,9 @@ func writeFile(t *testing.T, path, content string) {
 // no branch keeps them once the worktree goes.
 func TestThePickerRefusesToRemoveCommitsOnADetachedHead(t *testing.T) {
 	s := newSandbox(t, "")
-	clone := s.repo("backend")
-	s.run(clone, "git", "checkout", "-q", "--detach")
-	s.run(clone, "git", "commit", "-q", "--allow-empty", "-m", "on no branch")
+	clone := s.Repo("backend")
+	s.Run(clone, "git", "checkout", "-q", "--detach")
+	s.Run(clone, "git", "commit", "-q", "--allow-empty", "-m", "on no branch")
 	it := &view.Item{Name: "feat", Repos: []view.RepoRow{{Repo: "backend", Path: clone}}}
 
 	_, _, err := (&pickActions{}).Unsaved(it)
@@ -982,9 +984,9 @@ func TestThePickerRefusesToRemoveCommitsOnADetachedHead(t *testing.T) {
 
 // recordOpener sets what prefix + s records.
 func recordOpener(s *sandbox, o opener) {
-	s.tmux("set-option", "-g", "@ws_pick_client", o.client)
-	s.tmux("set-option", "-g", "@ws_pick_prev", o.prev)
-	s.tmux("set-option", "-g", "@ws_pick_last", o.last)
+	s.Tmux("set-option", "-g", "@ws_pick_client", o.client)
+	s.Tmux("set-option", "-g", "@ws_pick_prev", o.prev)
+	s.Tmux("set-option", "-g", "@ws_pick_last", o.last)
 }
 
 // With the session you came from and the one before it both gone, Enter
@@ -992,8 +994,8 @@ func recordOpener(s *sandbox, o opener) {
 func TestEnterWithBothSessionsBeforeGoneStillKeepsThePickerOutOfLast(t *testing.T) {
 	s, client := pickerSandbox(t)
 	o := openPicker(s, client, "A") // B before it
-	s.tmux("kill-session", "-t", "=A")
-	s.tmux("kill-session", "-t", "=B")
+	s.Tmux("kill-session", "-t", "=A")
+	s.Tmux("kill-session", "-t", "=B")
 
 	if err := switchFrom(o, "A2", "A2"); err != nil {
 		t.Fatal(err)
@@ -1009,8 +1011,8 @@ func TestEscWithBothSessionsBeforeGoneGoesToAnother(t *testing.T) {
 	s, client := pickerSandbox(t)
 	o := openPicker(s, client, "A") // B before it
 	recordOpener(s, o)
-	s.tmux("kill-session", "-t", "=A")
-	s.tmux("kill-session", "-t", "=B")
+	s.Tmux("kill-session", "-t", "=A")
+	s.Tmux("kill-session", "-t", "=B")
 
 	if err := (&pickActions{serve: true}).Leave(); err != nil {
 		t.Fatal(err)
@@ -1019,9 +1021,9 @@ func TestEscWithBothSessionsBeforeGoneGoesToAnother(t *testing.T) {
 		t.Error("Esc left the client in the picker")
 	}
 
-	s.tmux("switch-client", "-c", client, "-t", "="+pickSession)
-	s.tmux("kill-session", "-t", "=A2")
-	s.tmux("kill-session", "-t", "=keep")
+	s.Tmux("switch-client", "-c", client, "-t", "="+pickSession)
+	s.Tmux("kill-session", "-t", "=A2")
+	s.Tmux("kill-session", "-t", "=keep")
 	if err := (&pickActions{serve: true}).Leave(); err == nil {
 		t.Error("Esc with no other session: no error to show")
 	}
@@ -1034,10 +1036,10 @@ func TestJumpFromThePickerKeepsThePickerOutOfLast(t *testing.T) {
 	s, client := pickerSandbox(t)
 	o := openPicker(s, client, "B")
 	// What prefix + s records.
-	s.tmux("set-option", "-g", "@ws_pick_client", o.client)
-	s.tmux("set-option", "-g", "@ws_pick_prev", o.prev)
-	s.tmux("set-option", "-g", "@ws_pick_last", o.last)
-	pane := s.tmux("display-message", "-p", "-t", "=A:", "#{pane_id}")
+	s.Tmux("set-option", "-g", "@ws_pick_client", o.client)
+	s.Tmux("set-option", "-g", "@ws_pick_prev", o.prev)
+	s.Tmux("set-option", "-g", "@ws_pick_last", o.last)
+	pane := s.Tmux("display-message", "-p", "-t", "=A:", "#{pane_id}")
 
 	if err := goToPane(pane); err != nil {
 		t.Fatal(err)
@@ -1050,7 +1052,7 @@ func TestJumpFromThePickerKeepsThePickerOutOfLast(t *testing.T) {
 // Off the picker, jump is a plain switch.
 func TestJumpElsewhereSwitchesToThePane(t *testing.T) {
 	s, client := pickerSandbox(t) // the client is on B
-	pane := s.tmux("display-message", "-p", "-t", "=A:", "#{pane_id}")
+	pane := s.Tmux("display-message", "-p", "-t", "=A:", "#{pane_id}")
 
 	if err := goToPane(pane); err != nil {
 		t.Fatal(err)
@@ -1058,4 +1060,10 @@ func TestJumpElsewhereSwitchesToThePane(t *testing.T) {
 	if session, last := clientState(s, client); session != "A" || last != "B" {
 		t.Errorf("client on %s, last %s; want A, last B", session, last)
 	}
+}
+
+func taskMembers() []*task.Worktree {
+	b := &task.Worktree{Name: "ENG-1", RepoName: "backend", Repo: "github.com/acme/backend", Path: "/wt/ENG-1/backend", Folder: "/wt/ENG-1", TaskName: "ENG-1", InTask: true}
+	f := &task.Worktree{Name: "ENG-1", RepoName: "frontend", Repo: "github.com/acme/frontend", Path: "/wt/ENG-1/frontend", Folder: "/wt/ENG-1", TaskName: "ENG-1", InTask: true}
+	return []*task.Worktree{b, f}
 }

@@ -10,6 +10,7 @@ import (
 	agentcaller "wisp/lib/domain-agent/caller"
 	policycheck "wisp/lib/domain-platform-policy/check"
 	"wisp/lib/domain-session/snapshot"
+	"wisp/lib/gateway/tmux"
 )
 
 // isAgent reports whether an agent runs this wisp, as caller.Decide
@@ -84,6 +85,9 @@ func evidence() agentcaller.Evidence {
 		TmuxSocket: socket,
 	}
 }
+
+// listPanes is tmux's pane list, and tests stand in for it.
+var listPanes = tmux.ListPanes
 
 // readOnce is read, run on the first call only; later calls get what it
 // gave then.

@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"wisp/lib/gateway/process"
+	"wisp/lib/testkit"
 	"wisp/lib/wire"
 )
 
@@ -185,7 +186,7 @@ func TestDoctorTakesNoArguments(t *testing.T) {
 }
 
 func TestDoctorAgainstARealDaemon(t *testing.T) {
-	w := testDaemon(t)
+	w := testkit.Daemon(t)
 	w.Fake.Answer("print", loadedPrint(process.Self(), 4242), 0)
 	code, out, errOut := runDoctorAs(t, process.Self())
 	if code != 0 || !strings.Contains(out, "all good") {

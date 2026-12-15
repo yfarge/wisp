@@ -10,6 +10,11 @@ allow:
   apps/picker: [wire, client, common/*]
   wire: [common/*]
   client: [wire, common/*]
+  # The tests' kit: the sandbox and the test wispd. Only test files import
+  # it (lint's "testkit is for tests"), so any unit's tests may.
+  testkit: [client, wire, gateway/*, common/*]
+  # Tests that drive only the built wisp, tmux and git; test files only.
+  e2e: [testkit, client, wire, domain-*, gateway/*, common/*]
 
   # Every domain may import gateways and common.
   domain-*: [gateway/*, common/*]
@@ -35,7 +40,7 @@ allow:
 
   # legacy: today's packages, as they are; each stage shortens this list
   main: [command, log, apps/wispd, apps/cli, common/*]
-  command: [domain-agent, domain-orchestration, domain-session, domain-platform-events, domain-platform-notification, domain-platform-policy, domain-platform-workflow, domain-repo, config, log, pick, domain-setup, skill, domain-status, domain-task, taskhook, domain-worktree, gateway/claude, gateway/git, gateway/notify, gateway/process, gateway/scripts, gateway/sqlite, gateway/tmux, gateway/launchd, wire, client, common/*]
+  command: [testkit, domain-agent, domain-orchestration, domain-session, domain-platform-events, domain-platform-policy, domain-platform-workflow, domain-repo, config, log, pick, domain-setup, skill, domain-status, domain-task, taskhook, domain-worktree, gateway/claude, gateway/git, gateway/process, gateway/scripts, gateway/sqlite, gateway/tmux, gateway/launchd, wire, client, common/*]
   config: [domain-agent, domain-platform-config, domain-repo, domain-session, domain-setup, domain-task, domain-worktree]
   log: ['-']
   pick: [domain-orchestration, domain-status]
@@ -45,6 +50,9 @@ allow:
 exec:
   - gateway/*
   - tools/*
+  # the sandbox and the test wispd run wisp, tmux and git for tests
+  - testkit
+  - e2e
   # runs go env for the test binaries' Go paths
   - common/testenv
   # legacy: its tests run git and scripts

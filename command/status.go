@@ -158,9 +158,6 @@ func (r hookReach) postPane(event string, h wire.PaneHook, p tmux.Pane, owner *w
 	return fromWire(ans.Error)
 }
 
-// hookLogf is logErr for report's Logf: a line in hook.log.
-func hookLogf(format string, args ...any) { logHook(fmt.Sprintf(format, args...), "") }
-
 const hookUsage = "usage: wisp hook claude <event>"
 
 // RunHook handles `wisp hook claude <event>`, which Claude Code's hooks
