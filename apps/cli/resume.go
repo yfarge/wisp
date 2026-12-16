@@ -1,4 +1,4 @@
-// command/resume.go
+// apps/cli/resume.go
 package cli
 
 import (

@@ -1,4 +1,4 @@
-// command/list.go
+// apps/cli/list.go
 package cli
 
 import (

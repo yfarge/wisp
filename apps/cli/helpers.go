@@ -1,4 +1,4 @@
-// command/helpers.go
+// apps/cli/helpers.go
 package cli
 
 import (

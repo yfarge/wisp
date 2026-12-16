@@ -10,8 +10,8 @@ import (
 	"wisp/lib/gateway/claude"
 )
 
-// The routing tests, which decide with permissions and run with Run, are
-// command's (hook_route_test.go): taskhook may import nothing of wisp's.
+// The routing tests, which run wispd's recorded answers with Run, are
+// apps/hooks' (hook_route_test.go): taskhook may import nothing of wisp's.
 // These are Run's own, on answers written by hand.
 
 type ran struct {

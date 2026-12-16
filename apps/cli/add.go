@@ -1,4 +1,4 @@
-// command/add.go
+// apps/cli/add.go
 package cli
 
 import (
