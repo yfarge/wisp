@@ -9,7 +9,8 @@ const PathAddTask = "/v1/tasks/add"
 // the one the caller's folder is in, which the Wisp-Cwd header gives),
 // the base ref, the outcome line, the brief's text, which the client
 // reads from its file, and whether --brief was given (an empty file is
-// one), the repos, and --no-attach.
+// one), the repos (none, with a task, for the repo the caller's folder,
+// Wisp-Cwd, is in), and --no-attach.
 type AddTask struct {
 	RunCommand
 	Name       string   `json:"name"`

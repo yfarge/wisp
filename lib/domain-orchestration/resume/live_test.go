@@ -175,8 +175,6 @@ func TestTaskNumberSaysWhoseNumberItReads(t *testing.T) {
 	}
 }
 
-// The setup run resume.BeginSetup begins gives the task its number, the
-// one ports keeps, and resume.SetupEnv passes it on as WISP_NUMBER.
 // A task whose setup never ran has no number: ports says 0, and its
 // sessions get no WISP_NUMBER. wisp info's "none yet" for it is the CLI's
 // TestNumberLineShowsThePortBlock.
@@ -197,6 +195,8 @@ func TestATaskWhoseSetupNeverRanHasNoNumber(t *testing.T) {
 	}
 }
 
+// The setup run resume.BeginSetup begins gives the task its number, the
+// one ports keeps, and resume.SetupEnv passes it on as WISP_NUMBER.
 func TestSetupStillGetsItsNumber(t *testing.T) {
 	st, err := sqlite.Open(filepath.Join(t.TempDir(), "ws.db"))
 	if err != nil {

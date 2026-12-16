@@ -247,6 +247,30 @@ func TestABadNameIsWispdsToRefuse(t *testing.T) {
 	}
 }
 
+// With wispd not answering, wisp rename to a bad name, and wisp add with
+// no --repos from a folder in no repo, say only that wispd isn't
+// answering, an internal error main exits 1 for: wispd makes those checks
+// (Decision 22).
+func TestWithWispdDownARenameToABadNameOrAnAddOutsideARepoSaysOnlyThat(t *testing.T) {
+	newDaemonFixture(t, nil) // no wispd on the socket
+	signals(t)
+	nowhere := t.TempDir()
+	t.Setenv("GIT_CEILING_DIRECTORIES", filepath.Dir(nowhere)) // no repo around it
+	t.Chdir(nowhere)
+	const want = "wispd isn't answering ("
+	for _, c := range []struct {
+		name string
+		err  error
+	}{
+		{"wisp rename feat-x \"a b\"", RunRename([]string{"feat-x", "a b"})},
+		{"wisp add feat-x outside a repo", RunAdd([]string{"feat-x"})},
+	} {
+		if c.err == nil || !strings.HasPrefix(c.err.Error(), want) || errs.CodeOf(c.err) != errs.Internal {
+			t.Errorf("%s with wispd down = %v, want an internal error starting %q", c.name, c.err, want)
+		}
+	}
+}
+
 // wisp add reads the brief's file before wispd checks the name, so a
 // missing brief is the error, and wispd isn't asked (Decision 22).
 func TestAddReadsTheBriefBeforeWispdChecksTheName(t *testing.T) {
