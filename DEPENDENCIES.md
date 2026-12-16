@@ -28,7 +28,6 @@ graph TD
   apps/picker --> wire
   apps/wispd --> client
   apps/wispd --> common/*
-  apps/wispd --> config
   apps/wispd --> domain-*
   apps/wispd --> gateway/*
   apps/wispd --> wire
@@ -60,13 +59,6 @@ graph TD
   command --> wire
   common/*
   common/actor --> common/qid
-  config --> domain-agent
-  config --> domain-platform-config
-  config --> domain-repo
-  config --> domain-session
-  config --> domain-setup
-  config --> domain-task
-  config --> domain-worktree
   domain-* --> common/*
   domain-* --> gateway/*
   domain-agent --> domain-platform-config

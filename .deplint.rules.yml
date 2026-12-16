@@ -2,9 +2,7 @@
 # names leave that out: lib/domain-task is domain-task, lib/gateway/git is
 # gateway/git.
 allow:
-  # config until 7b.32 moves its reads into each domain: compose.LoadConfig
-  # reuses its decoder.
-  apps/wispd: [domain-*, wire, client, gateway/*, common/*, config]
+  apps/wispd: [domain-*, wire, client, gateway/*, common/*]
   apps/cli: [wire, client, common/*]
   # testkit for its tests only.
   apps/hooks: [wire, client, common/*, gateway/tmux, gateway/process, gateway/claude, gateway/scripts, testkit]
@@ -46,7 +44,6 @@ allow:
   # legacy: today's packages, as they are; each stage shortens this list
   main: [command, log, apps/wispd, apps/cli, apps/picker, apps/hooks, common/*]
   command: [testkit, domain-agent, domain-orchestration, domain-platform-events, domain-platform-policy, domain-platform-workflow, domain-repo, log, domain-setup, skill, domain-task, domain-worktree, gateway/claude, gateway/git, gateway/process, gateway/scripts, gateway/sqlite, gateway/tmux, gateway/launchd, wire, client, common/*]
-  config: [domain-agent, domain-platform-config, domain-repo, domain-session, domain-setup, domain-task, domain-worktree]
   log: ['-']
   skill: ['-']
 

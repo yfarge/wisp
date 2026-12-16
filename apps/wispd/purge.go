@@ -5,7 +5,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"wisp/config"
+	"wisp/apps/wispd/internal/config"
 	"wisp/lib/client"
 	"wisp/lib/common/errs"
 	taskconfig "wisp/lib/domain-task/config"

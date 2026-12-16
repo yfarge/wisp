@@ -12,7 +12,7 @@ import (
 	"strings"
 	"sync"
 
-	"wisp/config"
+	"wisp/apps/wispd/internal/config"
 	"wisp/lib/domain-orchestration/view"
 	"wisp/lib/domain-platform-workflow/run"
 	"wisp/lib/gateway/process"
