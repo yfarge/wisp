@@ -8,6 +8,16 @@ graph TD
   subgraph " "
   apps/cli --> client
   apps/cli --> common/*
+  apps/cli --> domain-agent
+  apps/cli --> domain-platform-policy
+  apps/cli --> gateway/claude
+  apps/cli --> gateway/git
+  apps/cli --> gateway/launchd
+  apps/cli --> gateway/process
+  apps/cli --> gateway/scripts
+  apps/cli --> gateway/sqlite
+  apps/cli --> gateway/tmux
+  apps/cli --> testkit
   apps/cli --> wire
   apps/hooks --> client
   apps/hooks --> common/*
@@ -35,20 +45,6 @@ graph TD
   client --> gateway/launchd
   client --> gateway/process
   client --> wire
-  command --> client
-  command --> common/*
-  command --> domain-agent
-  command --> domain-platform-policy
-  command --> gateway/claude
-  command --> gateway/git
-  command --> gateway/launchd
-  command --> gateway/process
-  command --> gateway/scripts
-  command --> gateway/sqlite
-  command --> gateway/tmux
-  command --> skill
-  command --> testkit
-  command --> wire
   common/*
   common/actor --> common/qid
   domain-* --> common/*
@@ -122,9 +118,7 @@ graph TD
   main --> apps/hooks
   main --> apps/picker
   main --> apps/wispd
-  main --> command
   main --> common/*
-  skill
   testkit --> client
   testkit --> common/*
   testkit --> gateway/*

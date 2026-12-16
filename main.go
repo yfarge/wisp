@@ -15,7 +15,6 @@ import (
 	"wisp/apps/hooks"
 	"wisp/apps/picker"
 	"wisp/apps/wispd"
-	"wisp/command"
 	"wisp/lib/common/errs"
 )
 
@@ -60,8 +59,8 @@ func movesWsState(args []string) bool {
 	return len(args) == 0 || args[0] != "_daemon"
 }
 
-// moveFromWs is command.MoveFromWs; tests replace it.
-var moveFromWs = command.MoveFromWs
+// moveFromWs is cli.MoveFromWs; tests replace it.
+var moveFromWs = cli.MoveFromWs
 
 func main() { os.Exit(run(os.Args[1:], os.Stdout, os.Stderr)) }
 
@@ -70,7 +69,7 @@ func main() { os.Exit(run(os.Args[1:], os.Stdout, os.Stderr)) }
 func run(args []string, stdout, stderr io.Writer) int {
 	noteArgs(args)
 	filtered, verbose := takeVerbose(args)
-	command.SetVerbose(verbose)
+	cli.SetVerbose(verbose)
 	if movesWsState(filtered) {
 		inBackground := isBackground(filtered)
 		if err := moveFromWs(inBackground); err != nil {
@@ -80,7 +79,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 			return cli.Finish(err, stderr)
 		}
 	}
-	if command.HandleComplete() {
+	if cli.HandleComplete() {
 		return 0
 	}
 
@@ -93,17 +92,17 @@ func run(args []string, stdout, stderr io.Writer) int {
 	var err error
 	switch filtered[0] {
 	case "add":
-		err = command.RunAdd(rest)
+		err = cli.RunAdd(rest)
 	case "remove":
-		err = command.RunRemove(rest)
+		err = cli.RunRemove(rest)
 	case "resume":
-		err = command.RunResume(rest)
+		err = cli.RunResume(rest)
 	case "list":
-		err = command.RunList(rest)
+		err = cli.RunList(rest)
 	case "setup":
-		err = command.RunSetup(rest)
+		err = cli.RunSetup(rest)
 	case "_setup":
-		err = command.RunInternalSetup(rest)
+		err = cli.RunInternalSetup(rest)
 	case "pane":
 		err = hooks.RunPane(rest)
 	case "hook":
@@ -115,53 +114,53 @@ func run(args []string, stdout, stderr io.Writer) int {
 	case "jump":
 		err = picker.RunJump(rest)
 	case "explain":
-		err = command.RunExplain(rest)
+		err = cli.RunExplain(rest)
 	case "tmux-init":
 		err = picker.RunTmuxInit(rest)
 	case "install-hooks":
-		err = command.RunInstallHooks(rest)
+		err = cli.RunInstallHooks(rest)
 	case "prune":
-		err = command.RunPrune(rest)
+		err = cli.RunPrune(rest)
 	case "archive":
-		err = command.RunArchive(rest)
+		err = cli.RunArchive(rest)
 	case "rename":
-		err = command.RunRename(rest)
+		err = cli.RunRename(rest)
 	case "about":
-		err = command.RunAbout(rest)
+		err = cli.RunAbout(rest)
 	case "done":
-		err = command.RunDone(rest)
+		err = cli.RunDone(rest)
 	case "title":
-		err = command.RunTitle(rest)
+		err = cli.RunTitle(rest)
 	case "snapshot":
 		err = hooks.RunSnapshot(rest)
 	case "pick":
 		err = picker.RunPick(rest)
 	case "info":
-		err = command.RunInfo(rest)
+		err = cli.RunInfo(rest)
 	case "import":
-		err = command.RunImport(rest)
+		err = cli.RunImport(rest)
 	case "db":
-		err = command.RunDB(rest)
+		err = cli.RunDB(rest)
 	case "completion":
-		err = command.RunCompletion(rest)
+		err = cli.RunCompletion(rest)
 	case "_purge":
 		err = wispd.RunPurge(rest)
 	case "migrate":
-		err = command.RunMigrate(rest)
+		err = cli.RunMigrate(rest)
 	case "workflow":
-		err = command.RunWorkflow(rest)
+		err = cli.RunWorkflow(rest)
 	case "daemon":
-		err = command.RunDaemon(rest)
+		err = cli.RunDaemon(rest)
 	case "doctor":
-		err = command.RunDoctor(rest)
+		err = cli.RunDoctor(rest)
 	case "agent":
-		err = command.RunAgent(rest)
+		err = cli.RunAgent(rest)
 	case "_daemon":
 		return runDaemon(stderr, wispd.DefaultOptions)
 	case "help", "--help", "-h":
 		printUsage(stdout)
 	default:
-		if hidden, ok := command.Hidden(filtered[0]); ok { // a test build's
+		if hidden, ok := cli.Hidden(filtered[0]); ok { // a test build's
 			err = hidden(rest)
 			break
 		}
