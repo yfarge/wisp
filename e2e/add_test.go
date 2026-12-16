@@ -719,3 +719,25 @@ func TestAnAddFinishesThePurgeARemoveLeft(t *testing.T) {
 		t.Error("no purge.log: the purge wasn't wisp _purge")
 	}
 }
+
+// wisp add and wisp rename check the request's own words before the
+// config, as wisp always has: with a config.toml that won't load, a bad
+// name, or an add with no --repos outside a repo, is still the error
+// said, and exits 1. A missing brief is read first, before wispd's repo
+// check (Decision 22).
+func TestABadNameOrNoRepoComesBeforeABrokenConfig(t *testing.T) {
+	w := isolatedWispd(t)
+	if err := os.WriteFile(filepath.Join(w.home, ".config", "wisp", "config.toml"), []byte("tasks_dir = [\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	nowhere := t.TempDir()
+	t.Setenv("GIT_CEILING_DIRECTORIES", filepath.Dir(nowhere)) // no repo around it
+	const badName = "invalid name 'a b': must contain only alphanumeric characters, hyphens, and underscores"
+	const noRepo = "wisp add must be run from within a git repository, or name repos with --repos"
+	failsSaying(t, nowhere, badName, "add", "a b", "--repos", "backend", "--no-attach")
+	failsSaying(t, nowhere, badName, "rename", "feat-x", "a b")
+	failsSaying(t, nowhere, noRepo, "add", "feat-x", "--no-attach")
+	failsSaying(t, nowhere, noRepo, "add", "a b", "--no-attach")
+	missing := filepath.Join(nowhere, "brief.md")
+	failsSaying(t, nowhere, "reading the brief: open "+missing+": no such file or directory", "add", "feat-x", "--brief", missing, "--no-attach")
+}

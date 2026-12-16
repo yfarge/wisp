@@ -14,6 +14,10 @@
 // to be restored, and Run fails to start, logging why, rather than make
 // an empty one hooks would write into.
 //
+// config.toml is decoded by internal/config, wispd's own: each domain
+// decodes its section, and only wispd reads the file (compose.LoadConfig,
+// compose.ReadConfig, and RunPurge for the trash's folders).
+//
 // It runs the event consumers with a consumer.Dispatcher: first the setup
 // consumers, status/setup, which makes a failed setup run's window need
 // you, and status/setup-icon, which redraws its icon; then
@@ -45,8 +49,8 @@
 // calls that ended or timed out more than a day ago (none: nothing records
 // a tool call, so tool_call stays empty); the purge at start,
 // hourly and when a remove, an add or a migrate pokes it, which runs wisp
-// _purge as wispd's child at background priority and waits for it, up to
-// an hour, then stops it; the daily backup at start and hourly, which
+// _purge (RunPurge, in this package, which main runs) as wispd's child at
+// background priority and waits for it, up to an hour, then stops it; the daily backup at start and hourly, which
 // takes backups/wisp-<date>.db once a day and keeps seven; the snapshots,
 // 500 ms after the last POST /v1/snapshot (wisp snapshot, from tmux's
 // hooks), and as wispd stops when one was asked for; the status history at
@@ -268,8 +272,10 @@
 // (runner.Meet), and the add is told the task is busy. A holder of the
 // task is met as the run starts. An add that names no repos takes the
 // repo of the Wisp-Cwd folder. wispd checks the task's name, for add and
-// rename; a bad name, or no repo there, is refused with no config warnings
-// before it, as wisp refused them before it read the config.
+// rename. It makes these checks of the request's own words before it
+// reads config.toml (add.Check, rename.Check), as wisp did: a config that
+// won't load doesn't hide them, and their refusal says no config
+// warnings.
 //
 // POST /v1/tasks/remove is wisp remove (wire.RemoveTask): with the config
 // loaded for the request, it checks and plans the remove as the caller,

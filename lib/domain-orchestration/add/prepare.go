@@ -112,14 +112,9 @@ func (madeMeanwhile) ErrCode() errs.Code { return errs.Conflict }
 
 func prepare(ctx context.Context, st *sqlite.Store, cfg Config, req Request, cwd string) (Prepared, error) {
 	var p Prepared
-	if req.Name != "" && len(req.Repos) == 0 {
-		// The repo you're in, found before the name is checked, as wisp
-		// add did.
-		r, err := repoOf(ctx, cwd)
-		if err != nil {
-			return p, err
-		}
-		req.Repos = []string{r}
+	req, err := Check(ctx, req, cwd)
+	if err != nil {
+		return p, err
 	}
 	name := req.Name
 	if name == "" && len(req.Repos) > 0 {
@@ -287,21 +282,35 @@ func prepare(ctx context.Context, st *sqlite.Store, cfg Config, req Request, cwd
 	return p, nil
 }
 
-// ErrNoRepo is the refusal, coded usage, of an add that names a task but
-// no repos, from a folder in no repo. wispd tells it from other refusals:
-// it says no config warnings before it (Decision 18).
-var ErrNoRepo = errors.New("wisp add must be run from within a git repository, or name repos with --repos")
+// Check is an add's checks of the request's own words, which need no
+// config, so wispd makes them before it reads config.toml, as wisp add
+// did: with a name and no repos, the repo of the caller's folder cwd,
+// found before the name is checked (repoOf), then the name. It gives req
+// with that repo.
+func Check(ctx context.Context, req Request, cwd string) (Request, error) {
+	if req.Name == "" {
+		return req, nil
+	}
+	if len(req.Repos) == 0 {
+		r, err := repoOf(ctx, cwd)
+		if err != nil {
+			return req, err
+		}
+		req.Repos = []string{r}
+	}
+	return req, task.ValidateName(req.Name)
+}
 
 // repoOf is the name of the repo the caller's folder cwd is in, for an
 // add that names none (repo.DetectRepoNameIn). A request with no folder
 // is in no repo: wispd's own folder is never the caller's.
 func repoOf(ctx context.Context, cwd string) (string, error) {
-	if cwd == "" {
-		return "", errs.New(errs.Usage, "%w", ErrNoRepo)
+	r, err := "", errors.New("no folder")
+	if cwd != "" {
+		r, err = repo.DetectRepoNameIn(ctx, cwd)
 	}
-	r, err := repo.DetectRepoNameIn(ctx, cwd)
 	if err != nil {
-		return "", errs.New(errs.Usage, "%w", ErrNoRepo)
+		return "", errs.New(errs.Usage, "wisp add must be run from within a git repository, or name repos with --repos")
 	}
 	return r, nil
 }

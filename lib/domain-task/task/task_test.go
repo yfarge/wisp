@@ -483,9 +483,6 @@ func TestAnInvalidNameIsUsage(t *testing.T) {
 	if err == nil || err.Error() != want {
 		t.Errorf("ValidateName(\"a b\") = %v, want %q", err, want)
 	}
-	if invalid, ok := errors.AsType[*task.InvalidNameError](err); !ok || invalid.Name != "a b" {
-		t.Errorf("ValidateName(\"a b\") = %#v, want an *InvalidNameError of a b", err)
-	}
 }
 
 func TestArchivedNeedsEveryWorktree(t *testing.T) {

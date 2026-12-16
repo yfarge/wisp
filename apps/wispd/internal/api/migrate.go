@@ -88,7 +88,7 @@ func (d Deps) migratePlan(w http.ResponseWriter, r *http.Request) {
 // InOwnSession: its stop switches the caller's terminal away.
 func (d Deps) migrateRun(w http.ResponseWriter, r *http.Request) {
 	var in wire.MigrateTask
-	d.startTask(w, r, "migrate", &in, &in.RunCommand, func(ctx context.Context, cfg compose.Config, _ string) (plan, error) {
+	d.startTask(w, r, "migrate", &in, &in.RunCommand, nil, func(ctx context.Context, cfg compose.Config, _ string) (plan, error) {
 		id, err := task.ParseID(in.Task)
 		if err != nil {
 			return plan{SaidConfig: true}, errs.New(errs.Usage, "not a task's id: %s", in.Task)

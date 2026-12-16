@@ -16,7 +16,7 @@ import (
 // terminal away.
 func (d Deps) archiveTask(w http.ResponseWriter, r *http.Request) {
 	var in wire.ArchiveTask
-	d.startTask(w, r, "archive", &in, &in.RunCommand, func(ctx context.Context, cfg compose.Config, cwd string) (plan, error) {
+	d.startTask(w, r, "archive", &in, &in.RunCommand, nil, func(ctx context.Context, cfg compose.Config, cwd string) (plan, error) {
 		p, err := archive.Prepare(ctx, d.Store, compose.ArchiveConfig(cfg), archive.Request{Ref: in.Ref}, cwd)
 		return plan{Begin: p.Begin, InOwnSession: p.InOwnSession}, err
 	})

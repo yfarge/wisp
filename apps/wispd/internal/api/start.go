@@ -12,9 +12,7 @@ import (
 	"wisp/apps/wispd/internal/runner"
 	"wisp/lib/common/errs"
 	"wisp/lib/common/stdio"
-	"wisp/lib/domain-orchestration/add"
 	"wisp/lib/domain-platform-workflow/run"
-	"wisp/lib/domain-task/task"
 	"wisp/lib/wire"
 )
 
@@ -54,9 +52,16 @@ type plan struct {
 // environment, the caller's.
 type prepareFunc func(ctx context.Context, cfg compose.Config, cwd string) (plan, error)
 
+// checkFunc is a task command's checks of the request's own words, as
+// the caller in the folder cwd, which need no config: startTask makes
+// them before it reads config.toml, so a config that won't load doesn't
+// hide them, and their refusal says no config warnings.
+type checkFunc func(ctx context.Context, cwd string) error
+
 // startTask is the start of a task command, wisp <name>, that wispd
-// runs. It reads the request's body into in, whose RunCommand is rc, and
-// loads the config for the request. It checks and plans the command with
+// runs. It reads the request's body into in, whose RunCommand is rc,
+// makes check's checks, when there are any, and loads the config for the
+// request. It checks and plans the command with
 // prepare as the caller, in the caller's folder (the Wisp-Cwd header),
 // with the caller's environment, its terminal's, for its git and tmux
 // reads. A run that holds the task is met as Start meets one
@@ -67,15 +72,13 @@ type prepareFunc func(ctx context.Context, cfg compose.Config, cwd string) (plan
 // answers wire.Started, with the config's warnings (configLines) and then
 // the lines prepare said; Queued, saying so, when the run waits its turn
 // (waiting). A refusal
-// says the same lines before its error (replyAfter), but a refusal of the
-// request's own words, a bad name or no repo, says no config warnings
-// (beforeConfig). A plan with NoRun
+// says the same lines before its error (replyAfter). A plan with NoRun
 // starts nothing, and answers its lines. An InOwnSession run's caller
 // leaves it to wispd, unwatched: the last line says it goes on there. A
 // plan's run to Follow, or one under way it meets as it starts its own
 // (FollowTaken), is answered Following, saying so: the caller follows
 // that run, which it didn't start; Again too, when the plan finished it.
-func (d Deps) startTask(w http.ResponseWriter, r *http.Request, name string, in any, rc *wire.RunCommand, prepare prepareFunc) {
+func (d Deps) startTask(w http.ResponseWriter, r *http.Request, name string, in any, rc *wire.RunCommand, check checkFunc, prepare prepareFunc) {
 	begun := time.Now()
 	if err := json.NewDecoder(r.Body).Decode(in); err != nil {
 		d.reply(w, nil, errs.New(errs.Usage, "reading the %s: %v", name, err))
@@ -85,12 +88,18 @@ func (d Deps) startTask(w http.ResponseWriter, r *http.Request, name string, in 
 		d.reply(w, nil, errs.New(errs.Internal, "this wispd runs no workflows"))
 		return
 	}
+	ctx := stdio.WithEnv(r.Context(), rc.Env)
+	if check != nil {
+		if err := check(ctx, r.Header.Get(wire.HeaderCwd)); err != nil {
+			d.reply(w, nil, err)
+			return
+		}
+	}
 	cfg, warnings, err := d.LoadConfig()
 	if err != nil {
 		d.reply(w, nil, err)
 		return
 	}
-	ctx := stdio.WithEnv(r.Context(), rc.Env)
 	cmd := runner.Command{Config: cfg, Verbose: rc.Verbose}
 	p, err := prepare(ctx, cfg, r.Header.Get(wire.HeaderCwd))
 	if busy, ok := errors.AsType[*run.BusyError](err); ok {
@@ -102,10 +111,6 @@ func (d Deps) startTask(w http.ResponseWriter, r *http.Request, name string, in 
 		lines = p.Lines
 	}
 	if err != nil {
-		if beforeConfig(err) {
-			d.logWarnings(warnings)
-			lines = p.Lines
-		}
 		d.replyAfter(w, lines, err)
 		return
 	}
@@ -159,16 +164,6 @@ func (d Deps) startTask(w http.ResponseWriter, r *http.Request, name string, in 
 		started.Lines = append(started.Lines, lineOn("wisp: "+name+" goes on in wispd: wisp workflow show "+id.DisplayID(), false))
 	}
 	d.reply(w, started, nil)
-}
-
-// beforeConfig reports whether err refuses what the request itself says,
-// which wisp checked before it read the config: a name a task can't have
-// (task.InvalidNameError), or an add naming no repos from a folder in no
-// repo (add.ErrNoRepo). Its refusal says no config warnings before it, as
-// it never did (Decision 18); they are logged.
-func beforeConfig(err error) bool {
-	_, invalid := errors.AsType[*task.InvalidNameError](err)
-	return invalid || errors.Is(err, add.ErrNoRepo)
 }
 
 // meetLine says wispd finishes x, the run cut short that holds the task

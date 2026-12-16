@@ -24,7 +24,7 @@ import (
 // said with the plan.
 func (d Deps) resumeTask(w http.ResponseWriter, r *http.Request) {
 	var in wire.ResumeTask
-	d.startTask(w, r, "resume", &in, &in.RunCommand, func(ctx context.Context, cfg compose.Config, cwd string) (plan, error) {
+	d.startTask(w, r, "resume", &in, &in.RunCommand, nil, func(ctx context.Context, cfg compose.Config, cwd string) (plan, error) {
 		p, err := resume.Prepare(ctx, d.Store, compose.ResumeConfig(cfg), resume.Request{Ref: in.Ref, Restore: in.Restore}, cwd)
 		if busy, ok := errors.AsType[*run.BusyError](err); ok && run.Interrupted(busy.Holder, d.Alive) {
 			h := busy.Holder

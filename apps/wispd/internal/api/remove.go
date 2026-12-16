@@ -16,7 +16,7 @@ import (
 // the run and die with its window.
 func (d Deps) removeTask(w http.ResponseWriter, r *http.Request) {
 	var in wire.RemoveTask
-	d.startTask(w, r, "remove", &in, &in.RunCommand, func(ctx context.Context, cfg compose.Config, cwd string) (plan, error) {
+	d.startTask(w, r, "remove", &in, &in.RunCommand, nil, func(ctx context.Context, cfg compose.Config, cwd string) (plan, error) {
 		p, err := remove.Prepare(ctx, d.Store, compose.RemoveConfig(cfg), remove.Request{Ref: in.Ref, Force: in.Force,
 			AllowUnpushed: in.AllowUnpushed, DeleteBranch: in.DeleteBranch}, cwd)
 		return plan{Begin: p.Begin, Lines: linesOf(p.Lines), InOwnSession: p.InOwnSession}, err

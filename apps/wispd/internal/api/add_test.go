@@ -103,6 +103,39 @@ func TestAnAddReadsTheConfigItRuns(t *testing.T) {
 	}
 }
 
+// A bad name, or a name with no repos from a folder in no repo, is
+// refused before the config is read, as wisp refused it before it read
+// config.toml: a config that won't load doesn't hide it.
+func TestTheRequestsOwnWordsAreCheckedBeforeTheConfig(t *testing.T) {
+	d := fixture(t)
+	path := filepath.Join(d.home, ".config", "wisp", "config.toml")
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("tasks_dir = [\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	nowhere := t.TempDir()
+	outside := wire.RunCommand{Env: []string{"PATH=" + os.Getenv("PATH"), "HOME=" + d.home, "GIT_CEILING_DIRECTORIES=" + filepath.Dir(nowhere)}}
+	const badName = "invalid name 'a b': must contain only alphanumeric characters, hyphens, and underscores"
+	const noRepo = "wisp add must be run from within a git repository, or name repos with --repos"
+	refused := func(what string, err error, want string) {
+		t.Helper()
+		we, ok := err.(*wire.Error)
+		if !ok || we.Code != string(errs.Usage) || we.Message != want || len(we.Lines) != 0 {
+			t.Errorf("%s with a broken config = %+v, want usage %q", what, err, want)
+		}
+	}
+	_, err := d.addAs(d.home, nil, wire.AddTask{Name: "a b", Repos: []string{"backend"}})
+	refused("add a b", err, badName)
+	_, err = d.addAs(nowhere, nil, wire.AddTask{RunCommand: outside, Name: "a b"})
+	refused("add a b with no repos from a folder in no repo", err, noRepo)
+	_, err = d.addAs(nowhere, nil, wire.AddTask{RunCommand: outside, Name: "x"})
+	refused("add x with no repos from a folder in no repo", err, noRepo)
+	_, err = d.postAs(wire.PathRenameTask, d.home, nil, d.renameOf("feat-x", "a b"))
+	refused("rename feat-x to a b", err, badName)
+}
+
 // An agent's add is checked as the agent: one to a task outside its
 // scope is refused through the route.
 func TestAnAgentsAddOutsideItsScopeIsRefused(t *testing.T) {
