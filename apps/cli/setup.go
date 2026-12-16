@@ -167,7 +167,7 @@ func setupInWindow(ref, address string) error {
 		fmt.Printf("\nlog: %s\n", run.Log)
 		if waitKey("r retry · q close") != 'r' {
 			if err := c.Do(ctx, client.ReadBudget, http.MethodPost, wire.SetupAction(run.ID, wire.SetupClosedAction), struct{}{}, &wire.Said{}); err != nil {
-				hookLogErr("clearing the setup window's status", client.FromWire(err))
+				logErr("clearing the setup window's status", client.FromWire(err))
 			}
 			return errs.Quiet(errs.Internal)
 		}
@@ -221,7 +221,7 @@ func finishSetup(ctx context.Context, c *client.Client, id string, code int) {
 	}
 	payload, err := json.Marshal(wire.SetupFinishedEvent{Run: id, SetupFinished: in})
 	if err != nil {
-		hookLogErr("spooling the setup run's end", err)
+		logErr("spooling the setup run's end", err)
 		return
 	}
 	p, err := client.DefaultPaths()
@@ -231,7 +231,7 @@ func finishSetup(ctx context.Context, c *client.Client, id string, code int) {
 			client.SpoolHook(p, env, client.KickDetached, time.Now())
 		}
 	}
-	hookLogErr("spooling the setup run's end", err)
+	logErr("spooling the setup run's end", err)
 }
 
 // waitForSetup is `wisp setup --wait <task>/<repo>`: it reads the

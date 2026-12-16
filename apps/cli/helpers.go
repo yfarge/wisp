@@ -29,7 +29,7 @@ func takeFlag(args []string, flag string) ([]string, bool) {
 // decided without it.
 func caller() actor.Actor {
 	a, err := agentcaller.Local()
-	hookLogErr("deciding who is calling", err)
+	logErr("deciding who is calling", err)
 	return a
 }
 
@@ -40,10 +40,10 @@ func lastLine(s string) string {
 	return strings.TrimPrefix(ls[len(ls)-1], "wisp: ")
 }
 
-// hookLogErr writes err, after what, to hook.log, for work that has
+// logErr writes err, after what, to hook.log, for work that has
 // nobody to tell: deciding who is calling, or a setup run's end it can't
 // record.
-func hookLogErr(what string, err error) {
+func logErr(what string, err error) {
 	if err != nil {
 		client.AppLog(client.DefaultLogFile("hook.log"), what+": "+err.Error(), "")
 	}
