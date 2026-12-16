@@ -4,7 +4,6 @@ import (
 	"context"
 
 	"wisp/lib/common/errs"
-	"wisp/lib/domain-task/task"
 	"wisp/lib/wire"
 )
 
@@ -16,19 +15,16 @@ import (
 // after the task, such as its database.
 //
 // It runs in wispd (POST /v1/tasks/rename): wispd checks and plans the
-// rename as the caller (rename.Prepare), and starts its run, which locks
-// the task; this command says wispd's lines, then watches the run to its
-// end (runThroughWispd), Ctrl-C as Decision 29 says, and the line the run
-// says once it completes: how to bring the task back. Until the records
-// are renamed, a failure or a cancel undoes it: the folder goes back, and
-// git is told.
+// rename as the caller (rename.Prepare), the new name among its checks,
+// and starts its run, which locks the task; this command says wispd's
+// lines, then watches the run to its end (runThroughWispd), Ctrl-C as
+// Decision 29 says, and the line the run says once it completes: how to
+// bring the task back. Until the records are renamed, a failure or a
+// cancel undoes it: the folder goes back, and git is told.
 func RunRename(args []string) error {
 	args, branch := takeFlag(args, "--branch")
 	if len(args) != 2 {
 		return errs.UsageText(wire.UsageRename)
-	}
-	if err := task.ValidateName(args[1]); err != nil {
-		return err
 	}
 	in := wire.RenameTask{RunCommand: runCommand(), TaskRef: wire.TaskRef{Ref: args[0]}, To: args[1], Branch: branch}
 	ctx := context.Background()

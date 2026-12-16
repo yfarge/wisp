@@ -1,20 +1,14 @@
 package command
 
 import (
-	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
-	"wisp/lib/common/actor"
 	"wisp/lib/common/errs"
-	"wisp/lib/domain-orchestration/addtest"
-	"wisp/lib/domain-task/task"
 	"wisp/lib/gateway/claude"
-	"wisp/lib/gateway/sqlite"
 	"wisp/lib/testkit"
 )
 
@@ -199,52 +193,11 @@ func TestAddOutsideARepoWithoutReposIsUsage(t *testing.T) {
 	codeErr(t, RunAdd([]string{"X"}), errs.Usage, "wisp add must be run from within a git repository, or name repos with --repos")
 }
 
-func TestAddingToAFolderThatIsntATaskIsAConflict(t *testing.T) {
-	home := isolatedState(t)
-	t.Setenv("AI_AGENT", "")
-	t.Chdir(t.TempDir())
-	folder := filepath.Join(home, "tasks", "Z")
-	if err := os.MkdirAll(folder, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	codeErr(t, RunAdd([]string{"Z", "--repos", "backend", "--no-attach"}), errs.Conflict, folder+" exists and isn't a task's folder")
-
-	st, err := sqlite.Open(sqlite.DefaultPath())
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer st.Close()
-	for _, table := range []string{"task", "worktree"} {
-		var n int
-		if err := st.DB.QueryRow(`SELECT count(*) FROM ` + table + ` WHERE name = 'Z'`).Scan(&n); err != nil {
-			t.Fatal(err)
-		}
-		if n != 0 {
-			t.Errorf("%d %s rows for Z, want none", n, table)
-		}
-	}
-	entries, err := os.ReadDir(folder)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(entries) != 0 {
-		t.Errorf("the refused add left %d entries in %s, want none", len(entries), folder)
-	}
-}
-
 func TestResumeRejectsArgumentsWithAUsageError(t *testing.T) {
 	isolatedState(t)
 	const want = "usage: wisp resume <task> [--no-attach]\n       wisp resume --all [--no-attach]"
 	usageErr(t, RunResume(nil), want)
 	usageErr(t, RunResume([]string{"a", "--all"}), want)
-}
-
-func TestResumeOfAGoneWorktreeIsNotFound(t *testing.T) {
-	home := isolatedState(t)
-	t.Setenv("AI_AGENT", "")
-	// Recorded, but its folder was never made: as if it were deleted.
-	recordTask(t, home, "A")
-	codeErr(t, RunResume([]string{"A", "--no-attach"}), errs.NotFound, "the worktree of backend/A no longer exists")
 }
 
 func TestRenameRejectsArgumentsWithAUsageError(t *testing.T) {
@@ -253,70 +206,6 @@ func TestRenameRejectsArgumentsWithAUsageError(t *testing.T) {
 	usageErr(t, RunRename([]string{"x"}), want)
 	usageErr(t, RunRename([]string{"a", "b", "c"}), want)
 	codeErr(t, RunRename([]string{"x", "bad.name"}), errs.Usage, "invalid name 'bad.name': must contain only alphanumeric characters, hyphens, and underscores")
-}
-
-// recordTask records a task named name with one worktree of backend whose
-// folder is never made.
-func recordTask(t *testing.T, home, name string) {
-	t.Helper()
-	recordTaskOf(t, home, name, "backend")
-}
-
-// recordTaskOf records a task named name with a worktree of each repo,
-// whose folders are never made, and returns the task's folder.
-func recordTaskOf(t *testing.T, home, name string, repos ...string) string {
-	t.Helper()
-	st, err := sqlite.Open(sqlite.DefaultPath())
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer st.Close()
-	folder := filepath.Join(home, "tasks", name)
-	for _, r := range repos {
-		w := &task.Worktree{Name: name, Repo: "github.com/acme/" + r, RepoName: r, Path: filepath.Join(folder, r)}
-		if err := addtest.Record(st, w, folder, actor.Actor{Kind: actor.User}, ""); err != nil {
-			t.Fatal(err)
-		}
-	}
-	return folder
-}
-
-func TestRenameCollisionsListEveryOne(t *testing.T) {
-	home := isolatedState(t)
-	t.Setenv("AI_AGENT", "")
-	recordTask(t, home, "A")
-	recordTask(t, home, "B")
-	if err := os.MkdirAll(filepath.Join(home, "tasks", "B"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	codeErr(t, RunRename([]string{"A", "B"}), errs.Conflict, "can't rename A to B:\n  backend/B already exists\n  a session called B already exists\n  "+
-		filepath.Join(home, "tasks", "B")+" already exists")
-	// The refused rename changed nothing.
-	st, err := sqlite.Open(sqlite.DefaultPath())
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer st.Close()
-	if _, err := task.FindTask(st, "A"); err != nil {
-		t.Errorf("task A is gone after a refused rename: %v", err)
-	}
-	if _, err := task.FindTask(st, "B"); err != nil {
-		t.Errorf("task B is gone after a refused rename: %v", err)
-	}
-}
-
-func TestRenameToTheSameNameIsAConflict(t *testing.T) {
-	home := isolatedState(t)
-	t.Setenv("AI_AGENT", "")
-	recordTask(t, home, "A")
-	codeErr(t, RunRename([]string{"A", "A"}), errs.Conflict, "A is already called A")
-}
-
-func TestRenameOfAWorktreeIsUsage(t *testing.T) {
-	home := isolatedState(t)
-	t.Setenv("AI_AGENT", "")
-	recordTask(t, home, "A")
-	codeErr(t, RunRename([]string{"A/backend", "C"}), errs.Usage, "a task is renamed whole; wisp rename A <new> renames it")
 }
 
 func TestSetupRejectsArgumentsWithAUsageError(t *testing.T) {
@@ -343,16 +232,22 @@ func TestMigrateRejectsArgumentsWithAUsageError(t *testing.T) {
 	usageErr(t, RunMigrate([]string{"--yes", "--name"}), want)
 }
 
-// A purge that fails says why in its log, so _purge fails with nothing
-// more to say.
-func TestPurgeThatFailsIsQuiet(t *testing.T) {
-	isolatedState(t)
-	old := purgeAll
-	purgeAll = func([]string, io.Writer) error { return errors.New("can't delete") }
-	t.Cleanup(func() { purgeAll = old })
-	err := RunPurge(nil)
-	e, ok := err.(*errs.Error)
-	if !ok || !e.Quiet || e.Code != errs.Internal {
-		t.Errorf("error %v (%T), want a quiet internal error", err, err)
+// outputOf runs f with stdout and stderr going to one file, and gives
+// what both wrote, in the order they wrote it.
+func outputOf(t *testing.T, f func()) string {
+	t.Helper()
+	file, err := os.Create(filepath.Join(t.TempDir(), "output"))
+	if err != nil {
+		t.Fatal(err)
 	}
+	defer file.Close()
+	oldOut, oldErr := os.Stdout, os.Stderr
+	os.Stdout, os.Stderr = file, file
+	defer func() { os.Stdout, os.Stderr = oldOut, oldErr }()
+	f()
+	data, err := os.ReadFile(file.Name())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data)
 }

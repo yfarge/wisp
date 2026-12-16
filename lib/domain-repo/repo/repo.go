@@ -9,10 +9,11 @@ import (
 	"wisp/lib/gateway/git"
 )
 
-// DetectRepoName returns the repository name derived from the git root
-// directory basename. Works from both the main repo and worktrees.
-func DetectRepoName(ctx context.Context) (string, error) {
-	repoRoot := MainCheckout(ctx, "")
+// DetectRepoNameIn is the name of the repo the folder dir is in: its main
+// checkout's folder name, from the main checkout or any of its worktrees.
+// "" is the current folder.
+func DetectRepoNameIn(ctx context.Context, dir string) (string, error) {
+	repoRoot := MainCheckout(ctx, dir)
 	if repoRoot == "" {
 		return "", fmt.Errorf("not inside a git repository")
 	}

@@ -43,6 +43,9 @@ func TestReadsAskTheirPaths(t *testing.T) {
 	if _, err := c.Run(ctx, time.Second, "ab12cd34"); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := c.Config(ctx, time.Second); err != nil {
+		t.Fatal(err)
+	}
 	want := []string{
 		"GET " + wire.PathTasks,
 		"GET " + wire.PathTask + "feat-x%2Fbackend",
@@ -50,6 +53,7 @@ func TestReadsAskTheirPaths(t *testing.T) {
 		"GET " + wire.PathRuns,
 		"GET " + wire.PathRuns + "?all=1",
 		"GET " + wire.PathRun + "ab12cd34",
+		"GET " + wire.PathConfig,
 	}
 	if !slices.Equal(asked, want) {
 		t.Errorf("asked %q, want %q", asked, want)
@@ -66,5 +70,17 @@ func TestABudgetOfZeroWaitsForTheReply(t *testing.T) {
 	got, err := client.New(p.Socket).Tasks(context.Background(), 0)
 	if err != nil || len(got.Tasks) != 1 || got.Tasks[0].Name != "feat-x" {
 		t.Errorf("Tasks with no cap = %+v, %v; want feat-x", got, err)
+	}
+}
+
+// Config gives wispd's report of config.toml as it sent it.
+func TestConfigGivesWispdsReport(t *testing.T) {
+	want := wire.ConfigReport{TasksDir: "/t/tasks", Warnings: []string{"wisp: warning: one", "wisp: warning: two"}}
+	p := clienttest.Stub(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(want)
+	}))
+	got, err := client.New(p.Socket).Config(context.Background(), time.Second)
+	if err != nil || got.TasksDir != want.TasksDir || !slices.Equal(got.Warnings, want.Warnings) || got.Error != "" {
+		t.Errorf("Config = %+v, %v; want %+v", got, err, want)
 	}
 }

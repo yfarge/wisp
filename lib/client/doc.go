@@ -3,9 +3,10 @@
 //
 // A call has a budget: the longest it waits, from dialing to reading the
 // reply; a budget of 0 has no cap. The client never retries inside a
-// budget. Tasks, Task, Runs, Run, Queue and Explain are the reads; Task,
-// Run and Explain escape the ref or id they put in the path. StartAgent
-// (POST /v1/agents, which `wisp agent` asks) and OwnAgent (POST
+// budget. Tasks, Task, Runs, Run, Queue, Explain and Config are the reads;
+// Task, Run and Explain escape the ref or id they put in the path.
+// LinkSkills (POST /v1/skills/link) has wispd link every task's skills.
+// StartAgent (POST /v1/agents, which `wisp agent` asks) and OwnAgent (POST
 // /v1/agents/own, which Claude's SessionStart hook asks) give an agent's
 // token. PostHook (POST /v1/hooks/{harness}) gives a hook's envelope, with
 // the tokens Claude's env file holds named in Wisp-Held-Tokens, and tells
@@ -44,9 +45,11 @@
 // with the end of wispd's log. KickDetached has launchd start wispd
 // without waiting, and KickQuietly is the kick of the hooks, the picker
 // and Tab completion: at most once every 2 s, its errors logged to
-// hook.log. Paths.ReadQueue reads the queue for jump and the status line,
-// and kicks on a miss. ReadBudget is how long the reads of list, info and
-// workflow wait.
+// hook.log. SpoolHook keeps a hook's envelope wispd missed in the spool,
+// for wispd to apply when it starts, and kicks it so: the hooks and a
+// setup run's end spool through it. Paths.ReadQueue reads the queue for
+// jump and the status line, and kicks on a miss. ReadBudget is how long
+// the reads of list, info and workflow wait.
 //
 // What every app does with wispd's answers is here too. FromWire turns a
 // *wire.Error back into the typed error it came from; Refused tells wispd

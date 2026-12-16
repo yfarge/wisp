@@ -33,19 +33,27 @@ func (d Deps) taskRoutes() map[string]http.HandlerFunc {
 	}
 }
 
-// addTask is POST /v1/tasks/add, wisp add, started as every task
-// command is (startTask), with add.Prepare's checks and plan, the lines it
-// said, and the session to attach to once the run completes. An add with
-// nothing to run is NoRun. An unfinished add of a new task of the same
-// name is the task's holder, met as any is. Each add also pokes wispd's
-// purge chore first, which finishes what a remove left in the trash.
+// addTask is POST /v1/tasks/add, wisp add, started as every task command
+// is (startTask), with add.Check before the config is read (with a name
+// and no repos, the repo of the caller's folder, then the name), then
+// add.Prepare's checks and plan, the lines it said, and the session to
+// attach to once the run completes. An add with nothing to run is NoRun.
+// An unfinished add of a new task of the same name is the task's holder,
+// met as any is. Each add also pokes wispd's purge chore first, which
+// finishes what a remove left in the trash.
 func (d Deps) addTask(w http.ResponseWriter, r *http.Request) {
 	var in wire.AddTask
-	d.startTask(w, r, "add", &in, &in.RunCommand, func(ctx context.Context, cfg compose.Config, cwd string) (plan, error) {
+	var req add.Request
+	check := func(ctx context.Context, cwd string) error {
+		var err error
+		req, err = add.Check(ctx, add.Request{Name: in.Name, Base: in.Base, About: in.About,
+			Brief: in.Brief, BriefGiven: in.BriefGiven, Repos: in.Repos, NoAttach: in.NoAttach}, cwd)
+		return err
+	}
+	d.startTask(w, r, "add", &in, &in.RunCommand, check, func(ctx context.Context, cfg compose.Config, cwd string) (plan, error) {
 		acfg := compose.AddConfig(cfg)
 		d.purge()
-		p, err := add.Prepare(ctx, d.Store, acfg, add.Request{Name: in.Name, Base: in.Base, About: in.About,
-			Brief: in.Brief, BriefGiven: in.BriefGiven, Repos: in.Repos, NoAttach: in.NoAttach}, cwd)
+		p, err := add.Prepare(ctx, d.Store, acfg, req, cwd)
 		return plan{Begin: p.Begin, Lines: linesOf(p.Lines), NoRun: p.NoRun, Attach: p.Attach}, err
 	})
 }

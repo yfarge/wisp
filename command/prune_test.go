@@ -2,13 +2,14 @@ package command
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"os"
 	"strings"
 	"testing"
 	"time"
 
-	"wisp/lib/gateway/sqlite"
+	"wisp/lib/client"
 	"wisp/lib/wire"
 )
 
@@ -148,29 +149,22 @@ func (s *sandbox) archivedWhole(name string, want bool) {
 	}
 }
 
-// archivedByRepo reads each worktree record of a task: repo → archived.
+// archivedByRepo reads each worktree of a task through wispd: repo →
+// archived.
 func (s *sandbox) archivedByRepo(taskName string) map[string]bool {
 	s.T.Helper()
-	st, err := sqlite.Open(s.Path("state/wisp/wisp.db"))
+	got, err := client.New(s.Socket()).Tasks(context.Background(), client.ReadBudget)
 	if err != nil {
 		s.T.Fatal(err)
 	}
-	defer st.Close()
-	rows, err := st.DB.Query(`SELECT w.repo_name, w.archived FROM worktree w
-		JOIN task_member m ON m.worktree_id = w.id
-		WHERE m.task_id = (SELECT id FROM task WHERE name = ?)`, taskName)
-	if err != nil {
-		s.T.Fatal(err)
-	}
-	defer rows.Close()
 	out := map[string]bool{}
-	for rows.Next() {
-		var repo string
-		var archived bool
-		if err := rows.Scan(&repo, &archived); err != nil {
-			s.T.Fatal(err)
+	for _, t := range got.Tasks {
+		if t.Name != taskName {
+			continue
 		}
-		out[repo] = archived
+		for _, r := range t.Repos {
+			out[r.Repo] = r.Archived
+		}
 	}
 	return out
 }

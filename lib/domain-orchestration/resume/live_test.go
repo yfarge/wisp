@@ -175,6 +175,26 @@ func TestTaskNumberSaysWhoseNumberItReads(t *testing.T) {
 	}
 }
 
+// A task whose setup never ran has no number: ports says 0, and its
+// sessions get no WISP_NUMBER. wisp info's "none yet" for it is the CLI's
+// TestNumberLineShowsThePortBlock.
+func TestATaskWhoseSetupNeverRanHasNoNumber(t *testing.T) {
+	st, err := sqlite.Open(filepath.Join(t.TempDir(), "ws.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	w := addtest.Worktree(t, st, "backend", "feat-x")
+
+	n, err := ports.Number(st.DB, w.TaskID.Qid())
+	if err != nil || n != 0 {
+		t.Fatalf("ports.Number = %d, %v; want 0", n, err)
+	}
+	if env := resume.SessionEnv(n); env != nil {
+		t.Errorf("SessionEnv = %v, want no WISP_NUMBER", env)
+	}
+}
+
 // The setup run resume.BeginSetup begins gives the task its number, the
 // one ports keeps, and resume.SetupEnv passes it on as WISP_NUMBER.
 func TestSetupStillGetsItsNumber(t *testing.T) {

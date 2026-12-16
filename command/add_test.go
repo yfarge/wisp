@@ -3,10 +3,14 @@ package command
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"syscall"
 	"testing"
@@ -14,6 +18,8 @@ import (
 
 	"wisp/lib/client"
 	"wisp/lib/client/clienttest"
+	"wisp/lib/common/errs"
+	"wisp/lib/gateway/process"
 	"wisp/lib/testkit"
 	"wisp/lib/wire"
 )
@@ -144,5 +150,156 @@ func TestAWatchStartedUnderNohupIgnoresTheHangup(t *testing.T) {
 	case sig := <-ch:
 		t.Errorf("the watch got %v, want it ignored", sig)
 	case <-time.After(200 * time.Millisecond):
+	}
+}
+
+// addsWispd is a wispd on a daemonFixture's socket for wisp add's
+// tests. It answers its version as build, which POST /v1/restart makes
+// this build, and refuses each add with refusal, keeping what each add
+// sent and the build that answered it.
+type addsWispd struct {
+	mu       sync.Mutex
+	build    string
+	refusal  wire.Error
+	sent     []wire.AddTask
+	answered []string
+}
+
+func (f *addsWispd) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	switch {
+	case r.URL.Path == wire.PathHealth:
+		_ = json.NewEncoder(w).Encode(wire.Health{OK: true})
+	case r.URL.Path == wire.PathVersion:
+		v := thisBuild(4242)
+		v.Build = f.build
+		w.Header().Set(wire.HeaderBuild, v.Build)
+		_ = json.NewEncoder(w).Encode(v)
+	case r.Method == http.MethodPost && r.URL.Path == wire.PathRestart:
+		f.build = wire.ThisBuild()
+		w.WriteHeader(http.StatusAccepted)
+		_, _ = w.Write([]byte("{}\n"))
+	case r.Method == http.MethodPost && r.URL.Path == wire.PathAddTask:
+		var in wire.AddTask
+		_ = json.NewDecoder(r.Body).Decode(&in)
+		f.sent = append(f.sent, in)
+		f.answered = append(f.answered, f.build)
+		w.WriteHeader(http.StatusBadRequest)
+		_ = json.NewEncoder(w).Encode(f.refusal)
+	default:
+		w.WriteHeader(http.StatusNotFound)
+	}
+}
+
+// adds are what each add sent, and the build that answered it.
+func (f *addsWispd) adds() ([]wire.AddTask, []string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.sent), slices.Clone(f.answered)
+}
+
+// named is each add's name and repos, for a test's message.
+func named(sent []wire.AddTask) []string {
+	var out []string
+	for _, in := range sent {
+		out = append(out, fmt.Sprintf("%q %q", in.Name, in.Repos))
+	}
+	return out
+}
+
+// serveAdds serves w on the fixture's socket until the test ends.
+func (f *daemonFixture) serveAdds(t *testing.T, w *addsWispd) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(f.paths.Socket), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	l, err := net.Listen("unix", f.paths.Socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := &http.Server{Handler: w}
+	go func() { _ = srv.Serve(l) }()
+	t.Cleanup(func() { _ = srv.Close() })
+}
+
+// badName is what wispd's add.Prepare says of the name a b.
+const badName = "invalid name 'a b': must contain only alphanumeric characters, hyphens, and underscores"
+
+// wisp add leaves the name to wispd: wisp add "a b" sends it, with no
+// repos, and says wispd's refusal, an error main prints after "wisp: "
+// and exits 1 for. With wispd not answering, it says that instead
+// (Decision 22).
+func TestABadNameIsWispdsToRefuse(t *testing.T) {
+	f := newDaemonFixture(t, nil)
+	w := &addsWispd{build: wire.ThisBuild(), refusal: wire.Error{Code: string(errs.Usage), Message: badName}}
+	f.serveAdds(t, w)
+	signals(t)
+	codeErr(t, RunAdd([]string{"a b"}), errs.Usage, badName)
+	if sent, _ := w.adds(); len(sent) != 1 || sent[0].Name != "a b" || len(sent[0].Repos) != 0 {
+		t.Errorf("wispd was sent %q, want one add of a b with no repos", named(sent))
+	}
+
+	newDaemonFixture(t, nil) // no wispd on the socket
+	err := RunAdd([]string{"a b"})
+	if want := "wispd isn't answering ("; err == nil || !strings.HasPrefix(err.Error(), want) || errs.CodeOf(err) != errs.Internal {
+		t.Errorf("RunAdd with wispd down = %v, want an internal error starting %q", err, want)
+	}
+}
+
+// With wispd not answering, wisp rename to a bad name, and wisp add with
+// no --repos from a folder in no repo, say only that wispd isn't
+// answering, an internal error main exits 1 for: wispd makes those checks
+// (Decision 22).
+func TestWithWispdDownARenameToABadNameOrAnAddOutsideARepoSaysOnlyThat(t *testing.T) {
+	newDaemonFixture(t, nil) // no wispd on the socket
+	signals(t)
+	nowhere := t.TempDir()
+	t.Setenv("GIT_CEILING_DIRECTORIES", filepath.Dir(nowhere)) // no repo around it
+	t.Chdir(nowhere)
+	const want = "wispd isn't answering ("
+	for _, c := range []struct {
+		name string
+		err  error
+	}{
+		{"wisp rename feat-x \"a b\"", RunRename([]string{"feat-x", "a b"})},
+		{"wisp add feat-x outside a repo", RunAdd([]string{"feat-x"})},
+	} {
+		if c.err == nil || !strings.HasPrefix(c.err.Error(), want) || errs.CodeOf(c.err) != errs.Internal {
+			t.Errorf("%s with wispd down = %v, want an internal error starting %q", c.name, c.err, want)
+		}
+	}
+}
+
+// wisp add reads the brief's file before wispd checks the name, so a
+// missing brief is the error, and wispd isn't asked (Decision 22).
+func TestAddReadsTheBriefBeforeWispdChecksTheName(t *testing.T) {
+	f := newDaemonFixture(t, nil)
+	w := &addsWispd{build: wire.ThisBuild(), refusal: wire.Error{Code: string(errs.Usage), Message: badName}}
+	f.serveAdds(t, w)
+	signals(t)
+	missing := filepath.Join(t.TempDir(), "brief.md")
+	err := RunAdd([]string{"a b", "--brief", missing})
+	if want := "reading the brief: open " + missing + ": no such file or directory"; errs.CodeOf(err) != errs.Internal || err == nil || err.Error() != want {
+		t.Errorf("RunAdd = %v, want the internal error %q", err, want)
+	}
+	if sent, _ := w.adds(); len(sent) != 0 {
+		t.Errorf("wispd was sent %q, want nothing", named(sent))
+	}
+}
+
+// On an upgrade, the new wisp add sends an add with no repos, which a
+// wispd of the older build would refuse as the usage line. wisp add only
+// asks a wispd of its own build: it restarts the older one first, as
+// every command does (client.Ensure), so the add reaches the new build.
+func TestAnAddWithNoReposAsksOnlyTheNewBuild(t *testing.T) {
+	f := newDaemonFixture(t, nil)
+	w := &addsWispd{build: "oldbuild", refusal: wire.Error{Code: string(errs.Usage), Message: badName}}
+	f.serveAdds(t, w)
+	f.launchctl.Answer("print", loadedPrint(process.Self(), 4242), 0) // launchd runs this wisp
+	signals(t)
+	codeErr(t, RunAdd([]string{"a b"}), errs.Usage, badName)
+	if sent, builds := w.adds(); len(sent) != 1 || len(sent[0].Repos) != 0 || builds[0] != wire.ThisBuild() {
+		t.Errorf("wispd was sent %q, answered by %q; want one add with no repos, answered by this build", named(sent), builds)
 	}
 }

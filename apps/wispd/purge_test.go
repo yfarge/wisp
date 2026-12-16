@@ -1,12 +1,14 @@
-package command
+package wispd
 
 import (
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
 	"reflect"
 	"testing"
 
+	"wisp/lib/common/errs"
 	taskconfig "wisp/lib/domain-task/config"
 	worktreeconfig "wisp/lib/domain-worktree/config"
 )
@@ -55,5 +57,21 @@ func TestPurgeEmptiesTheOldTrashToo(t *testing.T) {
 		if _, err := os.Stat(e); !os.IsNotExist(err) {
 			t.Errorf("%s survived the purge (%v)", e, err)
 		}
+	}
+}
+
+// A purge that fails says why in its log, so _purge fails with nothing
+// more to say. HOME has no config.toml, and the log goes in a state
+// folder of the test's own.
+func TestPurgeThatFailsIsQuiet(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	old := purgeAll
+	purgeAll = func([]string, io.Writer) error { return errors.New("can't delete") }
+	t.Cleanup(func() { purgeAll = old })
+	err := RunPurge(nil)
+	e, ok := err.(*errs.Error)
+	if !ok || !e.Quiet || e.Code != errs.Internal {
+		t.Errorf("error %v (%T), want a quiet internal error", err, err)
 	}
 }

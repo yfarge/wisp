@@ -9,7 +9,8 @@ const PathAddTask = "/v1/tasks/add"
 // the one the caller's folder is in, which the Wisp-Cwd header gives),
 // the base ref, the outcome line, the brief's text, which the client
 // reads from its file, and whether --brief was given (an empty file is
-// one), the repos, and --no-attach.
+// one), the repos (none, with a task, for the repo the caller's folder,
+// Wisp-Cwd, is in), and --no-attach.
 type AddTask struct {
 	RunCommand
 	Name       string   `json:"name"`
@@ -210,4 +211,24 @@ type Tasks struct {
 type TaskInfo struct {
 	Task     Task   `json:"task"`
 	Worktree string `json:"worktree,omitempty"` // the one worktree's qid, for `wisp info <task>/<repo>`
+}
+
+// PathLinkSkills is POST /v1/skills/link, which install-hooks sends so
+// every task's skills are linked in wispd, for the tasks made before wisp
+// linked them: SkillsLinked. No body. An agent is refused.
+const PathLinkSkills = "/v1/skills/link" // POST, no body: SkillsLinked
+
+// SkillsLinked is the reply to PathLinkSkills.
+type SkillsLinked struct {
+	Tasks []LinkedSkills `json:"tasks"` // tasks that linked something or warned, by name
+}
+
+// LinkedSkills is one task's part of SkillsLinked. Linked is the skill
+// links the task holds afterwards, and Changed says a link was made,
+// pointed elsewhere or removed (a task that only has Warnings isn't).
+type LinkedSkills struct {
+	Name     string   `json:"name"`
+	Linked   int      `json:"linked"`
+	Changed  bool     `json:"changed,omitempty"`
+	Warnings []string `json:"warnings,omitempty"` // what LinkSkills wrote for this task, a line each
 }

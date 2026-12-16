@@ -3,14 +3,13 @@ package command
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"wisp/lib/common/errs"
-	"wisp/lib/domain-orchestration/addtest"
-	"wisp/lib/gateway/sqlite"
 	"wisp/lib/wire"
 	"wisp/log"
 )
@@ -167,15 +166,10 @@ func TestListJSONKeepsOnlyTheStoredOutcome(t *testing.T) {
 // A failing database fails the whole read: an internal error, and nothing
 // printed (Decision 14).
 func TestListFailsWhenTheDatabaseFails(t *testing.T) {
-	isolatedState(t)
-	st, err := sqlite.OpenCurrent(sqlite.DefaultPath()) // isolatedState's wispd made it
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := st.DB.Exec("DROP TABLE port_block"); err != nil {
-		t.Fatal(err)
-	}
-	st.Close()
+	s := newSandbox(t, "")
+	s.StartWispd() // which makes the store
+	s.SQL("DROP TABLE port_block")
+	s.inThisProcess()
 
 	var runErr error
 	out := stdoutOf(t, func() { runErr = RunList(nil) })
@@ -193,19 +187,11 @@ func TestListFailsWhenTheDatabaseFails(t *testing.T) {
 // without. The picker's half is the picker's
 // TestThePickerWritesNothingOnStderrWhenWispdsTmuxFails.
 func TestListAndInfoSayNothingOfAFailedTmuxWhichWispdLogsOnce(t *testing.T) {
-	// wispd's tmux fails.
-	bin := t.TempDir()
-	if err := os.WriteFile(filepath.Join(bin, "tmux"), []byte("#!/bin/sh\necho 'tmux broke' >&2\nexit 1\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
-	w := isolatedWispd(t)
-	st, err := sqlite.OpenCurrent(w.DB)
-	if err != nil {
-		t.Fatal(err)
-	}
-	addtest.Worktree(t, st, "backend", "a")
-	st.Close()
+	s := addedA(t)
+	// wispd's tmux fails: the sandbox's bin/ is first on its PATH.
+	s.Write("bin/tmux", "#!/bin/sh\necho 'tmux broke' >&2\nexit 1\n")
+	s.RestartWispd()
+	s.inThisProcess()
 	t.Cleanup(func() { log.Init(false) })
 
 	for _, verbose := range []bool{true, false} {
@@ -226,8 +212,8 @@ func TestListAndInfoSayNothingOfAFailedTmuxWhichWispdLogsOnce(t *testing.T) {
 			}
 		}
 	}
-	if n := strings.Count(w.Log(), "tmux failed; tasks read as not running"); n != 1 {
-		t.Errorf("wispd logged tmux's failure %d times, want once:\n%s", n, w.Log())
+	if n := strings.Count(s.Wispd.Log(), "tmux failed; tasks read as not running"); n != 1 {
+		t.Errorf("wispd logged tmux's failure %d times, want once:\n%s", n, s.Wispd.Log())
 	}
 }
 
@@ -237,5 +223,70 @@ func TestNoUserFacingTextSaysWorkspace(t *testing.T) {
 	printTable(&b, nil)
 	if strings.Contains(strings.ToLower(b.String()), "workspace") {
 		t.Errorf("wisp list says workspace:\n%s", b.String())
+	}
+}
+
+// writeConfig replaces config.toml in home with text.
+func writeConfig(t *testing.T, home, text string) string {
+	t.Helper()
+	path := filepath.Join(home, ".config", "wisp", "config.toml")
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+// A config.toml that no longer decodes fails list as it always has: an
+// internal error (exit 1) saying "failed to load config: " and the
+// decoder's own error, which main prints after "wisp: ", and nothing on
+// stdout. The file breaks after wispd answers: wispd won't start on it.
+func TestListSaysABrokenConfigAsBefore(t *testing.T) {
+	w := isolatedWispd(t)
+	writeConfig(t, w.home, "tasks_dir = [\n")
+	var runErr error
+	var out string
+	errOut := stderrOf(t, func() { out = stdoutOf(t, func() { runErr = RunList(nil) }) })
+	want := `failed to load config: toml: line 1 (last key "tasks_dir"): unexpected EOF; expected value`
+	var coded *errs.Error
+	if !errors.As(runErr, &coded) || coded.Code != errs.Internal || coded.Quiet || coded.Plain || runErr.Error() != want {
+		t.Errorf("RunList = %v, want the internal error %q", runErr, want)
+	}
+	if out != "" || errOut != "" {
+		t.Errorf("RunList printed %q on stdout and %q on stderr, want nothing (main prints the error)", out, errOut)
+	}
+}
+
+// A renamed key in config.toml is said once, on stderr, before the list.
+func TestListWarnsAboutARenamedKeyOnce(t *testing.T) {
+	w := isolatedWispd(t, "[hooks]\nafter-workspace-rename = [\"x\"]\n")
+	path := filepath.Join(w.home, ".config", "wisp", "config.toml")
+	var runErr error
+	out := outputOf(t, func() { runErr = RunList(nil) })
+	if runErr != nil {
+		t.Fatal(runErr)
+	}
+	want := "wisp: config: after-workspace-rename is now after-worktree-rename; rename it in " + path + "\n" +
+		"No tasks found.\n"
+	if out != want {
+		t.Errorf("list wrote\n%s\nwant\n%s", out, want)
+	}
+}
+
+// With wispd not answering, list says only that: config.toml's warnings
+// don't print, as list reaches wispd before it reads the config
+// (Decision 20).
+func TestListWithWispdDownSaysOnlyThat(t *testing.T) {
+	f := newDaemonFixture(t, nil) // no wispd on the socket
+	writeConfig(t, f.home, "bogus = 1\n")
+	var runErr error
+	out := outputOf(t, func() { runErr = RunList(nil) })
+	if want := "wispd isn't answering ("; runErr == nil || !strings.HasPrefix(runErr.Error(), want) || errs.CodeOf(runErr) != errs.Internal {
+		t.Errorf("RunList = %v, want an internal error starting %q", runErr, want)
+	}
+	if out != "" {
+		t.Errorf("list wrote %q, want nothing", out)
 	}
 }

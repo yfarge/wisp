@@ -56,9 +56,9 @@ func RunList(args []string) error {
 	if err != nil {
 		return err
 	}
-	// wispd reads config.toml for itself; list reads it too, as it always
-	// has, to print its warnings.
-	if _, err := loadConfig(); err != nil {
+	// wispd reads config.toml for itself; list says its warnings, as it
+	// always has.
+	if err := sayConfig(ctx, c); err != nil {
 		return err
 	}
 	its, err := items(ctx, c, client.ReadBudget)

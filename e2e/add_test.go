@@ -426,6 +426,40 @@ func TestAFailedWorktreeLeavesNoRecord(t *testing.T) {
 	}
 }
 
+// An add of a new task whose folder is there, and isn't a task's, is a
+// conflict, and records and makes nothing.
+func TestAddingToAFolderThatIsntATaskIsAConflict(t *testing.T) {
+	w := isolatedWispd(t)
+	t.Setenv("AI_AGENT", "")
+	folder := filepath.Join(w.home, "tasks", "Z")
+	if err := os.MkdirAll(folder, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	failsSaying(t, t.TempDir(), folder+" exists and isn't a task's folder", "add", "Z", "--repos", "backend", "--no-attach")
+
+	st, err := sqlite.Open(w.DB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	for _, table := range []string{"task", "worktree"} {
+		var n int
+		if err := st.DB.QueryRow(`SELECT count(*) FROM ` + table + ` WHERE name = 'Z'`).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		if n != 0 {
+			t.Errorf("%d %s rows for Z, want none", n, table)
+		}
+	}
+	entries, err := os.ReadDir(folder)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 0 {
+		t.Errorf("the refused add left %d entries in %s, want none", len(entries), folder)
+	}
+}
+
 // pauseAdd is the failpoint that pauses wisp add's run after this step.
 func pauseAdd(step string) string { return "WISP_FAIL_ACTIVITY=add/" + step + "=pause" }
 
@@ -684,4 +718,26 @@ func TestAnAddFinishesThePurgeARemoveLeft(t *testing.T) {
 	if !testkit.Exists(s.Path("state/wisp/logs/purge.log")) {
 		t.Error("no purge.log: the purge wasn't wisp _purge")
 	}
+}
+
+// wisp add and wisp rename check the request's own words before the
+// config, as wisp always has: with a config.toml that won't load, a bad
+// name, or an add with no --repos outside a repo, is still the error
+// said, and exits 1. A missing brief is read first, before wispd's repo
+// check (Decision 22).
+func TestABadNameOrNoRepoComesBeforeABrokenConfig(t *testing.T) {
+	w := isolatedWispd(t)
+	if err := os.WriteFile(filepath.Join(w.home, ".config", "wisp", "config.toml"), []byte("tasks_dir = [\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	nowhere := t.TempDir()
+	t.Setenv("GIT_CEILING_DIRECTORIES", filepath.Dir(nowhere)) // no repo around it
+	const badName = "invalid name 'a b': must contain only alphanumeric characters, hyphens, and underscores"
+	const noRepo = "wisp add must be run from within a git repository, or name repos with --repos"
+	failsSaying(t, nowhere, badName, "add", "a b", "--repos", "backend", "--no-attach")
+	failsSaying(t, nowhere, badName, "rename", "feat-x", "a b")
+	failsSaying(t, nowhere, noRepo, "add", "feat-x", "--no-attach")
+	failsSaying(t, nowhere, noRepo, "add", "a b", "--no-attach")
+	missing := filepath.Join(nowhere, "brief.md")
+	failsSaying(t, nowhere, "reading the brief: open "+missing+": no such file or directory", "add", "feat-x", "--brief", missing, "--no-attach")
 }

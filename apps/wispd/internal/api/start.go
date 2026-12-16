@@ -52,9 +52,16 @@ type plan struct {
 // environment, the caller's.
 type prepareFunc func(ctx context.Context, cfg compose.Config, cwd string) (plan, error)
 
+// checkFunc is a task command's checks of the request's own words, as
+// the caller in the folder cwd, which need no config: startTask makes
+// them before it reads config.toml, so a config that won't load doesn't
+// hide them, and their refusal says no config warnings.
+type checkFunc func(ctx context.Context, cwd string) error
+
 // startTask is the start of a task command, wisp <name>, that wispd
-// runs. It reads the request's body into in, whose RunCommand is rc, and
-// loads the config for the request. It checks and plans the command with
+// runs. It reads the request's body into in, whose RunCommand is rc,
+// makes check's checks, when there are any, and loads the config for the
+// request. It checks and plans the command with
 // prepare as the caller, in the caller's folder (the Wisp-Cwd header),
 // with the caller's environment, its terminal's, for its git and tmux
 // reads. A run that holds the task is met as Start meets one
@@ -71,7 +78,7 @@ type prepareFunc func(ctx context.Context, cfg compose.Config, cwd string) (plan
 // plan's run to Follow, or one under way it meets as it starts its own
 // (FollowTaken), is answered Following, saying so: the caller follows
 // that run, which it didn't start; Again too, when the plan finished it.
-func (d Deps) startTask(w http.ResponseWriter, r *http.Request, name string, in any, rc *wire.RunCommand, prepare prepareFunc) {
+func (d Deps) startTask(w http.ResponseWriter, r *http.Request, name string, in any, rc *wire.RunCommand, check checkFunc, prepare prepareFunc) {
 	begun := time.Now()
 	if err := json.NewDecoder(r.Body).Decode(in); err != nil {
 		d.reply(w, nil, errs.New(errs.Usage, "reading the %s: %v", name, err))
@@ -81,12 +88,18 @@ func (d Deps) startTask(w http.ResponseWriter, r *http.Request, name string, in 
 		d.reply(w, nil, errs.New(errs.Internal, "this wispd runs no workflows"))
 		return
 	}
+	ctx := stdio.WithEnv(r.Context(), rc.Env)
+	if check != nil {
+		if err := check(ctx, r.Header.Get(wire.HeaderCwd)); err != nil {
+			d.reply(w, nil, err)
+			return
+		}
+	}
 	cfg, warnings, err := d.LoadConfig()
 	if err != nil {
 		d.reply(w, nil, err)
 		return
 	}
-	ctx := stdio.WithEnv(r.Context(), rc.Env)
 	cmd := runner.Command{Config: cfg, Verbose: rc.Verbose}
 	p, err := prepare(ctx, cfg, r.Header.Get(wire.HeaderCwd))
 	if busy, ok := errors.AsType[*run.BusyError](err); ok {

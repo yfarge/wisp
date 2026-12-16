@@ -11,9 +11,7 @@ import (
 	"syscall"
 	"time"
 
-	"wisp/config"
 	"wisp/lib/client"
-	"wisp/lib/client/spool"
 	"wisp/lib/common/errs"
 	"wisp/lib/common/qid"
 	"wisp/lib/gateway/launchd"
@@ -230,22 +228,10 @@ func finishSetup(ctx context.Context, c *client.Client, id string, code int) {
 	if err == nil {
 		var env wire.HookEnvelope
 		if env, err = wire.NewEnvelope(wire.HarnessWisp, wire.EventSetupFinished, payload, time.Now()); err == nil {
-			spoolEnvelope(p, env)
+			client.SpoolHook(p, env, client.KickDetached, time.Now())
 		}
 	}
 	hookLogErr("spooling the setup run's end", err)
-}
-
-// spoolEnvelope keeps env in p's spool for wispd to apply when it starts
-// (spool.Put), and kicks launchd (client.KickQuietly), as a hook does.
-// What goes wrong goes to hook.log.
-func spoolEnvelope(p client.Paths, env wire.HookEnvelope) {
-	sp, err := spool.Open(p.Spool)
-	if err == nil {
-		err = sp.Put(env)
-	}
-	hookLogErr("spooling hook "+env.ID+" ("+env.Event+")", err)
-	client.KickQuietly(p, client.KickDetached, time.Now())
 }
 
 // waitForSetup is `wisp setup --wait <task>/<repo>`: it reads the
@@ -348,12 +334,4 @@ func waitKey(keys string) byte {
 			return 'q'
 		}
 	}
-}
-
-func loadConfig() (config.Sections, error) {
-	cfg, err := config.Load()
-	if err != nil {
-		return config.Sections{}, errs.New(errs.Internal, "failed to load config: %w", err)
-	}
-	return cfg.Sections(), nil
 }

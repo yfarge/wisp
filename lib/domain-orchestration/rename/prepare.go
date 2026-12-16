@@ -42,6 +42,11 @@ type Prepared struct {
 	Lines []Line
 }
 
+// Check is a rename's check of the request's own words, which needs no
+// config, so wispd makes it before it reads config.toml, as wisp rename
+// did: the new name.
+func Check(req Request) error { return task.ValidateName(req.To) }
+
 // Prepare is wisp rename's checks and plan, for ctx's caller in the
 // folder cwd, with ctx's environment (stdio.Env) its terminal's: what
 // req.Ref names (a task is renamed whole; a record of the old layout is
@@ -54,7 +59,7 @@ type Prepared struct {
 // Lines come with the collisions too, to say before them, as wisp rename
 // said them. Nothing changes before the run.
 func Prepare(ctx context.Context, st *sqlite.Store, cfg Config, req Request, cwd string) (Prepared, error) {
-	if err := task.ValidateName(req.To); err != nil {
+	if err := Check(req); err != nil {
 		return Prepared{}, err
 	}
 	t, err := task.ResolveChange(st, cfg.Task.TasksDir, req.Ref, cwd, session.CallerOf(ctx).Session)

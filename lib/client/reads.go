@@ -61,3 +61,19 @@ func (c *Client) Explain(ctx context.Context, budget time.Duration, ref string) 
 	err := c.Do(ctx, budget, http.MethodGet, wire.PathExplain+url.PathEscape(ref), nil, &out)
 	return out, err
 }
+
+// Config is GET /v1/config: config.toml as wispd reads it now, with its
+// warnings, or the error that it doesn't decode.
+func (c *Client) Config(ctx context.Context, budget time.Duration) (wire.ConfigReport, error) {
+	var out wire.ConfigReport
+	err := c.Do(ctx, budget, http.MethodGet, wire.PathConfig, nil, &out)
+	return out, err
+}
+
+// LinkSkills is POST /v1/skills/link: wispd links every task's skills and
+// names the tasks that linked something or warned.
+func (c *Client) LinkSkills(ctx context.Context, budget time.Duration) (wire.SkillsLinked, error) {
+	var out wire.SkillsLinked
+	err := c.Do(ctx, budget, http.MethodPost, wire.PathLinkSkills, nil, &out)
+	return out, err
+}

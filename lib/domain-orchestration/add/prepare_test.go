@@ -12,6 +12,7 @@ import (
 	"wisp/lib/common/qid"
 	"wisp/lib/domain-platform-workflow/run"
 	taskconfig "wisp/lib/domain-task/config"
+	"wisp/lib/gateway/git/gittest"
 )
 
 func TestBriefOutcome(t *testing.T) {
@@ -50,6 +51,44 @@ func TestPrepareJoinsTheTaskTheFolderIsIn(t *testing.T) {
 	_, err = Prepare(ctx, r.st, r.prepareCfg(), Request{Repos: []string{"frontend"}}, r.root)
 	if errs.CodeOf(err) != errs.Usage || err.Error() != Usage {
 		t.Errorf("outside a task = %v, want the usage line", err)
+	}
+}
+
+// An add that names no repos takes the repo of the folder it was made in,
+// as wisp add did: from <root>/acme/backend it plans backend. From a
+// folder in no repo it is refused with the line wisp add said, and that
+// comes before the name's check: no repos and the name a b there is the
+// repo's error too. Neither refusal says a line first.
+func TestAddWithNoReposTakesTheRepoOfTheCallersFolder(t *testing.T) {
+	r := newRig(t)
+	backend := filepath.Join(r.root, "acme", "backend")
+	gittest.Run(t, r.root, "init", "-q", "-b", "main", backend)
+	gittest.Run(t, backend, "commit", "-q", "--allow-empty", "-m", "first")
+	backend, err := filepath.EvalSymlinks(backend) // as git names it
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := actor.With(context.Background(), asUser)
+
+	p, err := Prepare(ctx, r.st, r.prepareCfg(), Request{Name: "feat-x"}, backend)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if in, ok := p.Begin.Input.(Input); !ok || len(in.Repos) != 1 || in.Repos[0].RepoName != "backend" || in.Repos[0].Dir != backend {
+		t.Errorf("Prepare from %s planned %+v, want backend", backend, p.Begin.Input)
+	}
+
+	nowhere := t.TempDir()
+	t.Setenv("GIT_CEILING_DIRECTORIES", filepath.Dir(nowhere)) // no repo around the temp folder is found
+	const want = "wisp add must be run from within a git repository, or name repos with --repos"
+	for _, name := range []string{"feat-x", "a b"} {
+		p, err := Prepare(ctx, r.st, r.prepareCfg(), Request{Name: name}, nowhere)
+		if errs.CodeOf(err) != errs.Usage || err == nil || err.Error() != want {
+			t.Errorf("%s from a folder in no repo = %v, want usage %q", name, err, want)
+		}
+		if len(p.Lines) != 0 {
+			t.Errorf("%s from a folder in no repo said %+v first, want nothing", name, p.Lines)
+		}
 	}
 }
 

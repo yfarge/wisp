@@ -1,15 +1,10 @@
 package command
 
 import (
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
-	"wisp/lib/domain-orchestration/addtest"
-	"wisp/lib/domain-orchestration/resume"
-	"wisp/lib/domain-setup/ports"
-	"wisp/lib/gateway/sqlite"
 	"wisp/lib/wire"
 )
 
@@ -50,24 +45,6 @@ func TestNumberLineShowsThePortBlock(t *testing.T) {
 		if got := numberLine(c.n, c.first, c.last); got != c.want {
 			t.Errorf("numberLine(%d, %d, %d) = %q, want %q", c.n, c.first, c.last, got, c.want)
 		}
-	}
-}
-
-// A task whose setup never ran has no number: ports says 0, info says so
-// and its sessions get no WISP_NUMBER.
-func TestATaskWhoseSetupNeverRanHasNoNumber(t *testing.T) {
-	st := openTestStore(t)
-	w := addtest.Worktree(t, st, "backend", "ENG-1")
-
-	n, err := ports.Number(st.DB, w.TaskID.Qid())
-	if err != nil || n != 0 {
-		t.Fatalf("ports.Number = %d, %v; want 0", n, err)
-	}
-	if got := numberLine(n, 0, 0); got != "none yet (given at first setup)" {
-		t.Errorf("numberLine = %q", got)
-	}
-	if env := resume.SessionEnv(n); env != nil {
-		t.Errorf("sessionEnv = %v, want no WISP_NUMBER", env)
 	}
 }
 
@@ -159,15 +136,4 @@ func TestRunLineIsOneLine(t *testing.T) {
 	if want := "remove parked at trash:backend: conflict: backend has changes; wisp workflow show ab12cd34"; got != want {
 		t.Errorf("runLine = %q, want %q", got, want)
 	}
-}
-
-// openTestStore opens an empty database that closes with the test.
-func openTestStore(t *testing.T) *sqlite.Store {
-	t.Helper()
-	st, err := sqlite.Open(filepath.Join(t.TempDir(), "ws.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { st.Close() })
-	return st
 }

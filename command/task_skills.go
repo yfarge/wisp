@@ -4,45 +4,34 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"slices"
-	"strings"
 
 	"wisp/lib/client"
-	"wisp/lib/domain-orchestration/resume"
-	"wisp/lib/domain-task/task"
-	"wisp/lib/wire"
 )
 
-// linkEveryTaskSkills links every task's skills (resume.LinkSkills), so tasks made
-// before wisp linked skills get theirs, and says which tasks' links
-// changed. It reads the tasks through r's wispd (GET /v1/tasks), which
-// install-hooks has just installed; a read that fails is a warning.
+// linkEveryTaskSkills has r's wispd link every task's skills (POST
+// /v1/skills/link), so tasks made before wisp linked skills get theirs,
+// and says which tasks' links changed: each task's warnings on stderr,
+// then its "linked" line. install-hooks calls it once installDaemon has
+// wispd of this build answering; a call that fails is a warning. It
+// waits as long as a command that does work (StartBudget): linking had
+// no time limit.
 func linkEveryTaskSkills(ctx context.Context, r client.Reach) {
 	c, err := r.Daemon(ctx)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "wisp: warning: not linking the tasks' skills: %v\n", err)
 		return
 	}
-	all, err := items(ctx, c, client.ReadBudget)
+	got, err := c.LinkSkills(ctx, client.StartBudget)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "wisp: warning: not linking the tasks' skills: %v\n", err)
+		fmt.Fprintf(os.Stderr, "wisp: warning: not linking the tasks' skills: %v\n", client.FromWire(err))
 		return
 	}
-	slices.SortFunc(all, func(a, b wire.Task) int { return strings.Compare(a.Name, b.Name) })
-	for _, it := range all {
-		if res := resume.LinkSkills(os.Stderr, it.Folder, worktreesOf(it), false); res.Changed > 0 {
-			fmt.Printf("wisp: linked %d %s in %s\n", res.Linked, plural(res.Linked, "skill", "skills"), it.Name)
+	for _, t := range got.Tasks {
+		for _, line := range t.Warnings {
+			fmt.Fprintln(os.Stderr, line)
+		}
+		if t.Changed {
+			fmt.Printf("wisp: linked %d %s in %s\n", t.Linked, plural(t.Linked, "skill", "skills"), t.Name)
 		}
 	}
-}
-
-// worktreesOf is it's worktrees as resume.LinkSkills reads them: each
-// repo's name, folder and creation time, and whether it is in the task's
-// folder (task.Join's InTask), not a record of the old layout.
-func worktreesOf(it wire.Task) []*task.Worktree {
-	ws := make([]*task.Worktree, 0, len(it.Repos))
-	for _, r := range it.Repos {
-		ws = append(ws, &task.Worktree{RepoName: r.Repo, Path: r.Path, CreatedAt: r.Created, TaskName: it.Name, Folder: it.Folder, InTask: it.Folder != r.Path})
-	}
-	return ws
 }
