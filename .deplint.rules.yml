@@ -43,7 +43,7 @@ allow:
 
   # legacy: today's packages, as they are; each stage shortens this list
   main: [command, log, apps/wispd, apps/cli, apps/picker, apps/hooks, common/*]
-  command: [testkit, domain-agent, domain-orchestration, domain-platform-events, domain-platform-policy, domain-platform-workflow, domain-repo, log, domain-setup, skill, domain-task, domain-worktree, gateway/claude, gateway/git, gateway/process, gateway/scripts, gateway/sqlite, gateway/tmux, gateway/launchd, wire, client, common/*]
+  command: [testkit, domain-agent, domain-platform-policy, log, skill, gateway/claude, gateway/git, gateway/process, gateway/scripts, gateway/sqlite, gateway/tmux, gateway/launchd, wire, client, common/*]
   log: ['-']
   skill: ['-']
 
