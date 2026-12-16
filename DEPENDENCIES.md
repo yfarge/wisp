@@ -38,7 +38,6 @@ graph TD
   client --> wire
   command --> client
   command --> common/*
-  command --> config
   command --> domain-agent
   command --> domain-orchestration
   command --> domain-platform-events

@@ -146,7 +146,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	case "completion":
 		err = command.RunCompletion(rest)
 	case "_purge":
-		err = command.RunPurge(rest)
+		err = wispd.RunPurge(rest)
 	case "migrate":
 		err = command.RunMigrate(rest)
 	case "workflow":
