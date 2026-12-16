@@ -20,7 +20,7 @@ import (
 	"wisp/lib/gateway/tmux"
 )
 
-// Config is each domain's section of config.toml, decoded as the root
+// Config is each domain's section of config.toml, decoded as wispd's
 // config package decodes them.
 type Config = config.Sections
 
@@ -50,7 +50,7 @@ func (s *Shared) Set(cfg Config) {
 	s.cfg = cfg
 }
 
-// LoadConfig reads config.toml at path, with home for ~, through the root
+// LoadConfig reads config.toml at path, with home for ~, through wispd's
 // config package's decoder (ReadConfig). Its warnings go to logf, a line
 // each.
 func LoadConfig(path, home string, logf func(string, ...any)) (Config, error) {
@@ -61,7 +61,7 @@ func LoadConfig(path, home string, logf func(string, ...any)) (Config, error) {
 	return cfg, err
 }
 
-// ReadConfig reads config.toml at path, with home for ~, through the root
+// ReadConfig reads config.toml at path, with home for ~, through wispd's
 // config package's decoder, and gives its warnings, a line each, for a
 // command to say, as wisp's commands always have.
 func ReadConfig(path, home string) (Config, []string, error) {
