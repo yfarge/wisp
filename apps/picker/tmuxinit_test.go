@@ -11,7 +11,7 @@ import (
 
 // RunTmuxInit stops at the first step that fails, in order.
 func TestTmuxInitStopsAtTheFirstFailingStep(t *testing.T) {
-	isolatedState(t)
+	testkit.IsolatedState(t)
 	bin := t.TempDir()
 	log := filepath.Join(bin, "calls")
 	script := "#!/bin/sh\necho \"$@\" >> " + log + "\nn=0\nwhile read _; do n=$((n+1)); done < " + log + "\n[ $n -ge 3 ] && { echo boom >&2; exit 1; }\nexit 0\n"

@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -11,43 +10,6 @@ import (
 	"wisp/lib/gateway/claude"
 	"wisp/lib/testkit"
 )
-
-// isolatedState gives a test that runs a command in this process a HOME
-// and a state folder of its own, with a wispd there (testkit.DaemonIn) that made
-// the store. HOME holds .config/wisp/config.toml, whose tasks_dir is
-// $HOME/tasks, followed by any toml given. Claude Code's config is under
-// that HOME too, never CLAUDE_CONFIG_DIR. Like stateDir, it clears
-// WISP_STATE_DIR and TMUX_PANE. It returns HOME.
-func isolatedState(t *testing.T, toml ...string) string {
-	t.Helper()
-	return isolatedWispd(t, toml...).home
-}
-
-// isolated is isolatedWispd's wispd and HOME.
-type isolated struct {
-	testkit.Wispd
-	home string
-}
-
-// isolatedWispd is isolatedState, giving its wispd, with the HOME it
-// reads.
-func isolatedWispd(t *testing.T, toml ...string) (w isolated) {
-	t.Helper()
-	home := t.TempDir()
-	t.Setenv("CLAUDE_CONFIG_DIR", "")
-	dir := filepath.Join(home, ".config", "wisp")
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	config := fmt.Sprintf("tasks_dir = %q\n", filepath.Join(home, "tasks")) + strings.Join(toml, "\n")
-	if err := os.WriteFile(filepath.Join(dir, "config.toml"), []byte(config), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	w.Wispd, w.home = testkit.DaemonIn(t, home), home
-	t.Setenv("WISP_STATE_DIR", "")
-	t.Setenv("TMUX_PANE", "") // no tmux lookups for the actor
-	return w
-}
 
 // usageErr checks that err is a usage text, printed as it is: code usage,
 // Plain, and the text want.
@@ -103,7 +65,7 @@ func stdoutOf(t *testing.T, f func()) string {
 }
 
 func TestReadCommandsRejectArgumentsWithAUsageError(t *testing.T) {
-	isolatedState(t)
+	testkit.IsolatedState(t)
 	usageErr(t, RunList([]string{"x"}), "usage: wisp list [--all] [--json]")
 	usageErr(t, RunInfo([]string{"a", "b"}), "usage: wisp info [<task>[/<repo>]]")
 	usageErr(t, RunExplain(nil), "usage: wisp explain <task | %N | pane id>")
@@ -111,12 +73,12 @@ func TestReadCommandsRejectArgumentsWithAUsageError(t *testing.T) {
 }
 
 func TestInfoOfAnUnknownTaskIsNotFound(t *testing.T) {
-	isolatedState(t)
+	testkit.IsolatedState(t)
 	codeErr(t, RunInfo([]string{"nosuch"}), errs.NotFound, "no task called nosuch")
 }
 
 func TestSmallWritersRejectArgumentsWithAUsageError(t *testing.T) {
-	isolatedState(t)
+	testkit.IsolatedState(t)
 	usageErr(t, RunAbout(nil), `usage: wisp about [<task>] "<outcome>" | wisp about [<task>] --clear`)
 	usageErr(t, RunDone(nil), `usage: wisp done [<task>] "<reason>" | wisp done [<task>] --clear`)
 	usageErr(t, RunTitle(nil), `usage: wisp title "<name>"`)
@@ -128,19 +90,19 @@ func TestSmallWritersRejectArgumentsWithAUsageError(t *testing.T) {
 }
 
 func TestTitleAsTheUserOutsideAPaneIsNotFound(t *testing.T) {
-	isolatedState(t)
+	testkit.IsolatedState(t)
 	t.Setenv("AI_AGENT", "")
 	codeErr(t, RunTitle([]string{"x"}), errs.NotFound, "wisp title names the conversation of an agent in a wisp task's pane; this isn't one")
 }
 
 func TestAgentTitleOutsideAPaneIsNotFound(t *testing.T) {
-	isolatedState(t)
+	testkit.IsolatedState(t)
 	actAsAgent(t)
 	codeErr(t, RunTitle([]string{"x"}), errs.NotFound, "wisp title names the conversation of an agent in a wisp task's pane; this isn't one")
 }
 
 func TestInstallHooksSaysNothingMoreWhenItFails(t *testing.T) {
-	home := isolatedState(t)
+	home := testkit.IsolatedState(t).Home
 	t.Setenv("AI_AGENT", "")
 	tmp := filepath.Join(home, ".claude", "settings.json.wisp-tmp")
 	if err := os.MkdirAll(tmp, 0o755); err != nil {
@@ -172,20 +134,20 @@ func TestInstallHooksSaysNothingMoreWhenItFails(t *testing.T) {
 }
 
 func TestDoneOutsideATaskIsNotFound(t *testing.T) {
-	isolatedState(t)
+	testkit.IsolatedState(t)
 	t.Setenv("AI_AGENT", "")
 	t.Chdir(t.TempDir())
 	codeErr(t, RunDone([]string{"x"}), errs.NotFound, "you're not in a task; name one")
 }
 
 func TestAddRejectsArgumentsWithAUsageError(t *testing.T) {
-	isolatedState(t)
+	testkit.IsolatedState(t)
 	t.Chdir(t.TempDir())
 	usageErr(t, RunAdd(nil), `usage: wisp add <task> [base-ref] [--repos a,b] [--about "<outcome>"] [--brief <file>] [--no-attach]`)
 }
 
 func TestAddOutsideARepoWithoutReposIsUsage(t *testing.T) {
-	isolatedState(t)
+	testkit.IsolatedState(t)
 	dir := t.TempDir()
 	// git must never look above dir, so a repo around the temp folder can't be found.
 	t.Setenv("GIT_CEILING_DIRECTORIES", filepath.Dir(dir))
@@ -194,14 +156,14 @@ func TestAddOutsideARepoWithoutReposIsUsage(t *testing.T) {
 }
 
 func TestResumeRejectsArgumentsWithAUsageError(t *testing.T) {
-	isolatedState(t)
+	testkit.IsolatedState(t)
 	const want = "usage: wisp resume <task> [--no-attach]\n       wisp resume --all [--no-attach]"
 	usageErr(t, RunResume(nil), want)
 	usageErr(t, RunResume([]string{"a", "--all"}), want)
 }
 
 func TestRenameRejectsArgumentsWithAUsageError(t *testing.T) {
-	isolatedState(t)
+	testkit.IsolatedState(t)
 	const want = "usage: wisp rename <old> <new> [--branch]"
 	usageErr(t, RunRename([]string{"x"}), want)
 	usageErr(t, RunRename([]string{"a", "b", "c"}), want)
@@ -209,7 +171,7 @@ func TestRenameRejectsArgumentsWithAUsageError(t *testing.T) {
 }
 
 func TestSetupRejectsArgumentsWithAUsageError(t *testing.T) {
-	isolatedState(t)
+	testkit.IsolatedState(t)
 	const want = "usage: wisp setup [<task>[/<repo>]]"
 	usageErr(t, RunSetup([]string{"--bogus"}), want)
 	usageErr(t, RunSetup([]string{"--run", "x", "y"}), want) // the setup window's process is wisp _setup now
@@ -219,14 +181,14 @@ func TestSetupRejectsArgumentsWithAUsageError(t *testing.T) {
 }
 
 func TestRemoveRejectsArgumentsWithAUsageError(t *testing.T) {
-	isolatedState(t)
+	testkit.IsolatedState(t)
 	const want = "usage: wisp remove <task>[/<repo>] [--force | --allow-unpushed] [--delete-branch]"
 	usageErr(t, RunRemove(nil), want)
 	usageErr(t, RunRemove([]string{"a", "b", "--force"}), want)
 }
 
 func TestMigrateRejectsArgumentsWithAUsageError(t *testing.T) {
-	isolatedState(t)
+	testkit.IsolatedState(t)
 	const want = "usage: wisp migrate [--yes] [--name <old>=<new>]…"
 	usageErr(t, RunMigrate([]string{"--bogus"}), want)
 	usageErr(t, RunMigrate([]string{"--yes", "--name"}), want)

@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"wisp/lib/common/errs"
+	"wisp/lib/testkit"
 	"wisp/lib/wire"
 )
 
@@ -243,8 +244,8 @@ func writeConfig(t *testing.T, home, text string) string {
 // decoder's own error, which main prints after "wisp: ", and nothing on
 // stdout. The file breaks after wispd answers: wispd won't start on it.
 func TestListSaysABrokenConfigAsBefore(t *testing.T) {
-	w := isolatedWispd(t)
-	writeConfig(t, w.home, "tasks_dir = [\n")
+	home := testkit.IsolatedState(t).Home
+	writeConfig(t, home, "tasks_dir = [\n")
 	var runErr error
 	var out string
 	errOut := stderrOf(t, func() { out = stdoutOf(t, func() { runErr = RunList(nil) }) })
@@ -260,8 +261,8 @@ func TestListSaysABrokenConfigAsBefore(t *testing.T) {
 
 // A renamed key in config.toml is said once, on stderr, before the list.
 func TestListWarnsAboutARenamedKeyOnce(t *testing.T) {
-	w := isolatedWispd(t, "[hooks]\nafter-workspace-rename = [\"x\"]\n")
-	path := filepath.Join(w.home, ".config", "wisp", "config.toml")
+	home := testkit.IsolatedState(t, "[hooks]\nafter-workspace-rename = [\"x\"]\n").Home
+	path := filepath.Join(home, ".config", "wisp", "config.toml")
 	var runErr error
 	out := outputOf(t, func() { runErr = RunList(nil) })
 	if runErr != nil {

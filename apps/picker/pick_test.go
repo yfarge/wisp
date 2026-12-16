@@ -1050,7 +1050,7 @@ func TestThePickerWritesNothingOnStderrWhenWispdsTmuxFails(t *testing.T) {
 // tmux itself are gone, so a picker that went on couldn't reach the
 // developer's tmux server.
 func TestPickOutsideTmuxIsUsage(t *testing.T) {
-	isolatedState(t)
+	testkit.IsolatedState(t)
 	t.Setenv("AI_AGENT", "")
 	t.Setenv("TMUX", "")
 	t.Setenv("WISP_TMUX_SOCKET", "")

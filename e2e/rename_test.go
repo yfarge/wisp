@@ -16,15 +16,15 @@ import (
 )
 
 func TestRenameCollisionsListEveryOne(t *testing.T) {
-	w := isolatedWispd(t)
+	w := testkit.IsolatedState(t)
 	t.Setenv("AI_AGENT", "")
 	recordTask(t, w, "A")
 	recordTask(t, w, "B")
-	if err := os.MkdirAll(filepath.Join(w.home, "tasks", "B"), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Join(w.Home, "tasks", "B"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	failsSaying(t, w.home, "can't rename A to B:\n  backend/B already exists\n  a session called B already exists\n  "+
-		filepath.Join(w.home, "tasks", "B")+" already exists", "rename", "A", "B")
+	failsSaying(t, w.Home, "can't rename A to B:\n  backend/B already exists\n  a session called B already exists\n  "+
+		filepath.Join(w.Home, "tasks", "B")+" already exists", "rename", "A", "B")
 	// The refused rename changed nothing.
 	st, err := sqlite.Open(w.DB)
 	if err != nil {
@@ -40,17 +40,17 @@ func TestRenameCollisionsListEveryOne(t *testing.T) {
 }
 
 func TestRenameToTheSameNameIsAConflict(t *testing.T) {
-	w := isolatedWispd(t)
+	w := testkit.IsolatedState(t)
 	t.Setenv("AI_AGENT", "")
 	recordTask(t, w, "A")
-	failsSaying(t, w.home, "A is already called A", "rename", "A", "A")
+	failsSaying(t, w.Home, "A is already called A", "rename", "A", "A")
 }
 
 func TestRenameOfAWorktreeIsUsage(t *testing.T) {
-	w := isolatedWispd(t)
+	w := testkit.IsolatedState(t)
 	t.Setenv("AI_AGENT", "")
 	recordTask(t, w, "A")
-	failsSaying(t, w.home, "a task is renamed whole; wisp rename A <new> renames it", "rename", "A/backend", "C")
+	failsSaying(t, w.Home, "a task is renamed whole; wisp rename A <new> renames it", "rename", "A/backend", "C")
 }
 
 // wisp rename moves the snapshot's pane folders and each agent's resume

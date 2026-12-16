@@ -9,6 +9,7 @@ import (
 
 	"wisp/lib/common/actor"
 	"wisp/lib/common/errs"
+	"wisp/lib/testkit"
 	"wisp/lib/wire"
 )
 
@@ -136,7 +137,7 @@ func TestShowListsEachActivity(t *testing.T) {
 }
 
 func TestWorkflowUsage(t *testing.T) {
-	isolatedState(t)
+	testkit.IsolatedState(t)
 	for _, args := range [][]string{nil, {"bogus"}, {"list", "x"}, {"show"}, {"resume", "a", "b"}, {"cancel"}, {"show", "--all", "x"}} {
 		usageErr(t, RunWorkflow(args), workflowUsage)
 	}
