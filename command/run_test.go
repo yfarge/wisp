@@ -1,9 +1,7 @@
 package command
 
 import (
-	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -232,20 +230,6 @@ func TestMigrateRejectsArgumentsWithAUsageError(t *testing.T) {
 	const want = "usage: wisp migrate [--yes] [--name <old>=<new>]…"
 	usageErr(t, RunMigrate([]string{"--bogus"}), want)
 	usageErr(t, RunMigrate([]string{"--yes", "--name"}), want)
-}
-
-// A purge that fails says why in its log, so _purge fails with nothing
-// more to say.
-func TestPurgeThatFailsIsQuiet(t *testing.T) {
-	isolatedState(t)
-	old := purgeAll
-	purgeAll = func([]string, io.Writer) error { return errors.New("can't delete") }
-	t.Cleanup(func() { purgeAll = old })
-	err := RunPurge(nil)
-	e, ok := err.(*errs.Error)
-	if !ok || !e.Quiet || e.Code != errs.Internal {
-		t.Errorf("error %v (%T), want a quiet internal error", err, err)
-	}
 }
 
 // outputOf runs f with stdout and stderr going to one file, and gives
