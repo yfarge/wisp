@@ -11,8 +11,47 @@ import (
 	"wisp/lib/domain-session/pane"
 	"wisp/lib/domain-session/snapshot"
 	"wisp/lib/domain-task/task"
+	"wisp/lib/gateway/sqlite"
 	"wisp/lib/testkit"
 )
+
+func TestRenameCollisionsListEveryOne(t *testing.T) {
+	w := isolatedWispd(t)
+	t.Setenv("AI_AGENT", "")
+	recordTask(t, w, "A")
+	recordTask(t, w, "B")
+	if err := os.MkdirAll(filepath.Join(w.home, "tasks", "B"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	failsSaying(t, w.home, "can't rename A to B:\n  backend/B already exists\n  a session called B already exists\n  "+
+		filepath.Join(w.home, "tasks", "B")+" already exists", "rename", "A", "B")
+	// The refused rename changed nothing.
+	st, err := sqlite.Open(w.DB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	if _, err := task.FindTask(st, "A"); err != nil {
+		t.Errorf("task A is gone after a refused rename: %v", err)
+	}
+	if _, err := task.FindTask(st, "B"); err != nil {
+		t.Errorf("task B is gone after a refused rename: %v", err)
+	}
+}
+
+func TestRenameToTheSameNameIsAConflict(t *testing.T) {
+	w := isolatedWispd(t)
+	t.Setenv("AI_AGENT", "")
+	recordTask(t, w, "A")
+	failsSaying(t, w.home, "A is already called A", "rename", "A", "A")
+}
+
+func TestRenameOfAWorktreeIsUsage(t *testing.T) {
+	w := isolatedWispd(t)
+	t.Setenv("AI_AGENT", "")
+	recordTask(t, w, "A")
+	failsSaying(t, w.home, "a task is renamed whole; wisp rename A <new> renames it", "rename", "A/backend", "C")
+}
 
 // wisp rename moves the snapshot's pane folders and each agent's resume
 // folder with the task's folder.

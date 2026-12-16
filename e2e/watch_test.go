@@ -3,12 +3,18 @@ package e2e
 import (
 	"context"
 	"net/http"
+	"path/filepath"
 	"slices"
 	"testing"
 	"time"
 
 	"wisp/lib/client"
 	"wisp/lib/client/clienttest"
+	"wisp/lib/common/actor"
+	"wisp/lib/domain-orchestration/addtest"
+	"wisp/lib/domain-task/task"
+	"wisp/lib/gateway/sqlite"
+	"wisp/lib/testkit"
 	"wisp/lib/wire"
 )
 
@@ -88,6 +94,39 @@ func taskIn(t *testing.T, snap *wire.WatchState, name string) wire.Task {
 	}
 	t.Fatalf("the snapshot has no task %s", name)
 	return wire.Task{}
+}
+
+// wisp about writes the outcome and wakes wispd, which pokes the watch:
+// the next frame is a change of that task alone, with no timer to bring
+// it (Decision 24).
+func TestAnOutcomeChangeReachesThePickerWithoutATimer(t *testing.T) {
+	home := t.TempDir()
+	w := testkit.DaemonIn(t, home)
+	st, err := sqlite.OpenCurrent(w.DB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, repo := range map[string]string{"a": "backend", "b": "frontend"} {
+		dir := filepath.Join(home, ".wisp", "tasks", name) // under tasks_dir: not the old layout
+		wt := &task.Worktree{Name: name, Repo: "github.com/acme/" + repo, RepoName: repo, Path: filepath.Join(dir, repo)}
+		if err := addtest.Record(st, wt, dir, actor.Actor{Kind: actor.User}, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	st.Close()
+	fs := clienttest.WatchFrames(t, w.Socket, wire.ThisBuild())
+	if snap := firstSnapshot(t, fs).Snapshot; len(snap.Tasks) != 2 {
+		t.Fatalf("the snapshot has %d tasks, want a and b", len(snap.Tasks))
+	}
+
+	if out, err := testkit.Command(t, testkit.Wisp(t), "about", "a", "ship the importer").CombinedOutput(); err != nil {
+		t.Fatalf("wisp about: %v\n%s", err, out)
+	}
+	f, ok := nextWatchFrame(t, fs)
+	if !ok || f.Change == nil || len(f.Change.Tasks) != 1 || f.Change.Tasks[0].Name != "a" || f.Change.Tasks[0].Outcome != "ship the importer" ||
+		len(f.Change.Gone) != 0 || len(f.Change.Order) != 2 {
+		t.Errorf("after wisp about, the next frame is %+v, want a change of a alone, with its outcome", f)
+	}
 }
 
 // A hook's status reaches the watch: a UserPromptSubmit in the task's

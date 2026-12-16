@@ -17,6 +17,14 @@ import (
 // pauseResume is the failpoint that pauses a resume run at step.
 func pauseResume(step string) string { return "WISP_FAIL_ACTIVITY=resume/" + step + "=pause" }
 
+func TestResumeOfAGoneWorktreeIsNotFound(t *testing.T) {
+	w := isolatedWispd(t)
+	t.Setenv("AI_AGENT", "")
+	// Recorded, but its folder was never made: as if it were deleted.
+	recordTask(t, w, "A")
+	failsSaying(t, w.home, "the worktree of backend/A no longer exists", "resume", "A", "--no-attach")
+}
+
 // lost adds each task, with backend, and stops its session, as a tmux
 // server that died would: each has a snapshot from server 100, the last
 // to die, the first named the most recently active.

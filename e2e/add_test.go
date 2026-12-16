@@ -426,6 +426,40 @@ func TestAFailedWorktreeLeavesNoRecord(t *testing.T) {
 	}
 }
 
+// An add of a new task whose folder is there, and isn't a task's, is a
+// conflict, and records and makes nothing.
+func TestAddingToAFolderThatIsntATaskIsAConflict(t *testing.T) {
+	w := isolatedWispd(t)
+	t.Setenv("AI_AGENT", "")
+	folder := filepath.Join(w.home, "tasks", "Z")
+	if err := os.MkdirAll(folder, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	failsSaying(t, t.TempDir(), folder+" exists and isn't a task's folder", "add", "Z", "--repos", "backend", "--no-attach")
+
+	st, err := sqlite.Open(w.DB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	for _, table := range []string{"task", "worktree"} {
+		var n int
+		if err := st.DB.QueryRow(`SELECT count(*) FROM ` + table + ` WHERE name = 'Z'`).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		if n != 0 {
+			t.Errorf("%d %s rows for Z, want none", n, table)
+		}
+	}
+	entries, err := os.ReadDir(folder)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 0 {
+		t.Errorf("the refused add left %d entries in %s, want none", len(entries), folder)
+	}
+}
+
 // pauseAdd is the failpoint that pauses wisp add's run after this step.
 func pauseAdd(step string) string { return "WISP_FAIL_ACTIVITY=add/" + step + "=pause" }
 

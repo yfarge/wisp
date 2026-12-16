@@ -8,8 +8,6 @@ import (
 	"testing"
 
 	"wisp/lib/common/errs"
-	"wisp/lib/domain-orchestration/addtest"
-	"wisp/lib/gateway/sqlite"
 	"wisp/lib/wire"
 )
 
@@ -138,16 +136,9 @@ func stderrOf(t *testing.T, f func()) string {
 // before the error (Decision 14). Resolving the task doesn't read port_block, so
 // the task is found first.
 func TestInfoFailsWhenTheDatabaseFails(t *testing.T) {
-	isolatedState(t)
-	st, err := sqlite.OpenCurrent(sqlite.DefaultPath()) // isolatedState's wispd made it
-	if err != nil {
-		t.Fatal(err)
-	}
-	addtest.Worktree(t, st, "backend", "a")
-	if _, err := st.DB.Exec("DROP TABLE port_block"); err != nil {
-		t.Fatal(err)
-	}
-	st.Close()
+	s := addedA(t)
+	s.SQL("DROP TABLE port_block")
+	s.inThisProcess()
 
 	var runErr error
 	var out string

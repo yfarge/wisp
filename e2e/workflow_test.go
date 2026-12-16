@@ -2,13 +2,20 @@ package e2e
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"wisp/lib/client"
+	"wisp/lib/common/actor"
+	"wisp/lib/common/qid"
+	"wisp/lib/domain-platform-workflow/activity"
+	"wisp/lib/domain-platform-workflow/run"
+	"wisp/lib/gateway/sqlite"
 	"wisp/lib/testkit"
 	"wisp/lib/wire"
 )
@@ -421,5 +428,146 @@ func TestWorkflowShowReconnectsAcrossARestart(t *testing.T) {
 	}
 	if out, code := w.wait(); code != 0 {
 		t.Errorf("the run exited %d:\n%s", code, out)
+	}
+}
+
+// stepsRun stores a test/steps run of the user's on task K, in an
+// isolated state whose wispd (a test build's) runs test/steps: its pivot
+// step3, its first done steps done and the rest pending, in state. It
+// gives the run.
+func stepsRun(t *testing.T, state run.State, done int) run.Run {
+	t.Helper()
+	w := isolatedWispd(t)
+	now := time.Now()
+	id := qid.NewOf[qid.Run](now)
+	r := run.Run{ID: id, DisplayID: id.DisplayID(), Workflow: "test/steps", Version: 1, TaskID: "test:K", Task: "K",
+		Caller: actor.Actor{Kind: actor.User}, Env: []string{}, State: state, Pivot: 3, StartedAt: now, UpdatedAt: now}
+	if state == run.Parked {
+		r.Reason, r.ParkedSeq = "stopped by Ctrl-C", done+1
+	}
+	if state == run.Completed {
+		r.EndedAt = now
+	}
+	dir := t.TempDir()
+	for i, name := range []string{"step1", "step2", "step3", "step4"} {
+		args, err := json.Marshal(map[string]string{"file": filepath.Join(dir, name)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		a := activity.Row{Seq: i + 1, Name: name, Kind: activity.Checked, Args: args, State: activity.Pending}
+		if i < done {
+			a.State, a.Attempts, a.StartedAt, a.FinishedAt = activity.Done, 1, now, now
+		}
+		r.Activities = append(r.Activities, a)
+	}
+	st, err := sqlite.OpenCurrent(w.DB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	if err := run.Insert(st.DB, r); err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
+// stateOf reads the run's state through wispd.
+func stateOf(t *testing.T, id run.ID) string {
+	t.Helper()
+	p, err := client.DefaultPaths()
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := client.New(p.Socket).Run(context.Background(), client.ReadBudget, string(id.Qid()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r.State
+}
+
+// workflowIn runs wisp workflow with args, in the test's own folder, and
+// gives its stdout, failing the test unless it succeeded.
+func workflowIn(t *testing.T, args ...string) string {
+	t.Helper()
+	stdout, stderr, code := wispIn(t, t.TempDir(), append([]string{"workflow"}, args...)...)
+	if code != 0 {
+		t.Fatalf("wisp workflow %v: exit %d, stderr %q", args, code, stderr)
+	}
+	return stdout
+}
+
+func TestResumeAndCancelOfAnEndedRunAreConflicts(t *testing.T) {
+	r := stepsRun(t, run.Completed, 4)
+	want := "run " + r.DisplayID + " has ended (completed)"
+	for _, args := range [][]string{
+		{"resume", r.DisplayID}, {"cancel", r.DisplayID}, {"cancel", "--abandon", string(r.ID)},
+	} {
+		failsSaying(t, t.TempDir(), want, append([]string{"workflow"}, args...)...)
+	}
+}
+
+// Cancel past the pivot can't undo the run: wispd says how to finish it,
+// or to leave it as it is. --abandon then ends it, undoing nothing.
+func TestCancelPastThePivotSaysHowToFinish(t *testing.T) {
+	r := stepsRun(t, run.Parked, 3)
+	id := r.DisplayID
+	failsSaying(t, t.TempDir(), "run "+id+" is past the point of no return: "+
+		"wisp workflow resume "+id+" finishes it, or wisp workflow cancel --abandon "+id+" leaves it as it is", "workflow", "cancel", id)
+	if got := stateOf(t, r.ID); got != "parked" {
+		t.Fatalf("the run is %s, want it parked still", got)
+	}
+
+	out := workflowIn(t, "cancel", "--abandon", id)
+	if got := stateOf(t, r.ID); got != "failed" {
+		t.Errorf("abandoned, the run is %s, want failed", got)
+	}
+	for _, line := range []string{"state     failed\n", "error     abandoned\n", "3. step3  done\n", "4. step4  pending"} {
+		if !strings.Contains(out, line) {
+			t.Errorf("cancel --abandon printed no %q:\n%s", line, out)
+		}
+	}
+}
+
+// A run parked before its pivot is undone by cancel, in wispd, which
+// then shows it.
+func TestCancelUndoesAParkedRunBeforeItsPivot(t *testing.T) {
+	r := stepsRun(t, run.Parked, 1)
+	out := workflowIn(t, "cancel", r.DisplayID)
+	if got := stateOf(t, r.ID); got != "cancelled" {
+		t.Errorf("the run is %s, want cancelled", got)
+	}
+	if !strings.Contains(out, "state     cancelled\n") {
+		t.Errorf("cancel printed:\n%s", out)
+	}
+	failsSaying(t, t.TempDir(), "run "+r.DisplayID+" has ended (cancelled)", "workflow", "cancel", "--abandon", r.DisplayID)
+}
+
+// Before its pivot, a run parked going forward can't be abandoned: cancel
+// undoes it. Once its undo parks, as when a probe can't tell what an
+// activity left, --abandon ends it, undoing and deleting nothing.
+func TestAbandonEndsARunParkedInItsUndo(t *testing.T) {
+	r := stepsRun(t, run.Parked, 1)
+	id := r.DisplayID
+	failsSaying(t, t.TempDir(), "run "+id+" hasn't passed its point of no return "+
+		"and isn't parked in its undo: wisp workflow cancel "+id+" undoes it", "workflow", "cancel", "--abandon", id)
+
+	p, err := client.DefaultPaths()
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, err := sqlite.OpenCurrent(p.DB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	if _, err := st.DB.Exec("UPDATE workflow_run SET undo = 1, reason = 'couldn''t tell whether step1 happened' WHERE id = ?", string(r.ID)); err != nil {
+		t.Fatal(err)
+	}
+	out := workflowIn(t, "cancel", "--abandon", id)
+	if got := stateOf(t, r.ID); got != "failed" {
+		t.Errorf("abandoned, the run is %s, want failed", got)
+	}
+	if !strings.Contains(out, "error     abandoned\n") {
+		t.Errorf("cancel --abandon printed:\n%s", out)
 	}
 }

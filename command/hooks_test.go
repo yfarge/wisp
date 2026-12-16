@@ -15,7 +15,6 @@ import (
 	"testing"
 
 	"wisp/lib/common/errs"
-	"wisp/lib/gateway/sqlite"
 	"wisp/lib/testkit"
 	"wisp/lib/wire"
 	"wisp/skill"
@@ -274,10 +273,10 @@ func TestInstallHooksFailsWhenWispdWontAnswer(t *testing.T) {
 // so a warning, or a "linked" line, means linking ran first.
 func TestInstallHooksInstallsWispdBeforeLinkingTaskSkills(t *testing.T) {
 	f := installHooksFixture(t, false)
-	if err := os.MkdirAll(filepath.Dir(sqlite.DefaultPath()), 0o700); err != nil {
+	if err := os.MkdirAll(filepath.Dir(f.paths.DB), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(sqlite.DefaultPath(), nil, 0o600); err != nil {
+	if err := os.WriteFile(f.paths.DB, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	var err error

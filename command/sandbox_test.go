@@ -27,3 +27,27 @@ func (s *sandbox) WithoutDaemon() *sandbox {
 	s.Sandbox.WithoutDaemon()
 	return s
 }
+
+// inThisProcess points this process at the sandbox: a command the test
+// runs here (RunList, RunInfo) reaches the sandbox's wispd and reads its
+// HOME, with no tmux lookups for the actor.
+func (s *sandbox) inThisProcess() {
+	s.T.Helper()
+	s.T.Setenv("HOME", s.Home)
+	s.T.Setenv("XDG_STATE_HOME", s.Path("state"))
+	s.T.Setenv("CLAUDE_CONFIG_DIR", "")
+	s.T.Setenv("WISP_STATE_DIR", "")
+	s.T.Setenv("TMUX_PANE", "")
+}
+
+// addedA is a sandbox with task a, added from backend, its session
+// running.
+func addedA(t *testing.T) *sandbox {
+	t.Helper()
+	s := newSandbox(t, "")
+	s.Repo("backend")
+	if out, err := s.Wisp(s.Path("src/backend"), "add", "a", "--no-attach"); err != nil {
+		t.Fatalf("wisp add: %v\n%s", err, out)
+	}
+	return s
+}

@@ -10,8 +10,6 @@ import (
 	"testing"
 
 	"wisp/lib/common/errs"
-	"wisp/lib/domain-orchestration/addtest"
-	"wisp/lib/gateway/sqlite"
 	"wisp/lib/wire"
 	"wisp/log"
 )
@@ -168,15 +166,10 @@ func TestListJSONKeepsOnlyTheStoredOutcome(t *testing.T) {
 // A failing database fails the whole read: an internal error, and nothing
 // printed (Decision 14).
 func TestListFailsWhenTheDatabaseFails(t *testing.T) {
-	isolatedState(t)
-	st, err := sqlite.OpenCurrent(sqlite.DefaultPath()) // isolatedState's wispd made it
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := st.DB.Exec("DROP TABLE port_block"); err != nil {
-		t.Fatal(err)
-	}
-	st.Close()
+	s := newSandbox(t, "")
+	s.StartWispd() // which makes the store
+	s.SQL("DROP TABLE port_block")
+	s.inThisProcess()
 
 	var runErr error
 	out := stdoutOf(t, func() { runErr = RunList(nil) })
@@ -194,19 +187,11 @@ func TestListFailsWhenTheDatabaseFails(t *testing.T) {
 // without. The picker's half is the picker's
 // TestThePickerWritesNothingOnStderrWhenWispdsTmuxFails.
 func TestListAndInfoSayNothingOfAFailedTmuxWhichWispdLogsOnce(t *testing.T) {
-	// wispd's tmux fails.
-	bin := t.TempDir()
-	if err := os.WriteFile(filepath.Join(bin, "tmux"), []byte("#!/bin/sh\necho 'tmux broke' >&2\nexit 1\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
-	w := isolatedWispd(t)
-	st, err := sqlite.OpenCurrent(w.DB)
-	if err != nil {
-		t.Fatal(err)
-	}
-	addtest.Worktree(t, st, "backend", "a")
-	st.Close()
+	s := addedA(t)
+	// wispd's tmux fails: the sandbox's bin/ is first on its PATH.
+	s.Write("bin/tmux", "#!/bin/sh\necho 'tmux broke' >&2\nexit 1\n")
+	s.RestartWispd()
+	s.inThisProcess()
 	t.Cleanup(func() { log.Init(false) })
 
 	for _, verbose := range []bool{true, false} {
@@ -227,8 +212,8 @@ func TestListAndInfoSayNothingOfAFailedTmuxWhichWispdLogsOnce(t *testing.T) {
 			}
 		}
 	}
-	if n := strings.Count(w.Log(), "tmux failed; tasks read as not running"); n != 1 {
-		t.Errorf("wispd logged tmux's failure %d times, want once:\n%s", n, w.Log())
+	if n := strings.Count(s.Wispd.Log(), "tmux failed; tasks read as not running"); n != 1 {
+		t.Errorf("wispd logged tmux's failure %d times, want once:\n%s", n, s.Wispd.Log())
 	}
 }
 
