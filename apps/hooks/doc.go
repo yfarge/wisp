@@ -25,4 +25,8 @@
 // for one when none does.
 //
 // It imports no domain: wispd decides, and the hooks run what it answers.
+// Beside wire, client and common, it uses four gateways for its own work:
+// tmux for the pane it runs in, process for the agent's own process,
+// claude for Claude Code's input and settings, and scripts for the repo
+// hooks the router runs. Its tests may import testkit too.
 package hooks

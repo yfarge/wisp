@@ -437,7 +437,7 @@ func TestWorkflowShowReconnectsAcrossARestart(t *testing.T) {
 // gives the run.
 func stepsRun(t *testing.T, state run.State, done int) run.Run {
 	t.Helper()
-	w := isolatedWispd(t)
+	w := testkit.IsolatedState(t)
 	now := time.Now()
 	id := qid.NewOf[qid.Run](now)
 	r := run.Run{ID: id, DisplayID: id.DisplayID(), Workflow: "test/steps", Version: 1, TaskID: "test:K", Task: "K",

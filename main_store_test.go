@@ -93,10 +93,10 @@ func TestOnlyWispdOpensTheStore(t *testing.T) {
 		}
 	}
 	// With no opener left outside wispd, the walk shows it read wisp's
-	// source by the packages it parsed: main and command, where the
+	// source by the packages it parsed: main and apps/cli, where the
 	// commands are. TestStoreOpenersAreFoundAcrossPackages shows the
 	// detector finds an opener (7b-5 F15).
-	for _, dir := range []string{".", "command"} {
+	for _, dir := range []string{".", "apps/cli"} {
 		if len(byDir[dir]) == 0 {
 			t.Errorf("the walk parsed nothing in %s: the test no longer reads wisp's source", dir)
 		}

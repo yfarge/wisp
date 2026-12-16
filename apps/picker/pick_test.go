@@ -982,9 +982,10 @@ func TestJumpElsewhereSwitchesToThePane(t *testing.T) {
 	}
 }
 
-// A worktree deleted by hand after wisp made it shows as gone in wisp
-// list, wisp info and the picker, which doesn't offer to start it.
-func TestAWorktreeDeletedByHandShowsAsGone(t *testing.T) {
+// A worktree deleted by hand after wisp made it shows as gone in the
+// picker, which doesn't offer to start it. wisp list and wisp info's half
+// is e2e's TestAWorktreeDeletedByHandShowsAsGone.
+func TestThePickerShowsAWorktreeDeletedByHandAsGone(t *testing.T) {
 	s := newSandbox(t, "")
 	t.Setenv("WISP_TMUX_SOCKET", s.Sock)
 	s.Repo("backend")
@@ -996,16 +997,6 @@ func TestAWorktreeDeletedByHandShowsAsGone(t *testing.T) {
 	}
 	if err := os.RemoveAll(s.Path("worktrees/gone/backend")); err != nil {
 		t.Fatal(err)
-	}
-
-	if out, _ := s.Wisp(s.Home, "list", "--all"); !strings.Contains(out, "worktree gone") {
-		t.Errorf("wisp list --all doesn't say the worktree is gone:\n%s", out)
-	}
-	if out, _ := s.Wisp(s.Home, "info", "gone"); !strings.Contains(out, "worktree missing") {
-		t.Errorf("wisp info doesn't say the worktree is missing:\n%s", out)
-	}
-	if out, _ := s.Wisp(s.Home, "list", "--all", "--json"); !strings.Contains(out, `"missing": true`) {
-		t.Errorf("wisp list --all --json doesn't say the worktree is missing:\n%s", out)
 	}
 
 	p := client.PathsIn(s.Path("state/wisp"))
@@ -1059,7 +1050,7 @@ func TestThePickerWritesNothingOnStderrWhenWispdsTmuxFails(t *testing.T) {
 // tmux itself are gone, so a picker that went on couldn't reach the
 // developer's tmux server.
 func TestPickOutsideTmuxIsUsage(t *testing.T) {
-	isolatedState(t)
+	testkit.IsolatedState(t)
 	t.Setenv("AI_AGENT", "")
 	t.Setenv("TMUX", "")
 	t.Setenv("WISP_TMUX_SOCKET", "")

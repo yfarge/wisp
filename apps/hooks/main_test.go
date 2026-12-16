@@ -1,7 +1,6 @@
 package hooks
 
 import (
-	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -16,30 +15,6 @@ import (
 // worktrees.
 
 func TestMain(m *testing.M) { os.Exit(testkit.Main(m)) }
-
-// isolatedState gives a test that runs a command in this process a HOME
-// and a state folder of its own, with a wispd there (testkit.DaemonIn)
-// that made the store. HOME holds .config/wisp/config.toml, whose
-// tasks_dir is $HOME/tasks. Claude Code's config is under that HOME too,
-// never CLAUDE_CONFIG_DIR. It clears WISP_STATE_DIR and TMUX_PANE. It
-// returns HOME. It is the CLI's tests' isolatedState.
-func isolatedState(t *testing.T) string {
-	t.Helper()
-	home := t.TempDir()
-	t.Setenv("CLAUDE_CONFIG_DIR", "")
-	dir := filepath.Join(home, ".config", "wisp")
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	config := fmt.Sprintf("tasks_dir = %q\n", filepath.Join(home, "tasks"))
-	if err := os.WriteFile(filepath.Join(dir, "config.toml"), []byte(config), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	testkit.DaemonIn(t, home)
-	t.Setenv("WISP_STATE_DIR", "")
-	t.Setenv("TMUX_PANE", "") // no tmux lookups for the actor
-	return home
-}
 
 // usageErr checks that err is a usage text, printed as it is: code usage,
 // Plain, and the text want.

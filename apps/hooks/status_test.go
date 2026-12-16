@@ -14,6 +14,7 @@ import (
 	"wisp/lib/common/actor"
 	"wisp/lib/common/errs"
 	"wisp/lib/common/qid"
+	"wisp/lib/testkit"
 	"wisp/lib/wire"
 )
 
@@ -37,7 +38,7 @@ func withStdin(t *testing.T, text string) {
 // A status problem must not get in the agent's way: wisp hook fails only
 // on its usage.
 func TestHookOnlyFailsOnItsUsage(t *testing.T) {
-	isolatedState(t)
+	testkit.IsolatedState(t)
 	usageErr(t, RunHook(nil), "usage: wisp hook claude <event>")
 
 	withStdin(t, "{}")
@@ -95,7 +96,7 @@ func TestAPlainPreToolUsePostsNothing(t *testing.T) {
 }
 
 func TestPaneStatusOutsideAPaneIsNotFound(t *testing.T) {
-	isolatedState(t)
+	testkit.IsolatedState(t)
 	codeErr(t, RunPane([]string{"status", "working"}), errs.NotFound, "not in a tmux pane (no $TMUX_PANE); pass --pane")
 	codeErr(t, RunPane([]string{"set-resume", "--", "claude"}), errs.NotFound, "not in a tmux pane (no $TMUX_PANE); run set-resume from the agent's pane")
 }

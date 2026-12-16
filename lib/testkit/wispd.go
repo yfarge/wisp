@@ -26,6 +26,7 @@ import (
 type Wispd struct {
 	client.Paths
 	Fake *launchdtest.Fake
+	Home string // the HOME it runs with, which the test has too
 	proc *DaemonProc
 }
 
@@ -57,7 +58,32 @@ func DaemonIn(t *testing.T, home string, env ...string) Wispd {
 	f.Answer("print", "", 113) // not loaded: nothing launchd runs
 	d := StartDaemon(t, append(WispdEnv(home, state), env...))
 	WaitHealthy(t, p.Socket)
-	return Wispd{Paths: p, Fake: f, proc: d}
+	return Wispd{Paths: p, Fake: f, Home: home, proc: d}
+}
+
+// IsolatedState gives a test that runs a command in this process a HOME
+// and a state folder of its own, with a wispd there (DaemonIn) that made
+// the store. HOME holds .config/wisp/config.toml, whose tasks_dir is
+// $HOME/tasks, followed by any toml given. Claude Code's config is under
+// that HOME too, never CLAUDE_CONFIG_DIR. It clears WISP_STATE_DIR, so
+// the state folder is XDG_STATE_HOME's, and TMUX_PANE, so deciding who
+// is calling asks no tmux. It returns the wispd, with HOME as its Home.
+func IsolatedState(t *testing.T, toml ...string) Wispd {
+	t.Helper()
+	home := t.TempDir()
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	dir := filepath.Join(home, ".config", "wisp")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	config := fmt.Sprintf("tasks_dir = %q\n", filepath.Join(home, "tasks")) + strings.Join(toml, "\n")
+	if err := os.WriteFile(filepath.Join(dir, "config.toml"), []byte(config), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	w := DaemonIn(t, home)
+	t.Setenv("WISP_STATE_DIR", "")
+	t.Setenv("TMUX_PANE", "")
+	return w
 }
 
 // daemonEnvProblems says what in env would let a test's wispd reach a
@@ -285,8 +311,8 @@ func Healthy(socket string) bool {
 // WaitHealthy fails the test unless a daemon answers health within 10 s.
 func WaitHealthy(t *testing.T, socket string) {
 	t.Helper()
-	// 10 s, not 2: a plain go test ./... runs e2e and command at once, and
-	// a test wispd on a loaded machine can take over 2 s to start.
+	// 10 s, not 2: a plain go test ./... runs e2e and the apps at once,
+	// and a test wispd on a loaded machine can take over 2 s to start.
 	deadline := time.Now().Add(10 * time.Second)
 	for !Healthy(socket) {
 		if time.Now().After(deadline) {

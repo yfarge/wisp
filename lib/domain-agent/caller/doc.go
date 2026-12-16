@@ -5,7 +5,8 @@
 // Local is Decide for this process, from its own evidence (its
 // environment, the process table and tmux) with no store: you or an
 // agent, never which agent. It is the local check of the commands refused
-// to agents before wispd is reached (Decision 8). It caches the decision
-// and its error by the environment's evidence, so ps and tmux are read
-// once per command; the app logs the error.
+// to agents before wispd is reached, since some of them (db restore,
+// daemon install, install-hooks) run while wispd is down. It caches the
+// decision and its error by the environment's evidence, so ps and tmux
+// are read once per command; the app logs the error.
 package caller

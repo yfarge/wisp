@@ -239,7 +239,7 @@ func TestOnlyMainExits(t *testing.T) {
 			return err
 		}
 		// The names this file gives os, syscall and the standard log, so
-		// wisp/log, also imported as log, isn't taken for it.
+		// a package of wisp's imported as log isn't taken for it.
 		names := map[string]string{}
 		for _, imp := range f.Imports {
 			p, _ := strconv.Unquote(imp.Path.Value)

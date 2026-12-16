@@ -2,6 +2,7 @@ package e2e
 
 import (
 	"encoding/json"
+	"os"
 	"strings"
 	"testing"
 )
@@ -50,5 +51,32 @@ func TestListShowsOneRowPerTaskWithItsRepos(t *testing.T) {
 		if r["repo"] != name || r["path"] != s.Path("worktrees/feat/"+name) || r["branch"] != "feat" || r["missing"] != false {
 			t.Errorf("repo %d: %v", i, r)
 		}
+	}
+}
+
+// A worktree deleted by hand after wisp made it shows as gone in wisp
+// list and wisp info. The picker's half is apps/picker's
+// TestThePickerShowsAWorktreeDeletedByHandAsGone.
+func TestAWorktreeDeletedByHandShowsAsGone(t *testing.T) {
+	s := newSandbox(t, "")
+	s.Repo("backend")
+	if out, err := s.Wisp(s.Path("src/backend"), "add", "gone", "--no-attach"); err != nil {
+		t.Fatalf("wisp add: %v\n%s", err, out)
+	}
+	if out, err := s.Wisp(s.Home, "archive", "gone"); err != nil {
+		t.Fatalf("wisp archive: %v\n%s", err, out)
+	}
+	if err := os.RemoveAll(s.Path("worktrees/gone/backend")); err != nil {
+		t.Fatal(err)
+	}
+
+	if out, _ := s.Wisp(s.Home, "list", "--all"); !strings.Contains(out, "worktree gone") {
+		t.Errorf("wisp list --all doesn't say the worktree is gone:\n%s", out)
+	}
+	if out, _ := s.Wisp(s.Home, "info", "gone"); !strings.Contains(out, "worktree missing") {
+		t.Errorf("wisp info doesn't say the worktree is missing:\n%s", out)
+	}
+	if out, _ := s.Wisp(s.Home, "list", "--all", "--json"); !strings.Contains(out, `"missing": true`) {
+		t.Errorf("wisp list --all --json doesn't say the worktree is missing:\n%s", out)
 	}
 }

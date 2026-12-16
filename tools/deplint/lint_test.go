@@ -196,9 +196,10 @@ func TestOnlyWispdImportsDomains(t *testing.T) {
 	}
 }
 
-// An app's local check (Decision 8) may import exactly two domain
-// packages, when its rules list their units: who is calling, and the
-// policy's check. Any other package of those domains is still wispd's.
+// An app's local check of a command refused to agents may import exactly
+// two domain packages, when its rules list their units: who is calling,
+// and the policy's check. Any other package of those domains is still
+// wispd's.
 func TestAppsImportOnlyTheTwoLocalCheckPackages(t *testing.T) {
 	root := allow(map[string][]string{
 		"apps/cli":               {"domain-agent", "domain-platform-policy"},

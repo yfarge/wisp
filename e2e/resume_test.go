@@ -12,17 +12,18 @@ import (
 	"wisp/lib/domain-session/snapshot"
 	"wisp/lib/domain-status/status"
 	"wisp/lib/domain-task/task"
+	"wisp/lib/testkit"
 )
 
 // pauseResume is the failpoint that pauses a resume run at step.
 func pauseResume(step string) string { return "WISP_FAIL_ACTIVITY=resume/" + step + "=pause" }
 
 func TestResumeOfAGoneWorktreeIsNotFound(t *testing.T) {
-	w := isolatedWispd(t)
+	w := testkit.IsolatedState(t)
 	t.Setenv("AI_AGENT", "")
 	// Recorded, but its folder was never made: as if it were deleted.
 	recordTask(t, w, "A")
-	failsSaying(t, w.home, "the worktree of backend/A no longer exists", "resume", "A", "--no-attach")
+	failsSaying(t, w.Home, "the worktree of backend/A no longer exists", "resume", "A", "--no-attach")
 }
 
 // lost adds each task, with backend, and stops its session, as a tmux

@@ -429,9 +429,9 @@ func TestAFailedWorktreeLeavesNoRecord(t *testing.T) {
 // An add of a new task whose folder is there, and isn't a task's, is a
 // conflict, and records and makes nothing.
 func TestAddingToAFolderThatIsntATaskIsAConflict(t *testing.T) {
-	w := isolatedWispd(t)
+	w := testkit.IsolatedState(t)
 	t.Setenv("AI_AGENT", "")
-	folder := filepath.Join(w.home, "tasks", "Z")
+	folder := filepath.Join(w.Home, "tasks", "Z")
 	if err := os.MkdirAll(folder, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -726,8 +726,8 @@ func TestAnAddFinishesThePurgeARemoveLeft(t *testing.T) {
 // said, and exits 1. A missing brief is read first, before wispd's repo
 // check (Decision 22).
 func TestABadNameOrNoRepoComesBeforeABrokenConfig(t *testing.T) {
-	w := isolatedWispd(t)
-	if err := os.WriteFile(filepath.Join(w.home, ".config", "wisp", "config.toml"), []byte("tasks_dir = [\n"), 0o644); err != nil {
+	w := testkit.IsolatedState(t)
+	if err := os.WriteFile(filepath.Join(w.Home, ".config", "wisp", "config.toml"), []byte("tasks_dir = [\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	nowhere := t.TempDir()

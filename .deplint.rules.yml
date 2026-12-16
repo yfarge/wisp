@@ -3,11 +3,15 @@
 # gateway/git.
 allow:
   apps/wispd: [domain-*, wire, client, gateway/*, common/*]
-  apps/cli: [wire, client, common/*]
+  # domain-agent and domain-platform-policy only for the local check of
+  # the commands refused to agents before wispd is reached, which may run
+  # with wispd down: lint lets an app import only their caller and check
+  # packages. testkit for its tests only.
+  apps/cli: [wire, client, common/*, gateway/tmux, gateway/process, gateway/launchd, gateway/sqlite, gateway/git, gateway/scripts, gateway/claude, domain-agent, domain-platform-policy, testkit]
   # testkit for its tests only.
   apps/hooks: [wire, client, common/*, gateway/tmux, gateway/process, gateway/claude, gateway/scripts, testkit]
-  # The two domains only for their local checks (Decision 8); testkit for
-  # its tests only.
+  # The same two domains, for the same local check (pick and jump);
+  # testkit for its tests only.
   apps/picker: [wire, client, common/*, gateway/tmux, gateway/process, gateway/git, domain-agent, domain-platform-policy, testkit]
   wire: [common/*]
   client: [wire, common/*, gateway/launchd, gateway/process]
@@ -40,12 +44,8 @@ allow:
   # The agent token's text checks its agent id is an agent's qid.
   common/actor: [common/qid]
   tools/deplint: ['-']
-
-  # legacy: today's packages, as they are; each stage shortens this list
-  main: [command, log, apps/wispd, apps/cli, apps/picker, apps/hooks, common/*]
-  command: [testkit, domain-agent, domain-platform-policy, log, skill, gateway/claude, gateway/git, gateway/process, gateway/scripts, gateway/sqlite, gateway/tmux, gateway/launchd, wire, client, common/*]
-  log: ['-']
-  skill: ['-']
+  # The binary: its switch runs each command in an app.
+  main: [apps/cli, apps/hooks, apps/picker, apps/wispd, common/*]
 
 exec:
   - gateway/*
@@ -55,5 +55,3 @@ exec:
   - e2e
   # runs go env for the test binaries' Go paths
   - common/testenv
-  # legacy: its tests run git and scripts
-  - command

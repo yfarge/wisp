@@ -52,16 +52,16 @@ func imports(t *testing.T, root, dir string) map[string]bool {
 }
 
 // The workflows wispd runs read their config through their domains'
-// sections, and import nothing of wisp's command or an app (wisp/apps/...,
-// wispd's config decoder among them), even through another package. add and remove
-// rebuild a stopped session with resume, and remove imports nothing of
-// add.
-func TestTheWorkflowsWispdRunsImportNoCommandAndNoRootConfig(t *testing.T) {
+// sections, and import no app (wisp/apps/..., wispd's config decoder
+// among them) and not the binary's main package (wisp), even through
+// another package. add and remove rebuild a stopped session with resume,
+// and remove imports nothing of add.
+func TestTheWorkflowsWispdRunsImportNoApp(t *testing.T) {
 	root, err := filepath.Abs(filepath.Join("..", ".."))
 	if err != nil {
 		t.Fatal(err)
 	}
-	banned := []string{"wisp/command", "wisp"}
+	banned := []string{"wisp"}
 	for _, c := range []struct {
 		name   string
 		banned []string
