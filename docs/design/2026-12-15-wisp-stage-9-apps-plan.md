@@ -108,7 +108,7 @@
 9. **Code two apps share goes into `client`**, which the spec makes the apps' support (the socket client, asking launchd to start the daemon, the hook spool):
    ```go
    // lib/client/reach.go
-   type Reach struct{ Paths Paths; Launcher Launcher } // today's reach
+   type Reach struct{ Paths Paths; Launcher Launcher; Wait time.Duration } // today's reach; Wait is how long the app waits for wispd
    func DefaultReach() (Reach, error)
    func (r Reach) Daemon(ctx context.Context) (*Client, error)        // ensure, as daemon() does
    func (r Reach) Ensure(ctx context.Context, kind string) (*Client, error)
@@ -144,12 +144,12 @@
 
 14. **The rules after each PR** (`.deplint.rules.yml`; every PR also drops each legacy entry nothing imports any more, and runs `diagram`, which regenerates `DEPENDENCIES.md`; domain READMEs change only where a domain's own imports do):
     - **9-1:** add `testkit: [client, wire, gateway/*, common/*]` and `e2e: [testkit, client, wire, domain-*, gateway/*, common/*]`; `exec` adds `testkit` and `e2e`; `command` adds `testkit`. `lint` gains the "testkit is for tests" check.
-    - **9-2:** `client: [wire, common/*, gateway/launchd, gateway/process]`; `common/actor: [common/qid]` (an edge inside `lib`, below every domain). `lint` gains the two-path exception (Decision 8).
+    - **9-2:** `client: [wire, common/*, gateway/launchd, gateway/process]`; `common/actor: [common/qid]` (an edge inside `lib`, below every domain); `taskhook: [gateway/claude]`, for `HookSpec` and `SettingsFile` (F8; the rule goes with `taskhook` into `apps/hooks` in 9-4, as `apps/hooks/taskhook`). `lint` gains the two-path exception (Decision 8).
     - **9-3:** `apps/picker: [wire, client, common/*, gateway/tmux, gateway/process, gateway/git, domain-agent, domain-platform-policy, testkit]` (the two domains only for Decision 8's paths; `testkit`, and `gateway/sqlite` or `gateway/launchd` if a moved test needs `launchdtest` or the store, for tests only, which the "testkit is for tests" check keeps out of shipped code); `main` adds `apps/picker`; `pick` goes from the legacy list and from `command`'s.
     - **9-4:** `apps/hooks: [wire, client, common/*, gateway/tmux, gateway/process, gateway/claude, gateway/scripts, testkit]`, plus `gateway/sqlite` or `gateway/launchd` where a moved test needs them; `main` adds `apps/hooks`; `taskhook` goes.
     - **9-5:** `apps/wispd: [domain-*, wire, client, gateway/*, common/*]` (its `config` is internal now); `config` goes from the legacy list and from `command`'s; `command` keeps no domain but Decision 8's.
     - **9-6:** `apps/cli: [wire, client, common/*, gateway/tmux, gateway/process, gateway/launchd, gateway/sqlite, gateway/git, gateway/scripts, gateway/claude, domain-agent, domain-platform-policy, testkit]`; `main: [apps/cli, apps/hooks, apps/picker, apps/wispd, common/*]`; the `# legacy` section and `exec`'s `command` line are gone.
-15. **The apps don't run commands themselves, in code or tests.** `command/agent.go`'s `exec.LookPath` becomes `process.LookPath`. Tests that stay with an app and run a process (`add_test.go` re-running the test binary, `title_test.go`, the `wisp hook` runs in `status_test.go`, `actor_test.go`'s `LookPath("tmux")`) use `testkit.RunSelf`, `testkit.Command` and `testkit.SkipWithoutTmux`; those that only run the built wisp (`complete_test.go`'s, `store_test.go`'s) go to `e2e/`. No app is added to `exec`.
+15. **The apps don't run commands themselves, in code or tests.** `command/agent.go`'s `exec.LookPath` becomes `process.LookPath`. Tests that stay with an app and run a process (`add_test.go` re-running the test binary, the `wisp hook` runs in `status_test.go`, `actor_test.go`'s `LookPath("tmux")`) use `testkit.RunSelf`, `testkit.Command` and `testkit.SkipWithoutTmux`; those that only run the built wisp (`complete_test.go`'s, `store_test.go`'s, `title_test.go`) go to `e2e/`. No app is added to `exec`.
 
 ### wispd's new answers (9-5)
 
@@ -165,7 +165,9 @@
 22. **Visible changes** (Question 3), each pinned by a test:
     - `wisp add` and `wisp rename` with a bad name, or `add` outside a repo with no `--repos`, while wispd doesn't answer: they now say wispd isn't answering, where they said the name or repo error. (`TestABadNameIsWispdsToRefuse`)
     - `wisp add <bad name> --brief <missing file>`: the brief's error comes first, where the name's did. (`TestAddReadsTheBriefBeforeWispdChecksTheName`)
-    - `wisp install-hooks` when wispd wasn't running before it (a first install): the tasks folder is trusted after wispd starts, so `Claude Code now trusts …` and `config.toml`'s warnings print after wispd's lines, where they printed before them; and when wispd can't be installed, the folder isn't trusted and the config's warnings don't print (the command fails as today). (`TestInstallHooksWithWispdDownWarnsAndWritesSettings`, `TestAFirstInstallTrustsAfterWispdStarts`) This one came from the pre-flight (F14), after the owner's Answers.
+    - `wisp install-hooks` when wispd wasn't running before it (a first install), or a wispd of an older build was (the one upgrade from a wispd without `GET /v1/config`): the tasks folder is trusted after wispd starts, so `Claude Code now trusts …` and `config.toml`'s warnings print after wispd's lines, where they printed before them; and when wispd can't be installed, the folder isn't trusted and the config's warnings don't print (the command fails as today). Later upgrades keep today's order, since the older wispd answers `GET /v1/config`. (`TestInstallHooksWithWispdDownWarnsAndWritesSettings`, `TestAFirstInstallTrustsAfterWispdStarts`, `TestAnUpgradeTrustsAfterWispdRestarts`) The first install came from the pre-flight (F14), after the owner's Answers; the upgrade from the ruling in Task 9.10.
+    - `wisp add <name> --brief <missing file>` outside a repo with no `--repos`: the brief's error comes first, where the no-repo error did. The CLI reads the brief before it reaches wispd, which now finds the repo. From the ruling in Task 9.12. (`TestABadNameOrNoRepoComesBeforeABrokenConfig`, its last case)
+    - Kept, not changed: with a `config.toml` that doesn't decode, a bad name, or an `add` outside a repo with no `--repos`, still says the name or repo error, not the config's. wispd's `add` and `rename` check the request's own words before they read `config.toml`, which is the order the CLI had. From the ruling in Task 9.12. (`TestTheRequestsOwnWordsAreCheckedBeforeTheConfig`, `TestABadNameOrNoRepoComesBeforeABrokenConfig`)
 
 ## Global Constraints
 
