@@ -42,9 +42,8 @@ allow:
   tools/deplint: ['-']
 
   # legacy: today's packages, as they are; each stage shortens this list
-  main: [command, log, apps/wispd, apps/cli, apps/picker, apps/hooks, common/*]
-  command: [testkit, domain-agent, domain-platform-policy, log, skill, gateway/claude, gateway/git, gateway/process, gateway/scripts, gateway/sqlite, gateway/tmux, gateway/launchd, wire, client, common/*]
-  log: ['-']
+  main: [command, apps/wispd, apps/cli, apps/picker, apps/hooks, common/*]
+  command: [testkit, domain-agent, domain-platform-policy, skill, gateway/claude, gateway/git, gateway/process, gateway/scripts, gateway/sqlite, gateway/tmux, gateway/launchd, wire, client, common/*]
   skill: ['-']
 
 exec:
@@ -55,5 +54,3 @@ exec:
   - e2e
   # runs go env for the test binaries' Go paths
   - common/testenv
-  # legacy: its tests run git and scripts
-  - command

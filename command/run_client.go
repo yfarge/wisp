@@ -16,7 +16,6 @@ import (
 	"wisp/lib/common/errs"
 	"wisp/lib/gateway/launchd"
 	"wisp/lib/wire"
-	"wisp/log"
 )
 
 // hidden are a test build's commands (workflow_test_wisptest.go): its
@@ -51,7 +50,7 @@ var notifySignals = func(ch chan<- os.Signal) (stop func()) {
 // runCommand is what a command sends wispd with a run: its whole
 // environment, and its -v.
 func runCommand() wire.RunCommand {
-	return wire.RunCommand{Env: os.Environ(), Verbose: log.Verbose()}
+	return wire.RunCommand{Env: os.Environ(), Verbose: Verbose()}
 }
 
 // runThroughWispd posts in to path, a command that starts or resumes a

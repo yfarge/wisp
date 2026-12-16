@@ -11,7 +11,6 @@ import (
 
 	"wisp/lib/common/errs"
 	"wisp/lib/wire"
-	"wisp/log"
 )
 
 // The table's "worktree gone" is the Item's Gone, which Assemble works
@@ -192,7 +191,7 @@ func TestListAndInfoSayNothingOfAFailedTmuxWhichWispdLogsOnce(t *testing.T) {
 	s.Write("bin/tmux", "#!/bin/sh\necho 'tmux broke' >&2\nexit 1\n")
 	s.RestartWispd()
 	s.inThisProcess()
-	t.Cleanup(func() { log.Init(false) })
+	t.Cleanup(func() { SetVerbose(false) })
 
 	for _, verbose := range []bool{true, false} {
 		for name, run := range map[string]func() error{
@@ -201,7 +200,7 @@ func TestListAndInfoSayNothingOfAFailedTmuxWhichWispdLogsOnce(t *testing.T) {
 		} {
 			var runErr error
 			stderr := stderrOf(t, func() {
-				log.Init(verbose) // its handler writes to stderrOf's file
+				SetVerbose(verbose)
 				stdoutOf(t, func() { runErr = run() })
 			})
 			if runErr != nil {

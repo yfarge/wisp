@@ -17,7 +17,6 @@ import (
 	"wisp/apps/wispd"
 	"wisp/command"
 	"wisp/lib/common/errs"
-	"wisp/log"
 )
 
 // takeVerbose takes wisp's -v out of args. After --, the arguments are
@@ -71,7 +70,7 @@ func main() { os.Exit(run(os.Args[1:], os.Stdout, os.Stderr)) }
 func run(args []string, stdout, stderr io.Writer) int {
 	noteArgs(args)
 	filtered, verbose := takeVerbose(args)
-	log.Init(verbose)
+	command.SetVerbose(verbose)
 	if movesWsState(filtered) {
 		inBackground := isBackground(filtered)
 		if err := moveFromWs(inBackground); err != nil {

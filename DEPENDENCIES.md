@@ -46,7 +46,6 @@ graph TD
   command --> gateway/scripts
   command --> gateway/sqlite
   command --> gateway/tmux
-  command --> log
   command --> skill
   command --> testkit
   command --> wire
@@ -119,14 +118,12 @@ graph TD
   e2e --> testkit
   e2e --> wire
   gateway/* --> common/*
-  log
   main --> apps/cli
   main --> apps/hooks
   main --> apps/picker
   main --> apps/wispd
   main --> command
   main --> common/*
-  main --> log
   skill
   testkit --> client
   testkit --> common/*

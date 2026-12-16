@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"slices"
 	"strings"
 
@@ -39,7 +38,7 @@ func RunAgent(args []string) error {
 		return err
 	}
 	env := os.Environ()
-	_, err = exec.LookPath(argv[0])
+	_, err = process.LookPath(argv[0])
 	found := err == nil
 	tok, why := "", argv[0]+" isn't a program on PATH: the shell runs it"
 	if found {
