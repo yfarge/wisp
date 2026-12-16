@@ -19,5 +19,12 @@
 //
 // It imports only two domain packages, domain-agent/caller and
 // domain-platform-policy/check, to refuse an agent the user-only commands
-// before it reaches wispd. Neither opens the store.
+// before it reaches wispd: db restore, daemon install and install-hooks
+// run while wispd is down. Neither opens the store. Beside wire, client
+// and common, it uses the gateways only for its own work: sqlite for db
+// restore and the move of ws's old state, launchd for the daemon
+// commands, scripts for the setup window, claude for the trust entry and
+// wisp agent, process for its own path and wisp agent's command, tmux for
+// add's attach, and git for prune's unsaved work. Its tests may import
+// testkit too.
 package cli

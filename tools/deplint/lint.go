@@ -18,8 +18,9 @@ const addtestPath = "wisp/lib/domain-orchestration/addtest"
 
 // localChecks are the two domain packages an app other than wispd may
 // import, when its rules allow their units: who is calling, and the
-// policy's check, for the commands refused to agents before wispd is
-// reached (Decision 8). Neither opens the store.
+// policy's check. They let a command refused to agents check its caller
+// before it reaches wispd, since db restore, daemon install and
+// install-hooks run while wispd is down. Neither opens the store.
 var localChecks = []string{"wisp/lib/domain-agent/caller", "wisp/lib/domain-platform-policy/check"}
 
 // forTestsOnly returns the name of what imp is when only test files may

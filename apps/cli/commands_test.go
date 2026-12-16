@@ -265,7 +265,7 @@ func TestEveryCommandHasAClass(t *testing.T) {
 			}
 		case scopedInWispd:
 			if checks || !reaches(graph, run, "cli.daemon") {
-				t.Errorf("wisp %s is %s, but %s asks the policy itself or never reaches wispd (daemon)", name, class, run)
+				t.Errorf("wisp %s is %s, but %s asks the policy itself or never reaches wispd (cli.daemon)", name, class, run)
 			}
 		case read, open:
 			if checks {

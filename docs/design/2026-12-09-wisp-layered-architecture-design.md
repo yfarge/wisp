@@ -104,14 +104,18 @@ The work fails, however clean the code, if:
 From top to bottom. A package may import any package below it, never above. Two domains in the same row of the graph never import each other.
 
 1. **Apps**
-   - `wispd`: the daemon, run as `wisp _daemon`. The only app that imports `domain-orchestration` and builds the gateways.
+   - `wispd`: the daemon, run as `wisp _daemon`. The only app that imports `domain-orchestration`, and the one that builds the gateways the domains use. It also runs the trash's purge, `wisp _purge`, as its child.
    - `cli`: the `wisp` commands. Talks to the daemon through `client`.
    - `hooks`: the harness hook handlers and the tool permission router. Talks to the daemon through `client`, the tool permission router included (see "Tool permission router").
-   - `picker`: the TUI. Talks to the daemon through `client`.
+   - `picker`: the TUI, with `wisp jump` and `wisp tmux-init`, its tmux keys. Talks to the daemon through `client`.
 2. **App support**: `wire` (the API's request, response, event and error types) and `client` (the socket client, asking launchd to start the daemon, the hook spool).
 3. **Domains**, top to bottom: `domain-orchestration`; `domain-status`; `domain-agent`, `domain-task`, `domain-setup`; `domain-worktree`, `domain-session`; `domain-repo`.
 4. **Platform**: five sibling packages, none nested: `domain-platform-workflow` and `domain-platform-notification` (both import `domain-platform-events`), `domain-platform-events`, `domain-platform-policy`, `domain-platform-config`.
 5. **lib**: `gateway/<system>` (one leaf folder per outside system) and `common` (no business meaning; holds `Actor`).
+
+**Only `wispd` imports domains, with one exception.** `cli` and `picker` import exactly two domain packages, `domain-agent/caller` (who is calling, from this process's own evidence) and `domain-platform-policy/check`, to refuse an agent the commands that are the user's alone before they reach wispd. `db restore`, `daemon install` and `uninstall`, and `install-hooks` run while wispd is down or not yet installed, so they can't ask it. A local check only ever refuses, which "every signal can only restrict" allows (see "Who is calling"), and wispd checks again wherever the command reaches it. Neither package opens the store. Apps otherwise import `wire`, `client`, `common` and the gateways they use themselves (see "Gateways").
+
+**Tests have two units of their own.** `testkit` (`lib/testkit`) is what tests in several packages share to run wisp for real: the test build, the sandbox (a fake HOME, a private tmux server, a wispd of its own) and a test wispd. It imports `client`, `wire`, gateways and `common`, never a domain, so an app's tests may use it; only test files may import it. `e2e` (`e2e/`, test files only) holds the black-box tests, which drive the built wisp, tmux and git, and may read or seed the database through the domains; nothing imports it.
 
 Calls go down. News goes up as events: a lower domain records an event in the event log in the same transaction as its change, and a higher domain consumes it (see "Events"). Examples: agent's `turn.ended` and setup's `setup.failed` are consumed by status.
 
@@ -178,7 +182,7 @@ How the layering is enforced:
 
 - **Rules files.** `.deplint.rules.yml` at the repo root lists the packages and which may import which. Each domain has its own `.deplint.rules.yml` listing, for each folder, the sibling folders it may import (`'-'` for none).
 - **A small tool in the repo**, `go run ./tools/deplint`:
-  - `lint` checks every import (from `go list -deps -json ./...`) against the rules and fails on any import the rules don't allow, which also rules out cycles. It also fails if a gateway folder imports another gateway, or an app other than `wispd` imports a domain.
+  - `lint` checks every import (from `go list -deps -json ./...`) against the rules and fails on any import the rules don't allow, which also rules out cycles. Test files' imports count: an app's tests follow the app's rules, and the rules of `apps/cli`, `apps/hooks` and `apps/picker` list `testkit` for them. It also fails if a gateway folder imports another gateway; if an app other than `wispd` imports a domain package other than `domain-agent/caller` and `domain-platform-policy/check`, the local check's two (see "Layers"), even when its rules list that domain; if a file other than a test imports `testkit` ("testkit is for tests"), so it never reaches the binary; and if a package outside the rules' `exec` list (the gateways, `tools`, `testkit`, `e2e` and `common/testenv`) runs commands with `os/exec`.
   - `diagram` regenerates the Mermaid "Dependency diagram" in each domain's `README.md` between `%%dep` markers, and the package graph in `DEPENDENCIES.md` at the root.
 - **CI** runs `lint`, then `diagram`, then `git diff --exit-code` on the rules files, `README.md`s and `DEPENDENCIES.md`, so a stale diagram fails.
 - **Each domain's `README.md`** starts with a hand-written section: what the domain is, what it owns, and what it doesn't. The generated diagram follows. The cards on the design page are the first version of these sections.
@@ -424,7 +428,7 @@ Reads (`wisp list`, `wisp info`) are open to everyone. For you, the only guard i
 
 ### Gateways
 
-One leaf folder per outside system, each a concrete type in that system's own terms, built only by `wispd`:
+One leaf folder per outside system, each a concrete type in that system's own terms. `wispd` builds the ones the domains use; an app uses one directly only for work it does itself, outside wispd (below the table):
 
 | Gateway | Wraps |
 |---|---|
@@ -437,6 +441,27 @@ One leaf folder per outside system, each a concrete type in that system's own te
 | `gateway/launchd` | Writing, loading and kickstarting the daemon's launch agent |
 
 No clock gateway: functions that care take `now` as an argument.
+
+**The gateways each app uses directly, and why.** `.deplint.rules.yml` lists the same ones per app.
+
+| App | Gateway | Why |
+|---|---|---|
+| `picker` | `gateway/tmux` | Switching your terminal's client between sessions and panes, its `_wisp` session, and the `prefix + s` and `prefix + N` keys `wisp tmux-init` binds: the picker's own work, in your terminal |
+| `picker` | `gateway/process` | Running the wisp commands its keys start, and running the wisp on disk in its place after an upgrade |
+| `picker` | `gateway/git` | Counting a task's unsaved work before it offers to remove it, and finding a repo's main checkout to run `wisp add` from |
+| `hooks` | `gateway/tmux` | Reading the pane a hook or `wisp pane` runs in, which it names to wispd |
+| `hooks` | `gateway/process` | Finding the agent's own process (its pid, arguments and start time), which wispd records to resume it |
+| `hooks` | `gateway/claude` | Claude Code's hook input and signals, its command line, its settings format, and which paths a tool call may touch |
+| `hooks` | `gateway/scripts` | The router runs each repo's own hooks itself, in that repo's folder (call 1 in "Calls made for the build"), so a slow hook never holds wispd |
+| `cli` | `gateway/sqlite` | `db restore`, which runs while wispd is down, and the move of ws's old state, which runs before wispd opens the store |
+| `cli` | `gateway/launchd` | `daemon install`, `uninstall` and `status`, `doctor`'s launchd state, `db restore`'s check that launchd hasn't loaded wispd, and telling "not installed" from "not answering" |
+| `cli` | `gateway/scripts` | `wisp _setup` and `wisp setup` run setup's scripts, with their lock and log, in the task's setup window or your terminal, not in wispd (call 4) |
+| `cli` | `gateway/claude` | `install-hooks` trusts the tasks folder in Claude's state file; `wisp agent` tells wispd which conversation the command resumes |
+| `cli` | `gateway/process` | Its own executable's path, for the commands it writes; `wisp agent` running the agent's command in its own place; the terminal in the setup window; `prune`'s disk use |
+| `cli` | `gateway/tmux` | `wisp add` attaching your terminal to the new task's session |
+| `cli` | `gateway/git` | `prune` showing each candidate's unsaved work |
+
+Each is work the app does in a terminal or pane of yours, in a Claude Code hook, or while wispd is down.
 
 **Tests run the real thing in a sandbox**: tmux on a private socket, git in a temp folder, scripts and transcripts as temp files. The notifier has a recorder fake. Each gateway has a test-only option that makes a named operation fail (for example tmux `new-session`). Pure rules (`Assemble`, dormant, ranking, flow planning, the access policy) are table tests with no gateway. Tests never run tmux against the default server and never signal processes they didn't start.
 
@@ -493,6 +518,7 @@ Each stage is one PR (or a few), merged and installed before the next, with wisp
 6. **Workflows**, running in-process at first: `add`, `remove`, `migrate`, then the rest. Migrate's columns converted.
 7. **The daemon**: launchd agent, socket, API, wire types, hook spool, caller identity with tokens; workflows, hooks, notifications, cleanup and backups move in.
 8. **The picker on watch**; polling removed.
+9. **The apps take their code.** command, pick, taskhook, config, log and skill move into apps/cli, apps/hooks, apps/picker and apps/wispd; tests into lib/testkit and e2e/; the legacy rules go.
 
 ## Calls made for the build (2026-12-10)
 

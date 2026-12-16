@@ -152,8 +152,8 @@ func Load() (*Config, error) {
 	return LoadFromPath(path)
 }
 
-// Sections is c split back into each domain's section, for the domains'
-// code a command calls, until 7b.32 has every command read the sections.
+// Sections is c split back into each domain's section, for RunPurge,
+// the one caller of Load left.
 func (c *Config) Sections() Sections {
 	return Sections{
 		Task:     taskconfig.Section{TasksDir: c.TasksDir, Task: c.Task},

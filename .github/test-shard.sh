@@ -20,5 +20,6 @@ fi
 names=$(go test -list '.*' "${slow[@]}" | grep -E '^(Test|Example|Fuzz)' | sort -u | awk -v n="$n" -v s="$shard" 'NR % n == s % n')
 [ -n "$names" ] || { echo "shard $shard has no tests"; exit 1; }
 # -p 1: one slow package at a time; run together they double the wispds
-# starting at once, past a test wispd's 2 s to answer health.
+# starting at once, and a test wispd may take past the 10 s that
+# testkit.WaitHealthy waits for it to answer health.
 go test -p 1 -count=1 "${slow[@]}" -run "^($(echo "$names" | paste -sd'|' -))\$"

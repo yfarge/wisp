@@ -19,7 +19,7 @@ import (
 // evidence's variables, so ps and tmux are read once per command; the
 // caller logs the error. The kind never depends on the store: a token
 // that matches nothing is an agent's too. A command refused to agents
-// before wispd is reached checks it (Decision 8).
+// checks it before it reaches wispd, since some run while wispd is down.
 func Local() (actor.Actor, error) {
 	env := evidenceKey()
 	localMu.Lock()

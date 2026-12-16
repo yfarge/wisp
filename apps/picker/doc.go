@@ -12,6 +12,10 @@
 // session it was opened from, so prefix + L never lands on the picker.
 //
 // It imports only two domain packages, domain-agent/caller and
-// domain-platform-policy/check, to refuse an agent before it reaches
-// wispd. Neither opens the store.
+// domain-platform-policy/check, to refuse an agent pick and jump before
+// they reach wispd. Neither opens the store. Beside wire, client and
+// common, it uses three gateways for its own work: tmux for your client,
+// its session and its keys, process to run wisp, and git for a task's
+// unsaved work and a repo's main checkout. Its tests may import testkit
+// too.
 package picker
