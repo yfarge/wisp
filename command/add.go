@@ -8,8 +8,6 @@ import (
 
 	"wisp/lib/client"
 	"wisp/lib/common/errs"
-	"wisp/lib/domain-repo/repo"
-	"wisp/lib/domain-task/task"
 	"wisp/lib/gateway/tmux"
 	"wisp/lib/wire"
 )
@@ -19,11 +17,12 @@ const addUsage = wire.UsageAdd
 // RunAdd is `wisp add <task> [base-ref] [--repos a,b] [--about "<outcome>"]
 // [--brief <file>] [--no-attach]`: it makes the task with the repo you're
 // in, or the --repos, or adds them to the task when it exists. wispd
-// checks, plans and runs it (POST /v1/tasks/add); this reads the brief's
-// file, follows the run, and attaches to the task's session once it
-// completes, unless --no-attach or an agent ran it. With --repos and no
-// name, inside a task, the repos join that task: wispd finds it from the
-// folder you're in.
+// checks, plans and runs it (POST /v1/tasks/add), the name and, with no
+// --repos, the repo of the folder you're in among its checks; this reads
+// the brief's file, follows the run, and attaches to the task's session
+// once it completes, unless --no-attach or an agent ran it. With --repos
+// and no name, inside a task, the repos join that task: wispd finds it
+// from the folder you're in.
 func RunAdd(args []string) error {
 	in := wire.AddTask{RunCommand: runCommand()}
 	args, in.NoAttach = takeFlag(args, "--no-attach")
@@ -59,18 +58,6 @@ func RunAdd(args []string) error {
 	}
 	if len(args) >= 2 {
 		in.Base = args[1]
-	}
-	if len(in.Repos) == 0 {
-		repoName, err := repo.DetectRepoName(context.Background())
-		if err != nil {
-			return errs.New(errs.Usage, "wisp add must be run from within a git repository, or name repos with --repos")
-		}
-		in.Repos = []string{repoName}
-	}
-	if in.Name != "" {
-		if err := task.ValidateName(in.Name); err != nil {
-			return err
-		}
 	}
 	if brief != "" {
 		b, err := os.ReadFile(brief)

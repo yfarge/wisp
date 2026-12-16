@@ -17,7 +17,9 @@
 //
 // wispd runs it. Prepare is wisp add's checks and plan, as the request's
 // caller in the caller's folder: it gives the run to start, the lines to
-// say first and the session to attach to. Plan lays out a run's steps
+// say first and the session to attach to. A request that names no repos
+// takes the repo of the caller's folder, found before the name is
+// checked; a folder in no repo is ErrNoRepo. Plan lays out a run's steps
 // from its Input; Workflow is the registered workflow, working with Deps,
 // and its Completed links the task's skills again and says what an
 // agent's add made. ResultOf reads a completed run's Result: each repo's

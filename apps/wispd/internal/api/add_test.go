@@ -37,15 +37,53 @@ func (d daemon) addAs(cwd string, env map[string]string, in wire.AddTask) (wire.
 	return got, err
 }
 
-// An add with no repos and no task folder to join is the usage line, as
-// wisp add says it: it comes back over the wire coded usage.
+// An add with no name, no repos and no task folder to join is the usage
+// line, as wisp add says it: it comes back over the wire coded usage.
 func TestAnAddsUsageErrorComesBackAsItIs(t *testing.T) {
 	d := fixture(t)
-	_, err := d.addAs(d.home, nil, wire.AddTask{Name: "x"})
+	_, err := d.addAs(d.home, nil, wire.AddTask{})
 	var we *wire.Error
 	if !errors.As(err, &we) || we.Code != string(errs.Usage) || we.Message != add.Usage {
 		t.Errorf("add with no repos = %v, want usage %q", err, add.Usage)
 	}
+}
+
+// A bad name, to add or to rename to, and an add with no repos from a
+// folder in no repo, are refused with no config warnings before them: wisp
+// add and wisp rename refused them before they read the config (Decision
+// 18). Any other refusal still says them first.
+func TestABadNameCarriesNoConfigWarnings(t *testing.T) {
+	d := fixture(t)
+	path := filepath.Join(d.home, ".config", "wisp", "config.toml")
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("bogus = 1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	nowhere := t.TempDir()
+	// The caller's git looks for no repo around the temp folder.
+	outside := wire.RunCommand{Env: []string{"PATH=" + os.Getenv("PATH"), "HOME=" + d.home, "GIT_CEILING_DIRECTORIES=" + filepath.Dir(nowhere)}}
+	const badName = "invalid name 'a b': must contain only alphanumeric characters, hyphens, and underscores"
+	const noRepo = "wisp add must be run from within a git repository, or name repos with --repos"
+	refused := func(what string, err error, want string, lines int) {
+		t.Helper()
+		we, ok := err.(*wire.Error)
+		if !ok || we.Code != string(errs.Usage) || we.Message != want || len(we.Lines) != lines {
+			t.Errorf("%s = %+v, want usage %q after %d lines", what, err, want, lines)
+		}
+	}
+	_, err := d.addAs(d.home, nil, wire.AddTask{Name: "a b", Repos: []string{"backend"}})
+	refused("add a b", err, badName, 0)
+	_, err = d.addAs(nowhere, nil, wire.AddTask{RunCommand: outside, Name: "a b"})
+	refused("add a b with no repos from a folder in no repo", err, noRepo, 0)
+	_, err = d.addAs(nowhere, nil, wire.AddTask{RunCommand: outside, Name: "x"})
+	refused("add x with no repos from a folder in no repo", err, noRepo, 0)
+	_, err = d.postAs(wire.PathRenameTask, d.home, nil, d.renameOf("feat-x", "a b"))
+	refused("rename feat-x to a b", err, badName, 0)
+
+	_, err = d.addAs(d.home, nil, wire.AddTask{Name: "feat-x", Repos: []string{"backend"}, BriefGiven: true})
+	refused("add feat-x with a brief", err, "--brief is only for a new task", 1)
 }
 
 // The config is read for each add: one that won't load is today's error.

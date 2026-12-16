@@ -18,23 +18,12 @@ func TestDetectRepoName(t *testing.T) {
 
 	gittest.Exec(t, repoDir, "init")
 
-	origDir, _ := os.Getwd()
-	defer func() {
-		if err := os.Chdir(origDir); err != nil {
-			t.Error(err)
-		}
-	}()
-
-	if err := os.Chdir(repoDir); err != nil {
-		t.Fatal(err)
-	}
-
-	got, err := DetectRepoName(context.Background())
+	got, err := DetectRepoNameIn(context.Background(), repoDir)
 	if err != nil {
-		t.Fatalf("DetectRepoName(context.Background()) error: %v", err)
+		t.Fatalf("DetectRepoNameIn(%s) error: %v", repoDir, err)
 	}
 	if got != "my-cool-app" {
-		t.Errorf("DetectRepoName(context.Background()) = %q, want %q", got, "my-cool-app")
+		t.Errorf("DetectRepoNameIn(%s) = %q, want %q", repoDir, got, "my-cool-app")
 	}
 }
 
@@ -52,41 +41,20 @@ func TestDetectRepoNameFromWorktree(t *testing.T) {
 	wtDir := filepath.Join(dir, "worktrees", "test")
 	gittest.Exec(t, repoDir, "worktree", "add", "-b", "test", wtDir)
 
-	origDir, _ := os.Getwd()
-	defer func() {
-		if err := os.Chdir(origDir); err != nil {
-			t.Error(err)
-		}
-	}()
-
-	if err := os.Chdir(wtDir); err != nil {
-		t.Fatal(err)
-	}
-
-	got, err := DetectRepoName(context.Background())
+	got, err := DetectRepoNameIn(context.Background(), wtDir)
 	if err != nil {
-		t.Fatalf("DetectRepoName(context.Background()) error: %v", err)
+		t.Fatalf("DetectRepoNameIn(%s) error: %v", wtDir, err)
 	}
 	if got != "my-app" {
-		t.Errorf("DetectRepoName(context.Background()) = %q, want %q", got, "my-app")
+		t.Errorf("DetectRepoNameIn(%s) = %q, want %q", wtDir, got, "my-app")
 	}
 }
 
 func TestDetectRepoNameNotGitRepo(t *testing.T) {
 	dir := t.TempDir()
+	t.Setenv("GIT_CEILING_DIRECTORIES", filepath.Dir(dir)) // no repo around the temp folder is found
 
-	origDir, _ := os.Getwd()
-	defer func() {
-		if err := os.Chdir(origDir); err != nil {
-			t.Error(err)
-		}
-	}()
-
-	if err := os.Chdir(dir); err != nil {
-		t.Fatal(err)
-	}
-
-	_, err := DetectRepoName(context.Background())
+	_, err := DetectRepoNameIn(context.Background(), dir)
 	if err == nil {
 		t.Fatal("expected error for non-git directory")
 	}

@@ -68,11 +68,22 @@ func (w *Worktree) SessionName() string { return w.TaskName }
 
 var validName = regexp.MustCompile(`^[a-zA-Z0-9_-]+$`)
 
+// ValidateName refuses a name a task can't have: one with anything but
+// letters, digits, hyphens and underscores. The refusal is usage, and is
+// an *InvalidNameError.
 func ValidateName(name string) error {
 	if !validName.MatchString(name) {
-		return errs.New(errs.Usage, "invalid name '%s': must contain only alphanumeric characters, hyphens, and underscores", name)
+		return errs.New(errs.Usage, "%w", &InvalidNameError{Name: name})
 	}
 	return nil
+}
+
+// InvalidNameError is ValidateName's refusal of Name. wispd tells it from
+// other refusals: it says no config warnings before it (Decision 18).
+type InvalidNameError struct{ Name string }
+
+func (e *InvalidNameError) Error() string {
+	return fmt.Sprintf("invalid name '%s': must contain only alphanumeric characters, hyphens, and underscores", e.Name)
 }
 
 // WorktreeRow is the worktree's own record, as domain-worktree keeps it,

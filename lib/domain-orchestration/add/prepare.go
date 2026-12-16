@@ -112,6 +112,15 @@ func (madeMeanwhile) ErrCode() errs.Code { return errs.Conflict }
 
 func prepare(ctx context.Context, st *sqlite.Store, cfg Config, req Request, cwd string) (Prepared, error) {
 	var p Prepared
+	if req.Name != "" && len(req.Repos) == 0 {
+		// The repo you're in, found before the name is checked, as wisp
+		// add did.
+		r, err := repoOf(ctx, cwd)
+		if err != nil {
+			return p, err
+		}
+		req.Repos = []string{r}
+	}
 	name := req.Name
 	if name == "" && len(req.Repos) > 0 {
 		// With --repos and no name, inside a task, the repos join that task.
@@ -276,6 +285,25 @@ func prepare(ctx context.Context, st *sqlite.Store, cfg Config, req Request, cwd
 		p.Attach = name
 	}
 	return p, nil
+}
+
+// ErrNoRepo is the refusal, coded usage, of an add that names a task but
+// no repos, from a folder in no repo. wispd tells it from other refusals:
+// it says no config warnings before it (Decision 18).
+var ErrNoRepo = errors.New("wisp add must be run from within a git repository, or name repos with --repos")
+
+// repoOf is the name of the repo the caller's folder cwd is in, for an
+// add that names none (repo.DetectRepoNameIn). A request with no folder
+// is in no repo: wispd's own folder is never the caller's.
+func repoOf(ctx context.Context, cwd string) (string, error) {
+	if cwd == "" {
+		return "", errs.New(errs.Usage, "%w", ErrNoRepo)
+	}
+	r, err := repo.DetectRepoNameIn(ctx, cwd)
+	if err != nil {
+		return "", errs.New(errs.Usage, "%w", ErrNoRepo)
+	}
+	return r, nil
 }
 
 // findTask is the task called name, nil for none.

@@ -12,7 +12,9 @@ import (
 	"wisp/apps/wispd/internal/runner"
 	"wisp/lib/common/errs"
 	"wisp/lib/common/stdio"
+	"wisp/lib/domain-orchestration/add"
 	"wisp/lib/domain-platform-workflow/run"
+	"wisp/lib/domain-task/task"
 	"wisp/lib/wire"
 )
 
@@ -65,7 +67,9 @@ type prepareFunc func(ctx context.Context, cfg compose.Config, cwd string) (plan
 // answers wire.Started, with the config's warnings (configLines) and then
 // the lines prepare said; Queued, saying so, when the run waits its turn
 // (waiting). A refusal
-// says the same lines before its error (replyAfter). A plan with NoRun
+// says the same lines before its error (replyAfter), but a refusal of the
+// request's own words, a bad name or no repo, says no config warnings
+// (beforeConfig). A plan with NoRun
 // starts nothing, and answers its lines. An InOwnSession run's caller
 // leaves it to wispd, unwatched: the last line says it goes on there. A
 // plan's run to Follow, or one under way it meets as it starts its own
@@ -98,6 +102,10 @@ func (d Deps) startTask(w http.ResponseWriter, r *http.Request, name string, in 
 		lines = p.Lines
 	}
 	if err != nil {
+		if beforeConfig(err) {
+			d.logWarnings(warnings)
+			lines = p.Lines
+		}
 		d.replyAfter(w, lines, err)
 		return
 	}
@@ -151,6 +159,16 @@ func (d Deps) startTask(w http.ResponseWriter, r *http.Request, name string, in 
 		started.Lines = append(started.Lines, lineOn("wisp: "+name+" goes on in wispd: wisp workflow show "+id.DisplayID(), false))
 	}
 	d.reply(w, started, nil)
+}
+
+// beforeConfig reports whether err refuses what the request itself says,
+// which wisp checked before it read the config: a name a task can't have
+// (task.InvalidNameError), or an add naming no repos from a folder in no
+// repo (add.ErrNoRepo). Its refusal says no config warnings before it, as
+// it never did (Decision 18); they are logged.
+func beforeConfig(err error) bool {
+	_, invalid := errors.AsType[*task.InvalidNameError](err)
+	return invalid || errors.Is(err, add.ErrNoRepo)
 }
 
 // meetLine says wispd finishes x, the run cut short that holds the task

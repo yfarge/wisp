@@ -266,7 +266,10 @@
 // parked add of the same new name is the error; one that runs is busy; one
 // interrupted is resumed, as a start resumes the holder of its task
 // (runner.Meet), and the add is told the task is busy. A holder of the
-// task is met as the run starts.
+// task is met as the run starts. An add that names no repos takes the
+// repo of the Wisp-Cwd folder. wispd checks the task's name, for add and
+// rename; a bad name, or no repo there, is refused with no config warnings
+// before it, as wisp refused them before it read the config.
 //
 // POST /v1/tasks/remove is wisp remove (wire.RemoveTask): with the config
 // loaded for the request, it checks and plans the remove as the caller,
