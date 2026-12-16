@@ -33,14 +33,14 @@ func (d Deps) taskRoutes() map[string]http.HandlerFunc {
 	}
 }
 
-// addTask is POST /v1/tasks/add, wisp add, started as every task
-// command is (startTask), with add.Check before the config is read (with
-// a name and no repos, the repo of the caller's folder, then the name),
-// then add.Prepare's checks and plan, the lines it said, and the session
-// to attach to once the run completes. An add with nothing to run is
-// NoRun. An unfinished add of a new task of the same
-// name is the task's holder, met as any is. Each add also pokes wispd's
-// purge chore first, which finishes what a remove left in the trash.
+// addTask is POST /v1/tasks/add, wisp add, started as every task command
+// is (startTask), with add.Check before the config is read (with a name
+// and no repos, the repo of the caller's folder, then the name), then
+// add.Prepare's checks and plan, the lines it said, and the session to
+// attach to once the run completes. An add with nothing to run is NoRun.
+// An unfinished add of a new task of the same name is the task's holder,
+// met as any is. Each add also pokes wispd's purge chore first, which
+// finishes what a remove left in the trash.
 func (d Deps) addTask(w http.ResponseWriter, r *http.Request) {
 	var in wire.AddTask
 	var req add.Request

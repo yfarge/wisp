@@ -46,39 +46,39 @@
 // (status.changed, turn.started, turn.ended, notification.requested) more
 // than a week old that every consumer wispd runs has passed, never the
 // newest event, the hook inbox's ids more than a week old, and the tool
-// calls that ended or timed out more than a day ago (none: nothing records
-// a tool call, so tool_call stays empty); the purge at start,
+// calls that ended or timed out more than a day ago (none: nothing
+// records a tool call, so tool_call stays empty); the purge at start,
 // hourly and when a remove, an add or a migrate pokes it, which runs wisp
 // _purge (RunPurge, in this package, which main runs) as wispd's child at
-// background priority and waits for it, up to an hour, then stops it; the daily backup at start and hourly, which
-// takes backups/wisp-<date>.db once a day and keeps seven; the snapshots,
-// 500 ms after the last POST /v1/snapshot (wisp snapshot, from tmux's
-// hooks), and as wispd stops when one was asked for; the status history at
-// start and hourly, which keeps seven days; the run sweep at start and
-// hourly, which deletes the runs that ended more than 30 days ago; the
-// config reload, which looks at config.toml every 2 s and, when its inode
-// or modification time changed, reads it again: what decodes is the
-// config wispd's reads, composer and chores use from then on, and what
-// doesn't keeps the previous one, is logged once and GET /v1/doctor shows
-// it, and after each read of a changed file, good or bad, it pokes the
-// task watch (chores.Reload.Changed); and wispd.log's rotation at start
-// and daily, which copies a log past 10 MB to wispd.log.1 and truncates
-// it, so launchd's open file stays the log. A poke before the scheduler
-// starts, as a resumed remove makes, is kept for it. As wispd stops, it
-// waits for each chore's run in flight its StopWait at most: 2 s, the
-// purge's 3 s (past its SIGKILL) and the backup's 10 s (VACUUM INTO can't
-// be cut short; a backup's temp file left over an hour is removed by a
-// later backup). Then it logs `<chore>: the run in flight didn't return
-// within <its StopWait>; stopping without it` and goes on stopping. The
-// status pass's and the snapshots' tmux and ps calls, and the task watch
-// read's tmux call, end with wispd's serving context, which kills them
+// background priority and waits for it, up to an hour, then stops it; the
+// daily backup at start and hourly, which takes backups/wisp-<date>.db
+// once a day and keeps seven; the snapshots, 500 ms after the last POST
+// /v1/snapshot (wisp snapshot, from tmux's hooks), and as wispd stops
+// when one was asked for; the status history at start and hourly, which
+// keeps seven days; the run sweep at start and hourly, which deletes the
+// runs that ended more than 30 days ago; the config reload, which looks
+// at config.toml every 2 s and, when its inode or modification time
+// changed, reads it again: what decodes is the config wispd's reads,
+// composer and chores use from then on, and what doesn't keeps the
+// previous one, is logged once and GET /v1/doctor shows it, and after
+// each read of a changed file, good or bad, it pokes the task watch
+// (chores.Reload.Changed); and wispd.log's rotation at start and daily,
+// which copies a log past 10 MB to wispd.log.1 and truncates it, so
+// launchd's open file stays the log. A poke before the scheduler starts,
+// as a resumed remove makes, is kept for it. As wispd stops, it waits for
+// each chore's run in flight its StopWait at most: 2 s, the purge's 3 s
+// (past its SIGKILL) and the backup's 10 s (VACUUM INTO can't be cut
+// short; a backup's temp file left over an hour is removed by a later
+// backup). Then it logs `<chore>: the run in flight didn't return within
+// <its StopWait>; stopping without it` and goes on stopping. The status
+// pass's and the snapshots' tmux and ps calls, and the task watch read's
+// tmux call, end with wispd's serving context, which kills them
 // (SIGKILL); the snapshot taken as wispd stops gets a context that ends
 // after its StopWait. A status pass cut short this way runs no check. In
-// a test build,
-// WISP_TEST_CHORES=manual turns the dispatcher's, the chores' and the
-// task watch's timers off (a poke still runs a chore, and still makes the
-// task watch read), unless WISP_TEST_WATCH_TASK_EVERY (a duration) sets
-// the task watch's; and POST /v1/test/chores/status,
+// a test build, WISP_TEST_CHORES=manual turns the dispatcher's, the
+// chores' and the task watch's timers off (a poke still runs a chore, and
+// still makes the task watch read), unless WISP_TEST_WATCH_TASK_EVERY (a
+// duration) sets the task watch's; and POST /v1/test/chores/status,
 // /v1/test/chores/notify, /v1/test/chores/snapshot and
 // /v1/test/chores/config run a chore once. A production build ignores
 // WISP_TEST_CHORES and WISP_TEST_WATCH_TASK_EVERY and serves none of
@@ -89,22 +89,22 @@
 // /v1/tasks/{ref}, the task a command's argument names (task.Resolve, in
 // one read-only transaction, with the caller's Wisp-Cwd and the tmux
 // session of its Wisp-Tmux-Pane, asked only when its Wisp-Tmux-Socket is
-// wispd's own tmux server); GET /v1/runs
-// (?all=1 for the ended ones too) and GET /v1/runs/{id}, where a run whose
-// owner is gone reads as interrupted; GET /v1/queue, the sessions waiting
-// on you, which `wisp status-line` prints and `wisp jump` goes to; GET
-// /v1/explain/{ref}, a pane's status and its recent status events, which
-// `wisp explain` prints; GET /v1/config, config.toml as it reads at the
-// request (never the config chore's copy): the tasks folder and the
-// warnings that `wisp list`, `wisp info` and `wisp install-hooks` say, or
-// the decoder's error when it doesn't decode; POST /v1/skills/link, which links every task's skills for `wisp
-// install-hooks` and answers the tasks that changed or warned (an agent
-// is refused, as install-hooks refuses one); and GET /v1/doctor, which
-// `wisp doctor` prints: wispd's version, the schema it runs, the parked
-// and interrupted runs, the failing event consumers, and a config.toml
-// that no longer decodes. A failure answers as wire.Error with
-// its errs code, and a read that finds the database damaged gives the
-// recovery steps. A tmux error while reading is logged once for each
+// wispd's own tmux server); GET /v1/runs (?all=1 for the ended ones too)
+// and GET /v1/runs/{id}, where a run whose owner is gone reads as
+// interrupted; GET /v1/queue, the sessions waiting on you, which `wisp
+// status-line` prints and `wisp jump` goes to; GET /v1/explain/{ref}, a
+// pane's status and its recent status events, which `wisp explain`
+// prints; GET /v1/config, config.toml as it reads at the request (never
+// the config chore's copy): the tasks folder and the warnings that `wisp
+// list`, `wisp info` and `wisp install-hooks` say, or the decoder's error
+// when it doesn't decode; POST /v1/skills/link, which links every task's
+// skills for `wisp install-hooks` and answers the tasks that changed or
+// warned (an agent is refused, as install-hooks refuses one); and GET
+// /v1/doctor, which `wisp doctor` prints: wispd's version, the schema it
+// runs, the parked and interrupted runs, the failing event consumers, and
+// a config.toml that no longer decodes. A failure answers as wire.Error
+// with its errs code, and a read that finds the database damaged gives
+// the recovery steps. A tmux error while reading is logged once for each
 // change of its text.
 //
 // GET /v1/watch is the task watch (internal/taskwatch), which the
