@@ -35,10 +35,10 @@ type recordedRoute struct {
 	Answer     wire.RouterAnswer `json:"answer"`
 }
 
-// Each answer the router's tests run is wispd's: what permissions.Route
-// decides of the call, with the task's worktrees and their settings, as
-// the router route answers it (wire.NewRouterRepo), reading the settings
-// recorded. With -update-routes, it writes them in.
+// Each answer the router's tests run is wispd's: what the router route
+// answers of the call (answerFor), with the task's worktrees and their
+// settings, reading the settings recorded. With -update-routes, it writes
+// them in.
 func TestTheRoutersRecordedAnswersAreWispds(t *testing.T) {
 	data, err := os.ReadFile(routerAnswers)
 	if err != nil {
@@ -69,10 +69,7 @@ func TestTheRoutersRecordedAnswersAreWispds(t *testing.T) {
 		for _, rd := range r.Repos {
 			repos = append(repos, permissions.RepoDir{Name: rd.Name, Dir: rd.Dir})
 		}
-		var ans wire.RouterAnswer
-		for _, rp := range permissions.Route(r.Event, r.Call, repos, settings) {
-			ans.Repos = append(ans.Repos, wire.NewRouterRepo(rp.Name, rp.Dir, rp.Hooks, rp.Error, rp.Decision, rp.Rule))
-		}
+		ans := answerFor("", r.Event, r.Call, repos, settings)
 		if *updateRoutes {
 			r.Answer, r.Read = ans, read
 			continue
