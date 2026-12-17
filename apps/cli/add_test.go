@@ -24,9 +24,9 @@ import (
 	"wisp/lib/wire"
 )
 
-// runningAddWispd is a wispd for wisp add's client: POST /v1/tasks/add answers
-// the run started, with reply's lines and session, and records what it
-// was sent; the watch answers the run's end, as fakeWispd's does.
+// runningAddWispd is a wispd for wisp add's client: POST /v1/tasks/add
+// answers the run started, with reply's lines and session, and records
+// what it was sent; the watch answers the run's end, as fakeWispd's does.
 type runningAddWispd struct {
 	fakeWispd
 	reply wire.Started

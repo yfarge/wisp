@@ -226,7 +226,7 @@ func runHook(event string, stdin io.Reader, reach func() (hookReach, error), rea
 			// Claude's token waits on wispd's answer, and a miss leaves
 			// Claude with none, so wait as long as the router does: on a
 			// busy machine wispd can take longer than the hook budget.
-			r.budget = routerBudget()
+			r.budget = max(r.budget, routerBudget())
 		}
 	}
 	ans, ok := r.postHook(context.Background(), env, held.header())

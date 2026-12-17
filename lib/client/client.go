@@ -25,8 +25,9 @@ import (
 // wispd's answer to the router took up to about 220 ms, and a miss makes
 // Claude ask the user about the tool call. wispd answers in about 1 ms
 // when the machine isn't busy, so the wait is only paid when it is. A
-// SessionStart hook with Claude's env file waits RouterBudget too, since a
-// miss leaves Claude with no token; every other hook waits HookBudget.
+// SessionStart hook with Claude's env file waits RouterBudget too, for the
+// event and then for Claude's token, since a miss leaves Claude with no
+// token; every other hook waits HookBudget.
 const (
 	HookBudget    = 30 * time.Millisecond
 	RouterBudget  = time.Second
