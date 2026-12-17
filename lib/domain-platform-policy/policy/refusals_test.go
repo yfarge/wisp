@@ -1,12 +1,15 @@
 package policy
 
 import (
+	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -24,16 +27,37 @@ func TestRefuseAgentCallsMatchPolicy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	root := repoRoot(t)
-	fset := token.NewFileSet()
 	used := map[string]bool{}
-	err = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+	for key, at := range checkKeys(t, repoRoot(t)) {
+		if _, ok := p[key]; !ok && !unlisted[key] {
+			for _, pos := range at {
+				t.Errorf("%s: a check names %s, which is no rule in policy.yaml", pos, key)
+			}
+		}
+		used[key] = true
+	}
+	for key := range p {
+		if !used[key] {
+			t.Errorf("policy rule %s is checked by no check.Check or check.CheckActor call", key)
+		}
+	}
+}
+
+// checkKeys are the policy keys (resource/action) the checks in the Go
+// files under root name, each with where they name it. A check whose
+// resource and action aren't string literals fails t. It skips testdata,
+// prototype, and every folder whose name starts with a dot.
+func checkKeys(t *testing.T, root string) map[string][]token.Position {
+	t.Helper()
+	fset := token.NewFileSet()
+	keys := map[string][]token.Position{}
+	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
 		if d.IsDir() {
-			switch d.Name() {
-			case ".git", "testdata", "prototype":
+			// A dot-folder: see TestCheckKeysSkipsDotFolders.
+			if d.Name() == "testdata" || d.Name() == "prototype" || (path != root && strings.HasPrefix(d.Name(), ".")) {
 				return filepath.SkipDir
 			}
 			return nil
@@ -76,10 +100,7 @@ func TestRefuseAgentCallsMatchPolicy(t *testing.T) {
 				args = append(args, s)
 			}
 			key := args[0] + "/" + args[1]
-			if _, ok := p[key]; !ok && !unlisted[key] {
-				t.Errorf("%s: %s(%q, %q) names no rule in policy.yaml", pos, name, args[0], args[1])
-			}
-			used[key] = true
+			keys[key] = append(keys[key], pos)
 			return true
 		})
 		return nil
@@ -87,10 +108,30 @@ func TestRefuseAgentCallsMatchPolicy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for key := range p {
-		if !used[key] {
-			t.Errorf("policy rule %s is checked by no check.Check or check.CheckActor call", key)
+	return keys
+}
+
+// The walk skips a folder whose name starts with a dot. Go builds nothing
+// in one, and one may hold another checkout of wisp: Claude Code puts its
+// worktrees in .claude/worktrees, whose checks would be read as this
+// one's.
+func TestCheckKeysSkipsDotFolders(t *testing.T) {
+	root := t.TempDir()
+	const src = "package p\n\nimport \"wisp/lib/domain-platform-policy/check\"\n\nfunc f() { _ = check.Check(nil, %q, %q, check.Facts{}) }\n"
+	for dir, key := range map[string][2]string{
+		filepath.Join(root, "lib", "p"):                                  {"task", "remove"},
+		filepath.Join(root, ".claude", "worktrees", "other", "lib", "p"): {"task", "gone"},
+	} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
 		}
+		if err := os.WriteFile(filepath.Join(dir, "p.go"), fmt.Appendf(nil, src, key[0], key[1]), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got := slices.Sorted(maps.Keys(checkKeys(t, root)))
+	if !slices.Equal(got, []string{"task/remove"}) {
+		t.Errorf("checkKeys = %q, want only task/remove: .claude's isn't wisp's", got)
 	}
 }
 

@@ -501,3 +501,40 @@ func TestARefusalReachesAClientWithALargeRequest(t *testing.T) {
 		})
 	}
 }
+
+// A connection that never finishes its request's header is closed after
+// ReadHeaderTimeout, so it can't hold a connection open for good. A
+// stream, once its header is read, stays open past that timeout.
+func TestAPartialHeaderIsClosedAfterTheHeaderTimeout(t *testing.T) {
+	cfg := config(&logs{})
+	cfg.ReadHeaderTimeout = 100 * time.Millisecond
+	s := server.New(cfg)
+	s.Handle("/v1/stream", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		for _, line := range []string{"one\n", "two\n"} {
+			_, _ = io.WriteString(w, line)
+			w.(http.Flusher).Flush()
+			time.Sleep(300 * time.Millisecond)
+		}
+	}))
+	socket, _ := serve(t, s)
+
+	conn, err := net.Dial("unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	if _, err := io.WriteString(conn, "GET /v1/health HTTP/1.1\r\nHost: wispd\r\n"); err != nil {
+		t.Fatal(err)
+	}
+	if err := conn.SetReadDeadline(time.Now().Add(budget)); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := io.ReadAll(conn); err != nil {
+		t.Errorf("reading a connection with a partial header: %q, %v; want it closed", got, err)
+	}
+
+	_, got := raw(t, socket, "/v1/stream", map[string]string{wire.HeaderAPI: strconv.Itoa(wire.API)})
+	if got != "one\ntwo\n" {
+		t.Errorf("the stream gave %q, want both lines past the header timeout", got)
+	}
+}

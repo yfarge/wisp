@@ -18,6 +18,14 @@ import (
 // defaultShutdownGrace is how long Serve waits for requests to finish once its context ends.
 const defaultShutdownGrace = 5 * time.Second
 
+// defaultReadHeaderTimeout is how long a connection has to send its
+// request's header before the server closes it, so a client that stops
+// partway doesn't hold a connection for good. A client sends its header
+// as soon as it connects, so this is well above any client's budget. Only
+// the header is timed: a stream such as the picker's watch stays open for
+// good, so the server sets no ReadTimeout or WriteTimeout.
+const defaultReadHeaderTimeout = 10 * time.Second
+
 // Config is what the server says about the daemon, and whom it serves.
 type Config struct {
 	Build         string
@@ -26,7 +34,10 @@ type Config struct {
 	Exe           string
 	PeerOf        func(net.Conn) (caller.Peer, error) // caller.PeerOf by default
 	ShutdownGrace time.Duration                       // 5 s by default
-	Logf          func(format string, args ...any)    // logs nothing by default
+	// ReadHeaderTimeout is how long a connection has to send its request's
+	// header: 10 s by default (defaultReadHeaderTimeout).
+	ReadHeaderTimeout time.Duration
+	Logf              func(format string, args ...any) // logs nothing by default
 	// Restart, when set, serves POST /v1/restart: the reply is 202 {}, then
 	// Restart is called with the caller's pid. It must not block.
 	Restart func(peerPID int)
@@ -46,6 +57,9 @@ func New(cfg Config) *Server {
 	}
 	if cfg.ShutdownGrace <= 0 {
 		cfg.ShutdownGrace = defaultShutdownGrace
+	}
+	if cfg.ReadHeaderTimeout <= 0 {
+		cfg.ReadHeaderTimeout = defaultReadHeaderTimeout
 	}
 	if cfg.Logf == nil {
 		cfg.Logf = func(string, ...any) {}
@@ -76,9 +90,10 @@ func (s *Server) Handler() http.Handler {
 // It returns nil once ctx ends, or the error that stopped it serving sooner.
 func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
 	srv := &http.Server{
-		Handler:     s.Handler(),
-		BaseContext: func(net.Listener) context.Context { return ctx },
-		ConnContext: s.connContext,
+		Handler:           s.Handler(),
+		BaseContext:       func(net.Listener) context.Context { return ctx },
+		ConnContext:       s.connContext,
+		ReadHeaderTimeout: s.cfg.ReadHeaderTimeout,
 	}
 	served := make(chan error, 1)
 	go func() { served <- srv.Serve(ln) }()

@@ -155,10 +155,10 @@ const hookUsage = "usage: wisp hook claude <event>"
 // RunHook handles `wisp hook claude <event>`, which Claude Code's hooks
 // call with the event's JSON on stdin. It reads its tmux pane, and posts
 // the event to wispd (POST /v1/hooks/claude), which applies it, within the
-// hook budget; it prints wispd's answer for Claude. On a miss it spools
-// the event for wispd to apply when it starts. It never opens the store,
-// and fails only on its usage: a status problem must not get in the
-// agent's way.
+// hook budget (the router's for a SessionStart with Claude's env file); it
+// prints wispd's answer for Claude. On a miss it spools the event for
+// wispd to apply when it starts. It never opens the store, and fails only
+// on its usage: a status problem must not get in the agent's way.
 //
 // Agents may run it: Claude Code's hooks run it as the agent. Stage 7's
 // caller check scopes it.
@@ -223,6 +223,10 @@ func runHook(event string, stdin io.Reader, reach func() (hookReach, error), rea
 		if envFile = r.getenv("CLAUDE_ENV_FILE"); envFile != "" {
 			held, err = readClaudeTokens(envFile)
 			logErr("reading Claude's env file", err)
+			// Claude's token waits on wispd's answer, and a miss leaves
+			// Claude with none, so wait as long as the router does: on a
+			// busy machine wispd can take longer than the hook budget.
+			r.budget = max(r.budget, routerBudget())
 		}
 	}
 	ans, ok := r.postHook(context.Background(), env, held.header())

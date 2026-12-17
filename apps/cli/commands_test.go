@@ -4,6 +4,8 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"io/fs"
+	"maps"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -85,16 +87,18 @@ var commandClass = map[string]string{
 	"agent": open,
 }
 
-// appSources are the packages whose functions calls reads, by the
-// prefix their names take in it: each app main.go runs a command in, as
-// <package>.<name>, this one (cli.) among them. A command main.go runs in
+// appSources are the apps whose functions calls reads, by the prefix
+// their names take in it, and their folders, each read with every folder
+// below it: each app main.go runs a command in, as <package>.<name>, this
+// one (cli.) among them. A package below an app takes its import path
+// under wisp/apps/ as its prefix (picker/pick.). A command main.go runs in
 // a package not here fails TestEveryCommandHasAClass: its class couldn't
 // be checked.
 var appSources = map[string]string{
-	"cli.":    "*.go",
-	"picker.": filepath.Join("..", "picker", "*.go"),
-	"hooks.":  filepath.Join("..", "hooks", "*.go"),
-	"wispd.":  filepath.Join("..", "wispd", "*.go"),
+	"cli.":    ".",
+	"picker.": filepath.Join("..", "picker"),
+	"hooks.":  filepath.Join("..", "hooks"),
+	"wispd.":  filepath.Join("..", "wispd"),
 }
 
 // mainCommands reads the switch in main.go's run: each command name and
@@ -161,30 +165,52 @@ func mainCommands(t *testing.T) map[string]string {
 }
 
 // calls maps each function in appSources, its name with its package's
-// prefix, to the functions it calls by name (with the same prefix), and
-// to policycheck.Check and policycheck.CheckActor, the policy's checks.
-// Every function is in it, those that call nothing too.
+// prefix, to the functions it calls by name (with their package's prefix,
+// in its own package or another of the apps'), and to policycheck.Check
+// and policycheck.CheckActor, the policy's checks. Every function is in
+// it, those that call nothing too.
 func calls(t *testing.T) map[string][]string {
 	t.Helper()
 	out := map[string][]string{}
 	fset := token.NewFileSet()
-	for prefix, glob := range appSources {
-		callsIn(t, fset, glob, prefix, out)
+	for prefix, dir := range appSources {
+		err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+			if err != nil || !d.IsDir() {
+				return err
+			}
+			if d.Name() == "testdata" {
+				return filepath.SkipDir
+			}
+			rel, err := filepath.Rel(dir, path)
+			if err != nil {
+				return err
+			}
+			p := prefix
+			if rel != "." {
+				p = strings.TrimSuffix(prefix, ".") + "/" + filepath.ToSlash(rel) + "."
+			}
+			callsIn(t, fset, path, p, out)
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
 	}
 	return out
 }
 
-// callsIn adds the calls of the functions in the files glob matches to
-// out, each function's name and its package's calls by name with prefix
-// before them.
-func callsIn(t *testing.T, fset *token.FileSet, glob, prefix string, out map[string][]string) {
+// policyCheck is the import path of the policy's checks.
+const policyCheck = "wisp/lib/domain-platform-policy/check"
+
+// callsIn adds the calls of the functions in dir's Go files to out, each
+// function's name with prefix before it. A call in its own package takes
+// prefix too; one of another package of the apps takes its import path
+// under wisp/apps/ (cli., picker/pick.).
+func callsIn(t *testing.T, fset *token.FileSet, dir, prefix string, out map[string][]string) {
 	t.Helper()
-	names, err := filepath.Glob(glob)
+	names, err := filepath.Glob(filepath.Join(dir, "*.go"))
 	if err != nil {
 		t.Fatal(err)
-	}
-	if len(names) == 0 {
-		t.Fatalf("no files match %s", glob)
 	}
 	for _, name := range names {
 		if strings.HasSuffix(name, "_test.go") {
@@ -194,29 +220,49 @@ func callsIn(t *testing.T, fset *token.FileSet, glob, prefix string, out map[str
 		if err != nil {
 			t.Fatal(err)
 		}
+		// imports are the packages this file names, by their name in it:
+		// policycheck for the policy's checks, or an app's prefix.
+		imports := map[string]string{}
+		for _, imp := range f.Imports {
+			path, _ := strconv.Unquote(imp.Path.Value)
+			local := filepath.Base(path)
+			if imp.Name != nil {
+				local = imp.Name.Name
+			}
+			switch {
+			case path == policyCheck:
+				imports[local] = "policycheck."
+			case strings.HasPrefix(path, "wisp/apps/"):
+				imports[local] = strings.TrimPrefix(path, "wisp/apps/") + "."
+			}
+		}
 		for _, d := range f.Decls {
 			fn, ok := d.(*ast.FuncDecl)
 			if !ok || fn.Recv != nil || fn.Body == nil {
 				continue
 			}
-			if _, ok := out[prefix+fn.Name.Name]; !ok {
-				out[prefix+fn.Name.Name] = nil
+			from := prefix + fn.Name.Name
+			if _, ok := out[from]; !ok {
+				out[from] = nil
 			}
 			ast.Inspect(fn.Body, func(n ast.Node) bool {
 				call, ok := n.(*ast.CallExpr)
 				if !ok {
 					return true
 				}
-				from := prefix + fn.Name.Name
 				switch fun := call.Fun.(type) {
 				case *ast.Ident:
 					out[from] = append(out[from], prefix+fun.Name)
 				case *ast.SelectorExpr:
-					if x, ok := fun.X.(*ast.Ident); ok && x.Name == "policycheck" && fun.Sel.Name == "Check" {
-						out[from] = append(out[from], "policycheck.Check")
+					x, ok := fun.X.(*ast.Ident)
+					if !ok {
+						break
 					}
-					if x, ok := fun.X.(*ast.Ident); ok && x.Name == "policycheck" && fun.Sel.Name == "CheckActor" {
-						out[from] = append(out[from], "policycheck.CheckActor")
+					switch pkg := imports[x.Name]; {
+					case pkg == "policycheck." && (fun.Sel.Name == "Check" || fun.Sel.Name == "CheckActor"):
+						out[from] = append(out[from], pkg+fun.Sel.Name)
+					case pkg != "" && pkg != "policycheck.":
+						out[from] = append(out[from], pkg+fun.Sel.Name)
 					}
 				}
 				return true
@@ -278,4 +324,58 @@ func TestEveryCommandHasAClass(t *testing.T) {
 			t.Errorf("commandClass names %s, which main.go doesn't run", name)
 		}
 	}
+}
+
+// calls reads every folder of each app, its packages below it too, so a
+// command whose policy check is in one of them is seen to ask it.
+func TestCallsReadsEveryFolderOfTheApps(t *testing.T) {
+	graph := calls(t)
+	err := filepath.WalkDir("..", func(path string, d fs.DirEntry, err error) error {
+		if err != nil || !d.IsDir() {
+			return err
+		}
+		if d.Name() == "testdata" {
+			return filepath.SkipDir
+		}
+		if !declaresAFunction(t, path) {
+			return nil
+		}
+		rel, err := filepath.Rel("..", path)
+		if err != nil {
+			return err
+		}
+		prefix := filepath.ToSlash(rel) + "."
+		if !slices.ContainsFunc(slices.Collect(maps.Keys(graph)), func(fn string) bool { return strings.HasPrefix(fn, prefix) }) {
+			t.Errorf("calls read no function of apps/%s", rel)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+// declaresAFunction reports whether a Go file in dir, not a test's,
+// declares a function that isn't a method.
+func declaresAFunction(t *testing.T, dir string) bool {
+	t.Helper()
+	names, err := filepath.Glob(filepath.Join(dir, "*.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range names {
+		if strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		f, err := parser.ParseFile(token.NewFileSet(), name, nil, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, d := range f.Decls {
+			if fn, ok := d.(*ast.FuncDecl); ok && fn.Recv == nil {
+				return true
+			}
+		}
+	}
+	return false
 }

@@ -1,8 +1,10 @@
 package hooks
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"wisp/lib/common/errs"
@@ -14,7 +16,17 @@ import (
 // folder of their own. They never touch your tmux, config, state or
 // worktrees.
 
-func TestMain(m *testing.M) { os.Exit(testkit.Main(m)) }
+// TestMain also fails a run that left a recorded router answer unrouted
+// (orphanRoutes).
+func TestMain(m *testing.M) {
+	code := testkit.Main(m)
+	if orphans := orphanRoutes(); code == 0 && len(orphans) > 0 {
+		fmt.Fprintf(os.Stderr, "%s holds answers no routing test routes; remove them, or record them again (see hook_route_test.go): %s\n",
+			routesFile, strings.Join(orphans, ", "))
+		code = 1
+	}
+	os.Exit(code)
+}
 
 // usageErr checks that err is a usage text, printed as it is: code usage,
 // Plain, and the text want.

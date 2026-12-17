@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,8 +14,11 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"wisp/apps/cli/skill"
+	"wisp/lib/client"
+	"wisp/lib/client/clienttest"
 	"wisp/lib/common/errs"
 	"wisp/lib/testkit"
 	"wisp/lib/wire"
@@ -652,5 +656,32 @@ func TestAnUpgradeLinksSkillsAfterWispdRestarts(t *testing.T) {
 	}
 	if !strings.HasSuffix(out, "wisp: linked 1 skill in feat-x\n") || strings.Contains(out, "not linking") {
 		t.Errorf("install-hooks wrote\n%s\nwant it to end with the linked line, and no warning", out)
+	}
+}
+
+// trustEarly's read of the config only decides whether install-hooks
+// trusts the tasks folder now or later, so a wispd slow to give its config
+// is a miss at client.ProbeBudget, not at client.ReadBudget: install-hooks
+// trusts later, without waiting.
+func TestTrustEarlyGivesUpOnASlowConfigAtTheProbeBudget(t *testing.T) {
+	p := clienttest.Stub(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case wire.PathHealth:
+			_ = json.NewEncoder(w).Encode(wire.Health{OK: true})
+		case wire.PathConfig:
+			select {
+			case <-r.Context().Done():
+			case <-time.After(client.ReadBudget + time.Second):
+			}
+		}
+	}))
+	start := time.Now()
+	line, later := trustEarly(context.Background(), client.Reach{Paths: p})
+	took := time.Since(start)
+	if line != "" || !later {
+		t.Errorf("trustEarly = %q, %v; want nothing said and later", line, later)
+	}
+	if took >= client.ReadBudget/2 {
+		t.Errorf("trustEarly took %v, want a miss at the probe budget (%v)", took, client.ProbeBudget)
 	}
 }

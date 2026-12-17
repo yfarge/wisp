@@ -327,3 +327,82 @@ func TestAClaudeHooksApplyErrorReachesItsStderr(t *testing.T) {
 		})
 	}
 }
+
+// On a busy machine wispd can take longer than the hook budget to answer
+// SessionStart, and Claude's env file would then get no token. So a
+// SessionStart with an env file waits routerBudget for wispd; other
+// events, and a SessionStart with no env file, keep the hook budget.
+func TestASessionStartWaitsTheRoutersBudgetForAToken(t *testing.T) {
+	fresh := issueToken(t)
+	slow := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case wire.PathHooks + "claude":
+			time.Sleep(200 * time.Millisecond)
+			_ = json.NewEncoder(w).Encode(wire.HookAnswer{Tokens: &wire.HeldVerdict{}})
+		case wire.PathOwnAgent:
+			_ = json.NewEncoder(w).Encode(wire.AgentToken{Token: fresh})
+		}
+	})
+	read := paneIn("/tmp/tmux-test/default")
+	in := `{"session_id":"C","source":"startup"}`
+
+	ht := newHookTest(t, slow, client.HookBudget)
+	file := filepath.Join(t.TempDir(), "claude-env.sh")
+	if err := os.WriteFile(file, []byte("export A=1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ht.envMap["TMUX_PANE"], ht.envMap["CLAUDE_ENV_FILE"] = "%5", file
+	reach := func() (hookReach, error) { return ht.reach, nil }
+	if err := runHook("SessionStart", strings.NewReader(in), reach, read); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(file); string(b) != "export A=1\nexport WISP_AGENT="+fresh+"\n" {
+		t.Errorf("Claude's env file = %q, want wispd's token after its slow answer", b)
+	}
+	if ids := ht.spooled(); len(ids) != 0 {
+		t.Errorf("spooled %v, want nothing: wispd took SessionStart", ids)
+	}
+
+	for _, c := range []struct{ name, event string }{
+		{"Stop", "Stop"},
+		{"SessionStart with no env file", "SessionStart"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			ht := newHookTest(t, slow, client.HookBudget)
+			ht.envMap["TMUX_PANE"] = "%5"
+			reach := func() (hookReach, error) { return ht.reach, nil }
+			if err := runHook(c.event, strings.NewReader(in), reach, read); err != nil {
+				t.Fatal(err)
+			}
+			if ids := ht.spooled(); len(ids) != 1 {
+				t.Errorf("spooled %v, want the %s: it keeps the hook budget", ids, c.event)
+			}
+		})
+	}
+}
+
+// wispd decides whose token /v1/agents/own gives by reading ps and tmux,
+// which can take longer than a probe on a busy machine. The hook waits the
+// router's budget for it, so Claude's env file still gets the token.
+func TestTheTokenRequestWaitsTheRoutersBudget(t *testing.T) {
+	fresh := issueToken(t)
+	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case wire.PathHooks + "claude":
+			_ = json.NewEncoder(w).Encode(wire.HookAnswer{Tokens: &wire.HeldVerdict{}})
+		case wire.PathOwnAgent:
+			time.Sleep(client.ProbeBudget + 200*time.Millisecond)
+			_ = json.NewEncoder(w).Encode(wire.AgentToken{Token: fresh})
+		}
+	})
+	ht := newHookTest(t, h, client.HookBudget)
+	file := filepath.Join(t.TempDir(), "claude-env.sh")
+	ht.envMap["TMUX_PANE"], ht.envMap["CLAUDE_ENV_FILE"] = "%5", file
+	reach := func() (hookReach, error) { return ht.reach, nil }
+	if err := runHook("SessionStart", strings.NewReader(`{"session_id":"C","source":"startup"}`), reach, paneIn("/tmp/tmux-test/default")); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(file); string(b) != "export WISP_AGENT="+fresh+"\n" {
+		t.Errorf("Claude's env file = %q, want wispd's token after its slow answer", b)
+	}
+}

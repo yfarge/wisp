@@ -63,9 +63,19 @@ func (d Deps) router(w http.ResponseWriter, r *http.Request) {
 			repos = append(repos, permissions.RepoDir{Name: m.RepoName, Dir: m.Path})
 		}
 	}
-	ans.Task = t.Name
-	for _, rp := range permissions.Route(call.Event, call.Input, repos, permissions.ReadSettings) {
+	write(w, answerFor(t.Name, call.Event, call.Input, repos, permissions.ReadSettings), nil)
+}
+
+// answerFor is the router route's answer to a call of event with input
+// in task, whose worktrees are repos: for each repo the call is about, its
+// matching hooks, its settings' error, and on PreToolUse its rules'
+// decision (permissions.Route), reading each repo's settings file with
+// settings. The router's recorded answers are checked against it
+// (TestTheRoutersRecordedAnswersAreWispds).
+func answerFor(task, event string, input json.RawMessage, repos []permissions.RepoDir, settings func(dir string) ([]byte, error)) wire.RouterAnswer {
+	ans := wire.RouterAnswer{Task: task, Repos: []wire.RouterRepo{}}
+	for _, rp := range permissions.Route(event, input, repos, settings) {
 		ans.Repos = append(ans.Repos, wire.NewRouterRepo(rp.Name, rp.Dir, rp.Hooks, rp.Error, rp.Decision, rp.Rule))
 	}
-	write(w, ans, nil)
+	return ans
 }

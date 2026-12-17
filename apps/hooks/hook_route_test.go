@@ -25,9 +25,11 @@ import (
 // decides it, crosses the wire as wispd's answer, and is run as _hook
 // runs it (taskhook.Run). wispd's answers are recorded, one for each call
 // these tests route, in routesFile: routed checks that a recording is of
-// its call, with the same repos and settings, and runs its answer. wispd's
-// TestTheRoutersRecordedAnswersAreWispds checks that each recorded answer
-// is what wispd decides (permissions.Route), with the settings it read.
+// its call, with the same repos and settings, and runs its answer, and a
+// run of every test fails on a recording no test routed (orphanRoutes).
+// wispd's TestTheRoutersRecordedAnswersAreWispds checks that each recorded
+// answer is what wispd's router route answers (answerFor), with the
+// settings it read.
 //
 // A new or changed call is recorded in two steps: these tests, run with
 // -record-routes, write the calls, and wispd's, run with -update-routes,
@@ -64,15 +66,17 @@ type repoDir struct {
 	Dir  string `json:"dir"`
 }
 
-// routes are the recordings, read once, and how many calls each test has
-// routed so far, by its run (so -count runs a test again as it ran):
-// a test's nth call is its recording named <test>#<n>.
+// routes are the recordings, read once, how many calls each test has
+// routed so far, by its run (so -count runs a test again as it ran), and
+// the recordings routed: a test's nth call is its recording named
+// <test>#<n>.
 var routes struct {
 	once sync.Once
 	mu   sync.Mutex
 	all  []recordedRoute
 	err  error
 	seen map[*testing.T]int
+	used map[string]bool
 }
 
 // routed routes one call as wispd and _hook do between them: wispd's
@@ -89,7 +93,7 @@ func routed(t *testing.T, f *fakeRepos, event string, in []byte, repos []repoDir
 		if errors.Is(err, fs.ErrNotExist) && *recordRoutes {
 			err = nil
 		}
-		routes.err, routes.seen = err, map[*testing.T]int{}
+		routes.err, routes.seen, routes.used = err, map[*testing.T]int{}, map[string]bool{}
 	})
 	if routes.err != nil {
 		t.Fatalf("reading %s: %v", routesFile, routes.err)
@@ -106,6 +110,7 @@ func routed(t *testing.T, f *fakeRepos, event string, in []byte, repos []repoDir
 	var rec recordedRoute
 	if i >= 0 {
 		rec = routes.all[i]
+		routes.used[rec.Name] = true
 	}
 	routes.mu.Unlock()
 	switch {
@@ -116,6 +121,31 @@ func routed(t *testing.T, f *fakeRepos, event string, in []byte, repos []repoDir
 	}
 	f.read = append(f.read, rec.Read...)
 	return taskhook.Run(event, routerAnswer(rec.Answer), in, f.run)
+}
+
+// orphanRoutes names the recordings in routesFile that no routing test
+// routed: a test renamed or removed, or one that routes fewer calls than
+// it did. TestMain fails the run on one. Only a run of every test routes
+// every recording, so a run that picks its tests (-run, -skip), or that
+// routed nothing, finds none.
+func orphanRoutes() []string {
+	for _, name := range []string{"test.run", "test.skip"} {
+		if f := flag.Lookup(name); f != nil && f.Value.String() != "" {
+			return nil
+		}
+	}
+	routes.mu.Lock()
+	defer routes.mu.Unlock()
+	if len(routes.used) == 0 {
+		return nil
+	}
+	var orphans []string
+	for _, r := range routes.all {
+		if !routes.used[r.Name] {
+			orphans = append(orphans, r.Name)
+		}
+	}
+	return orphans
 }
 
 // sameCall reports whether a and b are recordings of one call, with the

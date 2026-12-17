@@ -24,10 +24,10 @@ import (
 	"wisp/lib/wire"
 )
 
-// addWispd is a wispd for wisp add's client: POST /v1/tasks/add answers
-// the run started, with reply's lines and session, and records what it
-// was sent; the watch answers the run's end, as fakeWispd's does.
-type addWispd struct {
+// runningAddWispd is a wispd for wisp add's client: POST /v1/tasks/add
+// answers the run started, with reply's lines and session, and records
+// what it was sent; the watch answers the run's end, as fakeWispd's does.
+type runningAddWispd struct {
 	fakeWispd
 	reply wire.Started
 	mu    sync.Mutex
@@ -37,7 +37,7 @@ type addWispd struct {
 	events []string
 }
 
-func (f *addWispd) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+func (f *runningAddWispd) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodPost && r.URL.Path == wire.PathAddTask {
 		f.mu.Lock()
 		_ = json.NewDecoder(r.Body).Decode(&f.sent)
@@ -48,7 +48,7 @@ func (f *addWispd) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	f.fakeWispd.ServeHTTP(w, r)
 }
 
-func (f *addWispd) note(e string) {
+func (f *runningAddWispd) note(e string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.events = append(f.events, e)
@@ -56,7 +56,7 @@ func (f *addWispd) note(e string) {
 
 // addClient serves f, and gives a client of it; the command's attach is
 // noted on f, never run.
-func addClient(t *testing.T, f *addWispd) *client.Client {
+func addClient(t *testing.T, f *runningAddWispd) *client.Client {
 	t.Helper()
 	f.watch = func(int) ([]wire.RunUpdate, bool) {
 		f.note("watched")
@@ -74,7 +74,7 @@ func addClient(t *testing.T, f *addWispd) *client.Client {
 // wispd, as wisp add did once it ran the add itself: the client attaches,
 // not wispd. With --no-attach it doesn't.
 func TestAddAttachesAfterTheRun(t *testing.T) {
-	f := &addWispd{reply: wire.Started{ID: started.ID, DisplayID: started.DisplayID, Attach: "X"}}
+	f := &runningAddWispd{reply: wire.Started{ID: started.ID, DisplayID: started.DisplayID, Attach: "X"}}
 	c := addClient(t, f)
 	signals(t)
 	var err error
@@ -89,7 +89,7 @@ func TestAddAttachesAfterTheRun(t *testing.T) {
 		t.Errorf("events %q, want %q: the attach after the run", f.events, want)
 	}
 
-	f = &addWispd{reply: wire.Started{ID: started.ID, DisplayID: started.DisplayID}}
+	f = &runningAddWispd{reply: wire.Started{ID: started.ID, DisplayID: started.DisplayID}}
 	c = addClient(t, f)
 	captured(t, func() { err = addThroughWispd(context.Background(), c, wire.AddTask{Name: "X", NoAttach: true}) })
 	if err != nil {
@@ -107,7 +107,7 @@ func TestAddAttachesAfterTheRun(t *testing.T) {
 // in it) says wispd's lines, on their streams, and neither watches nor
 // attaches, as before.
 func TestAnAddWithNothingToRunSaysWispdsLines(t *testing.T) {
-	f := &addWispd{reply: wire.Started{NoRun: true, Lines: []wire.Line{{Text: "wisp: backend is already in X", Stream: wire.StreamOut}}}}
+	f := &runningAddWispd{reply: wire.Started{NoRun: true, Lines: []wire.Line{{Text: "wisp: backend is already in X", Stream: wire.StreamOut}}}}
 	c := addClient(t, f)
 	signals(t)
 	var err error
@@ -153,11 +153,11 @@ func TestAWatchStartedUnderNohupIgnoresTheHangup(t *testing.T) {
 	}
 }
 
-// addsWispd is a wispd on a daemonFixture's socket for wisp add's
+// refusingAddWispd is a wispd on a daemonFixture's socket for wisp add's
 // tests. It answers its version as build, which POST /v1/restart makes
 // this build, and refuses each add with refusal, keeping what each add
 // sent and the build that answered it.
-type addsWispd struct {
+type refusingAddWispd struct {
 	mu       sync.Mutex
 	build    string
 	refusal  wire.Error
@@ -165,7 +165,7 @@ type addsWispd struct {
 	answered []string
 }
 
-func (f *addsWispd) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+func (f *refusingAddWispd) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	switch {
@@ -193,7 +193,7 @@ func (f *addsWispd) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 // adds are what each add sent, and the build that answered it.
-func (f *addsWispd) adds() ([]wire.AddTask, []string) {
+func (f *refusingAddWispd) adds() ([]wire.AddTask, []string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return slices.Clone(f.sent), slices.Clone(f.answered)
@@ -208,8 +208,8 @@ func named(sent []wire.AddTask) []string {
 	return out
 }
 
-// serveAdds serves w on the fixture's socket until the test ends.
-func (f *daemonFixture) serveAdds(t *testing.T, w *addsWispd) {
+// serveRefusingAdds serves w on the fixture's socket until the test ends.
+func (f *daemonFixture) serveRefusingAdds(t *testing.T, w *refusingAddWispd) {
 	t.Helper()
 	if err := os.MkdirAll(filepath.Dir(f.paths.Socket), 0o700); err != nil {
 		t.Fatal(err)
@@ -232,8 +232,8 @@ const badName = "invalid name 'a b': must contain only alphanumeric characters, 
 // (Decision 22).
 func TestABadNameIsWispdsToRefuse(t *testing.T) {
 	f := newDaemonFixture(t, nil)
-	w := &addsWispd{build: wire.ThisBuild(), refusal: wire.Error{Code: string(errs.Usage), Message: badName}}
-	f.serveAdds(t, w)
+	w := &refusingAddWispd{build: wire.ThisBuild(), refusal: wire.Error{Code: string(errs.Usage), Message: badName}}
+	f.serveRefusingAdds(t, w)
 	signals(t)
 	codeErr(t, RunAdd([]string{"a b"}), errs.Usage, badName)
 	if sent, _ := w.adds(); len(sent) != 1 || sent[0].Name != "a b" || len(sent[0].Repos) != 0 {
@@ -275,8 +275,8 @@ func TestWithWispdDownARenameToABadNameOrAnAddOutsideARepoSaysOnlyThat(t *testin
 // missing brief is the error, and wispd isn't asked (Decision 22).
 func TestAddReadsTheBriefBeforeWispdChecksTheName(t *testing.T) {
 	f := newDaemonFixture(t, nil)
-	w := &addsWispd{build: wire.ThisBuild(), refusal: wire.Error{Code: string(errs.Usage), Message: badName}}
-	f.serveAdds(t, w)
+	w := &refusingAddWispd{build: wire.ThisBuild(), refusal: wire.Error{Code: string(errs.Usage), Message: badName}}
+	f.serveRefusingAdds(t, w)
 	signals(t)
 	missing := filepath.Join(t.TempDir(), "brief.md")
 	err := RunAdd([]string{"a b", "--brief", missing})
@@ -294,8 +294,8 @@ func TestAddReadsTheBriefBeforeWispdChecksTheName(t *testing.T) {
 // every command does (client.Ensure), so the add reaches the new build.
 func TestAnAddWithNoReposAsksOnlyTheNewBuild(t *testing.T) {
 	f := newDaemonFixture(t, nil)
-	w := &addsWispd{build: "oldbuild", refusal: wire.Error{Code: string(errs.Usage), Message: badName}}
-	f.serveAdds(t, w)
+	w := &refusingAddWispd{build: "oldbuild", refusal: wire.Error{Code: string(errs.Usage), Message: badName}}
+	f.serveRefusingAdds(t, w)
 	f.launchctl.Answer("print", loadedPrint(process.Self(), 4242), 0) // launchd runs this wisp
 	signals(t)
 	codeErr(t, RunAdd([]string{"a b"}), errs.Usage, badName)

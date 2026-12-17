@@ -73,12 +73,14 @@ func (r hookReach) postHook(ctx context.Context, env wire.HookEnvelope, held str
 // (client.SpoolHook).
 func (r hookReach) spool(env wire.HookEnvelope) { client.SpoolHook(r.paths, env, r.kick, r.now()) }
 
-// ownToken asks wispd, once, within client.ProbeBudget, for a token of
-// the open agent of this hook's pane (POST /v1/agents/own, which finds the
-// pane from the hook's processes). It sends no token: WISP_AGENT is unset
-// when tokenForClaude asks.
+// ownToken asks wispd, once, within routerBudget, for a token of the open
+// agent of this hook's pane (POST /v1/agents/own, which finds the pane
+// from the hook's processes). wispd reads ps and tmux to answer, which
+// can take a few hundred ms on a busy machine, and a miss leaves Claude
+// with no token. It sends no token: WISP_AGENT is unset when
+// tokenForClaude asks.
 func (r hookReach) ownToken() (string, error) {
-	got, err := r.client().OwnAgent(context.Background(), client.ProbeBudget)
+	got, err := r.client().OwnAgent(context.Background(), routerBudget())
 	return got.Token, err
 }
 

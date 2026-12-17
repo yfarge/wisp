@@ -5,10 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -670,5 +672,37 @@ func TestTheRoutersEnvelopesCarryItsPane(t *testing.T) {
 	_, posted := stub.sent()
 	if len(posted) != 1 || posted[0].Pane != "%5" || posted[0].TmuxSocket != "/tmp/tmux-1/default" || posted[0].WsPane != "qid::pane:x" {
 		t.Errorf("posted %+v, want the error from %%5 with its server and tag", posted)
+	}
+}
+
+// A PreToolUse payload as Claude Code gives it, with the common fields
+// and the tool's (testdata/pre-tool-use.json), is routed: wispd is sent
+// the event, the folder and the call, and the repo's Edit hook gets the
+// payload on its stdin as Claude wrote it, and blocks.
+func TestTheRouterRoutesARecordedPreToolUse(t *testing.T) {
+	in, err := os.ReadFile(filepath.Join("testdata", "pre-tool-use.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	backend := t.TempDir()
+	stub := &stubWispd{t: t, task: "feat", answer: backendAnswer(t, backend, `[{"type": "command", "command": "cat > stdin.json; exit 2"}]`, false)}
+	_, d := routerTest(t, stub, time.Second)
+	if exit, out, errOut := runRouter(d, "PreToolUse", in); exit != 2 {
+		t.Errorf("exit %d, stdout %q, stderr %q; want the hook's block, 2", exit, out, errOut)
+	}
+	calls, _ := stub.sent()
+	if len(calls) != 1 || calls[0].Event != "PreToolUse" || calls[0].Cwd != "/t/feat/backend" {
+		t.Fatalf("asked wispd %+v, want PreToolUse from /t/feat/backend", calls)
+	}
+	var sent map[string]any
+	if err := json.Unmarshal(calls[0].Input, &sent); err != nil {
+		t.Fatal(err)
+	}
+	if got := slices.Sorted(maps.Keys(sent)); !slices.Equal(got, []string{"cwd", "tool_input", "tool_name"}) {
+		t.Errorf("sent wispd %v, want only the tool, its input and the folder", got)
+	}
+	got, err := os.ReadFile(filepath.Join(backend, "stdin.json"))
+	if err != nil || !bytes.Equal(got, in) {
+		t.Errorf("the hook read %q (%v), want the payload as recorded", got, err)
 	}
 }
