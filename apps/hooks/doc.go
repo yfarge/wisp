@@ -5,8 +5,9 @@
 // (RunSnapshot).
 //
 // Each one hands what it read to wispd over the socket, within a budget
-// (client.HookBudget; client.RouterBudget for the router and the status
-// line), and never opens the store. When wispd doesn't answer in time, a
+// (client.HookBudget; client.RouterBudget for the router, the status line
+// and a SessionStart that gives Claude's env file its token), and never
+// opens the store. When wispd doesn't answer in time, a
 // hook or a pane command leaves its envelope in the spool for wispd to
 // apply when it starts, and kicks launchd; the status line prints nothing,
 // and snapshot drops its ask, as wispd's own chores capture the sessions.
