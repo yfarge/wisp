@@ -1,10 +1,12 @@
 package cli
 
 import (
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"wisp/lib/testkit"
 	"wisp/lib/wire"
 )
 
@@ -135,5 +137,23 @@ func TestRunLineIsOneLine(t *testing.T) {
 		Reason: "conflict:\nbackend has\tchanges"})
 	if want := "remove parked at trash:backend: conflict: backend has changes; wisp workflow show ab12cd34"; got != want {
 		t.Errorf("runLine = %q, want %q", got, want)
+	}
+}
+
+// wisp info says config.toml's warnings, a line each on stderr, before
+// what it shows, as list does: wispd reads the config, and info asks it
+// for them (GET /v1/config).
+func TestInfoWarnsAboutARenamedKey(t *testing.T) {
+	home := testkit.IsolatedState(t, "[hooks]\nafter-workspace-rename = [\"x\"]\n").Home
+	path := filepath.Join(home, ".config", "wisp", "config.toml")
+	var runErr error
+	var out string
+	errOut := stderrOf(t, func() { out = stdoutOf(t, func() { runErr = RunInfo([]string{"nope"}) }) })
+	want := "wisp: config: after-workspace-rename is now after-worktree-rename; rename it in " + path + "\n"
+	if errOut != want {
+		t.Errorf("info wrote %q on stderr, want %q", errOut, want)
+	}
+	if runErr == nil || out != "" {
+		t.Errorf("RunInfo of no task = %v, stdout %q; want an error and nothing on stdout", runErr, out)
 	}
 }

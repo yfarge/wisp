@@ -1,0 +1,1 @@
+{"session_id":"C","transcript_path":"","cwd":"/t/feat/backend","permission_mode":"default","hook_event_name":"PreToolUse","tool_name":"Edit","tool_input":{"file_path":"/t/feat/backend/main.go","old_string":"a","new_string":"b","replace_all":false},"tool_use_id":"toolu_01"}
