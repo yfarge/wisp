@@ -167,15 +167,16 @@ func wispdClient(r client.Reach) *client.Client {
 }
 
 // trustEarly is trustTasksFolder, when r's wispd already answers and
-// gives its config: the line to say, and later false. Otherwise it says
-// nothing, and later is true: install-hooks trusts once installDaemon
-// has a wispd of this build answering.
+// gives its config within client.ProbeBudget: the line to say, and later
+// false. Otherwise it says nothing, and later is true: install-hooks
+// trusts once installDaemon has a wispd of this build answering. A miss
+// here only puts the trust off, so it waits no longer than a probe.
 func trustEarly(ctx context.Context, r client.Reach) (line string, later bool) {
 	c := wispdClient(r)
 	if !c.Up(ctx, client.ProbeBudget) {
 		return "", true
 	}
-	rep, err := c.Config(ctx, client.ReadBudget)
+	rep, err := c.Config(ctx, client.ProbeBudget)
 	if err != nil {
 		return "", true // as from a wispd of a build without GET /v1/config
 	}
