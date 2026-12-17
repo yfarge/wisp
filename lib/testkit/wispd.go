@@ -3,6 +3,7 @@ package testkit
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -261,10 +262,64 @@ func (d *DaemonProc) Stop(t *testing.T) {
 	select {
 	case <-d.done:
 	case <-time.After(5 * time.Second):
-		t.Errorf("wisp _daemon (pid %d) didn't stop within 5 s of SIGTERM; killing it", d.cmd.Process.Pid)
+		pid := d.cmd.Process.Pid
+		t.Errorf("wisp _daemon (pid %d) didn't stop within 5 s of SIGTERM; killing it", pid)
+		d.explainStuck(t)
 		_ = d.cmd.Process.Signal(syscall.SIGKILL)
-		<-d.done
+		select {
+		case <-d.done:
+		case <-time.After(5 * time.Second):
+			t.Errorf("wisp _daemon (pid %d): its stderr is still open 5 s after SIGKILL; a process it started holds it", pid)
+		}
 	}
+}
+
+// explainStuck logs what a daemon that didn't stop after SIGTERM is doing,
+// for the next time it happens. When its process has exited, Wait is still
+// waiting for its stderr to close: a process it started holds it. When the
+// process still runs, it logs each thread's state, then sends SIGQUIT, on
+// which the Go runtime writes every goroutine's stack to stderr, which
+// Stop logs, and exits.
+func (d *DaemonProc) explainStuck(t *testing.T) {
+	t.Helper()
+	pid := d.cmd.Process.Pid
+	if err := syscall.Kill(pid, 0); errors.Is(err, syscall.ESRCH) { // signal 0 sends nothing
+		t.Logf("wisp _daemon (pid %d) has exited, but a process it started still holds its stderr", pid)
+		return
+	}
+	if threads := threadStates(pid); threads != "" {
+		t.Logf("wisp _daemon (pid %d) threads (id, state, kernel wait):\n%s", pid, threads)
+	}
+	_ = d.cmd.Process.Signal(syscall.SIGQUIT)
+	select {
+	case <-d.done:
+	case <-time.After(2 * time.Second): // a thread stuck in the kernel can't take the signal
+	}
+}
+
+// threadStates is each thread of process pid as Linux's /proc gives it:
+// its id, its state (D: waiting on the disk, S: sleeping, R: running) and
+// the kernel function it waits in. It is "" where there is no /proc.
+func threadStates(pid int) string {
+	dir := fmt.Sprintf("/proc/%d/task", pid)
+	tasks, err := os.ReadDir(dir)
+	if err != nil {
+		return ""
+	}
+	var b strings.Builder
+	for _, task := range tasks {
+		stat, _ := os.ReadFile(filepath.Join(dir, task.Name(), "stat"))
+		wchan, _ := os.ReadFile(filepath.Join(dir, task.Name(), "wchan"))
+		// stat reads "tid (name) state ...": the state follows the last ")".
+		state := "?"
+		if i := bytes.LastIndexByte(stat, ')'); i >= 0 {
+			if f := strings.Fields(string(stat[i+1:])); len(f) > 0 {
+				state = f[0]
+			}
+		}
+		fmt.Fprintf(&b, "%s %s %s\n", task.Name(), state, wchan)
+	}
+	return b.String()
 }
 
 // Signal sends sig to the daemon's pid, and fails the test when it can't.
