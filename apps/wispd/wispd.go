@@ -167,10 +167,10 @@ type Options struct {
 	// (test/steps); tests add theirs.
 	Workflows []run.Workflow
 	// ReleaseWait is how long wispd waits, once ctx has ended, for its runs
-	// to stop after their current activity (5 s, under launchd's 20 s); the
-	// rest are left interrupted, for the next wispd. On a restart it waits
-	// for each, serving meanwhile, until ctx ends: then ReleaseWait more at
-	// most.
+	// to stop after their current activity (5 s, under the 20 s of launchd's
+	// default ExitTimeOut); the rest are left interrupted, for the next
+	// wispd. On a restart it waits for each, serving meanwhile, until ctx
+	// ends: then ReleaseWait more at most.
 	ReleaseWait time.Duration
 }
 
@@ -342,7 +342,8 @@ func Run(ctx context.Context, opts Options) (err error) {
 		return err
 	}
 	// The close checkpoints the WAL into wisp.db, after the stop line: on a
-	// busy disk it can take seconds, which launchd's 20 s allow.
+	// busy disk it can take seconds, which launchd's default ExitTimeOut
+	// (20 s) allows.
 	defer func() {
 		time.Sleep(storeCloseWait()) // a test build's stand-in for a slow close
 		if cerr := st.Close(); cerr != nil {

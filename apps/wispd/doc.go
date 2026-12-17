@@ -203,7 +203,10 @@
 // and is left running with no owner, for the next wispd, and refuses new
 // runs (conflict: wispd is restarting; try again in a moment); once its
 // context ends, before or during that wait, it waits 5 s at most
-// (Options.ReleaseWait). A watch of a run it has released gets no update
+// (Options.ReleaseWait). After its stop line it closes the store, whose
+// last checkpoint a busy disk can hold up for seconds; a test build's
+// wispd started with WISP_TEST_STORE_CLOSE_WAIT=<duration> waits that long
+// first, standing in for such a close. A watch of a run it has released gets no update
 // until wispd stops serving, which cuts it short: the watcher reads the
 // run again from the next wispd. Its headers go at once, so the watcher
 // doesn't wait for them in vain. A run's lines go only to its watchers,

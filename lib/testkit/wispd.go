@@ -210,9 +210,9 @@ func WispdEnv(home, state string) []string {
 }
 
 // stopWait is how long a daemon has to exit after SIGTERM: launchd's
-// ExitTimeOut, which it gets outside the tests. Its stop can take seconds:
-// up to ReleaseWait (5 s) for its runs, then its store's close, whose last
-// checkpoint a busy disk can hold up.
+// default ExitTimeOut, which it gets outside the tests (wisp's plist sets
+// none). Its stop can take seconds: up to ReleaseWait (5 s) for its runs,
+// then its store's close, whose last checkpoint a busy disk can hold up.
 const stopWait = 20 * time.Second
 
 // StartDaemon runs the test-built wisp _daemon with env; it stops it by
@@ -289,7 +289,9 @@ func (d *DaemonProc) Stop(t *testing.T) {
 func (d *DaemonProc) explainStuck(t *testing.T) {
 	t.Helper()
 	pid := d.cmd.Process.Pid
-	if err := syscall.Kill(pid, 0); errors.Is(err, syscall.ESRCH) { // signal 0 sends nothing
+	// Signal 0 sends nothing. Through Process it fails once Wait has reaped
+	// the process, so it never reaches another process given the same pid.
+	if err := d.cmd.Process.Signal(syscall.Signal(0)); errors.Is(err, os.ErrProcessDone) {
 		t.Logf("wisp _daemon (pid %d) has exited, but a process it started still holds its stderr", pid)
 		return
 	}
