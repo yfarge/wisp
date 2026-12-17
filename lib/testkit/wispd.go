@@ -209,8 +209,14 @@ func WispdEnv(home, state string) []string {
 		"WISP_NOTIFIER=log:" + filepath.Join(state, "notes.log"), "WISP_TEST_CHORES=manual"}
 }
 
+// stopWait is how long a daemon has to exit after SIGTERM: launchd's
+// ExitTimeOut, which it gets outside the tests. Its stop can take seconds:
+// up to ReleaseWait (5 s) for its runs, then its store's close, whose last
+// checkpoint a busy disk can hold up.
+const stopWait = 20 * time.Second
+
 // StartDaemon runs the test-built wisp _daemon with env; it stops it by
-// SIGTERM to its pid in Cleanup, then SIGKILL after 5 s.
+// SIGTERM to its pid in Cleanup, then SIGKILL after stopWait.
 func StartDaemon(t *testing.T, env []string) *DaemonProc {
 	t.Helper()
 	d := LaunchDaemon(t, env)
@@ -246,7 +252,7 @@ func LaunchDaemonFrom(t *testing.T, exe string, env []string) *DaemonProc {
 }
 
 // Stop ends the daemon, unless it has ended: SIGTERM to its pid, then
-// SIGKILL after 5 s. When the test failed, it logs the daemon's stderr.
+// SIGKILL after stopWait. When the test failed, it logs the daemon's stderr.
 func (d *DaemonProc) Stop(t *testing.T) {
 	t.Helper()
 	defer func() {
@@ -261,9 +267,9 @@ func (d *DaemonProc) Stop(t *testing.T) {
 	_ = d.cmd.Process.Signal(syscall.SIGTERM) // only the pid this test started; it may have just exited
 	select {
 	case <-d.done:
-	case <-time.After(5 * time.Second):
+	case <-time.After(stopWait):
 		pid := d.cmd.Process.Pid
-		t.Errorf("wisp _daemon (pid %d) didn't stop within 5 s of SIGTERM; killing it", pid)
+		t.Errorf("wisp _daemon (pid %d) didn't stop within %s of SIGTERM; killing it", pid, stopWait)
 		d.explainStuck(t)
 		_ = d.cmd.Process.Signal(syscall.SIGKILL)
 		select {
@@ -330,14 +336,15 @@ func (d *DaemonProc) Signal(t *testing.T, sig os.Signal) {
 	}
 }
 
-// ExitCode waits for the daemon to exit and returns its code (-1 for a signal).
+// ExitCode waits for the daemon to exit, stopWait at most, and returns its
+// code (-1 for a signal).
 func (d *DaemonProc) ExitCode(t *testing.T) int {
 	t.Helper()
 	select {
 	case <-d.done:
 		return d.cmd.ProcessState.ExitCode()
-	case <-time.After(10 * time.Second):
-		t.Fatalf("wisp _daemon (pid %d) didn't exit within 10 s", d.cmd.Process.Pid)
+	case <-time.After(stopWait):
+		t.Fatalf("wisp _daemon (pid %d) didn't exit within %s", d.cmd.Process.Pid, stopWait)
 		return 0
 	}
 }

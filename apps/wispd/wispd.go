@@ -341,7 +341,10 @@ func Run(ctx context.Context, opts Options) (err error) {
 	if err != nil {
 		return err
 	}
+	// The close checkpoints the WAL into wisp.db, after the stop line: on a
+	// busy disk it can take seconds, which launchd's 20 s allow.
 	defer func() {
+		time.Sleep(storeCloseWait()) // a test build's stand-in for a slow close
 		if cerr := st.Close(); cerr != nil {
 			cerr = fmt.Errorf("close the store: %w", cerr)
 			if started { // as the lock's release: before that, the start failure carries it

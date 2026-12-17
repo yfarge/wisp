@@ -40,6 +40,21 @@ func TestDaemonServesAndStopsOnSIGTERM(t *testing.T) {
 	}
 }
 
+// A wispd that has logged its stop line can still be closing its store,
+// whose last checkpoint a busy disk can hold up for seconds (here, a test
+// build's wait stands in for it). Stop waits for it as launchd does, and
+// doesn't call it stuck.
+func TestStopWaitsForAWispdStillClosingItsStore(t *testing.T) {
+	state, p := testkit.DaemonState(t)
+	d := testkit.LaunchDaemon(t, append(testkit.WispdEnv(t.TempDir(), state), "WISP_TEST_STORE_CLOSE_WAIT=6s"))
+	testkit.WaitHealthy(t, p.Socket)
+
+	d.Stop(t) // fails the test if it gives up on the daemon
+	if !strings.Contains(d.Log(), "wispd stopped") {
+		t.Errorf("stderr lacks the stop line:\n%s", d.Log())
+	}
+}
+
 func TestDaemonAfterKill9ServesAgain(t *testing.T) {
 	state, p := testkit.DaemonState(t)
 	socket := p.Socket
