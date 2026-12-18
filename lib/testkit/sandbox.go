@@ -28,8 +28,8 @@ var (
 
 // AgentEnv is what makes a wisp an agent's in these tests: AI_AGENT, as
 // Claude Code sets it in the commands it runs. CLAUDECODE alone is no
-// agent (caller.Decide), and a test's own processes have no harness
-// between them and a pane.
+// agent (caller.Decide), and in tests the parent walk stops at the go
+// test binary, so the Claude running the tests isn't counted.
 const AgentEnv = "AI_AGENT=claude-code"
 
 // Sandbox is what a test runs the real wisp binary against: a fake HOME,
