@@ -14,12 +14,12 @@ import (
 	"wisp/lib/wire"
 )
 
-// routerTask adds task ENG-1 with a backend worktree, and gives the
-// worktree's folder: a router call made there is ENG-1's.
+// routerTask adds task cache-tab with a backend worktree, and gives the
+// worktree's folder: a router call made there is cache-tab's.
 func (f *fixture) routerTask() string {
 	f.t.Helper()
-	folder := filepath.Join(f.t.TempDir(), "ENG-1")
-	w := tasktest.MustAdd(f.t, f.st, &task.Worktree{Name: "ENG-1", Repo: "github.com/acme/backend", RepoName: "backend",
+	folder := filepath.Join(f.t.TempDir(), "cache-tab")
+	w := tasktest.MustAdd(f.t, f.st, &task.Worktree{Name: "cache-tab", Repo: "github.com/acme/backend", RepoName: "backend",
 		Path: filepath.Join(folder, "backend"), CreatedAt: base}, folder)
 	return w.Path
 }
@@ -74,8 +74,8 @@ func TestARoutersBlockIsRecordedByThePanesAgent(t *testing.T) {
 	}
 	e := got[0]
 	want := map[string]any{"event": "PreToolUse", "tool": "Bash", "hook": "permissions.deny: Bash(rm *)", "repo": "backend", "target": "rm -rf x"}
-	if e.Task != "ENG-1" || e.Repo != "backend" || !reflect.DeepEqual(e.Detail, want) || !e.At.Equal(at(10)) {
-		t.Errorf("the event = %+v, want %v in ENG-1 at %v", e, want, at(10))
+	if e.Task != "cache-tab" || e.Repo != "backend" || !reflect.DeepEqual(e.Detail, want) || !e.At.Equal(at(10)) {
+		t.Errorf("the event = %+v, want %v in cache-tab at %v", e, want, at(10))
 	}
 	wantBy := log.Source{Kind: actor.Agent, Task: "feat", TaskID: string(featID), Pane: string(featPane), AgentID: string(open)}
 	if e.Source != wantBy {
@@ -96,8 +96,8 @@ func TestARoutersErrorIsRecorded(t *testing.T) {
 		t.Fatalf("router_error events = %+v, want 2", got)
 	}
 	// Newest first.
-	if e := got[0]; e.Task != "ENG-1" || e.Detail["event"] != "PostToolUse" || e.Detail["error"] != "panic: boom" || e.Actor.Kind != actor.Agent {
-		t.Errorf("the crash's event = %+v, want ENG-1's PostToolUse, by an agent", e)
+	if e := got[0]; e.Task != "cache-tab" || e.Detail["event"] != "PostToolUse" || e.Detail["error"] != "panic: boom" || e.Actor.Kind != actor.Agent {
+		t.Errorf("the crash's event = %+v, want cache-tab's PostToolUse, by an agent", e)
 	}
 	if e := got[1]; e.Task != "" || !reflect.DeepEqual(e.Detail, map[string]any{"event": "PreToolUse", "error": "the call isn't JSON"}) {
 		t.Errorf("the bad input's event = %+v, want no task", e)
@@ -120,8 +120,8 @@ func TestARouterEnvelopeWithNoPaneIsRecordedByAnAgent(t *testing.T) {
 		t.Fatalf("hook_blocked events = %+v, want 2", got)
 	}
 	for _, e := range got {
-		if e.Source != (log.Source{Kind: actor.Agent}) || e.Task != "ENG-1" {
-			t.Errorf("the event = %+v, want ENG-1's, by an agent", e)
+		if e.Source != (log.Source{Kind: actor.Agent}) || e.Task != "cache-tab" {
+			t.Errorf("the event = %+v, want cache-tab's, by an agent", e)
 		}
 	}
 }

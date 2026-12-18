@@ -10,7 +10,7 @@ import (
 
 func TestInsertGivesAnIDAndRefusesATakenName(t *testing.T) {
 	st := testStore(t)
-	w := mustInsert(t, st, newWorktree("backend", "ENG-1"))
+	w := mustInsert(t, st, newWorktree("backend", "cache-tab"))
 	id, err := qid.ParseOf[qid.Worktree](string(w.ID))
 	if err != nil {
 		t.Fatal(err)
@@ -22,16 +22,16 @@ func TestInsertGivesAnIDAndRefusesATakenName(t *testing.T) {
 	if want := w.CreatedAt.Truncate(time.Millisecond); !id.Qid().Time().Equal(want) {
 		t.Errorf("the qid's time = %v, want created_at's millisecond, %v", id.Qid().Time(), want)
 	}
-	if got := mustResolve(t, st, "backend/ENG-1"); got != *w {
+	if got := mustResolve(t, st, "backend/cache-tab"); got != *w {
 		t.Errorf("Resolve after Insert = %+v, want %+v", got, *w)
 	}
 
-	err = Insert(st.DB, newWorktree("backend", "ENG-1"))
-	if err == nil || !strings.Contains(err.Error(), "worktree 'backend/ENG-1' already exists") {
-		t.Errorf("second Insert of backend/ENG-1 = %v, want 'worktree 'backend/ENG-1' already exists'", err)
+	err = Insert(st.DB, newWorktree("backend", "cache-tab"))
+	if err == nil || !strings.Contains(err.Error(), "worktree 'backend/cache-tab' already exists") {
+		t.Errorf("second Insert of backend/cache-tab = %v, want 'worktree 'backend/cache-tab' already exists'", err)
 	}
-	if err := Insert(st.DB, newWorktree("frontend", "ENG-1")); err != nil {
-		t.Errorf("Insert of frontend/ENG-1: %v", err)
+	if err := Insert(st.DB, newWorktree("frontend", "cache-tab")); err != nil {
+		t.Errorf("Insert of frontend/cache-tab: %v", err)
 	}
 }
 

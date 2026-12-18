@@ -1112,7 +1112,7 @@ func TestMigration12CopiesSessionsSnapshotsAndPortBlocks(t *testing.T) {
 	layout := `{"windows": [ {"name":"é é","layout":"b25d,80x24,0,0,1"} ],  "x":1.50}`
 	execAll(t, st,
 		fmt.Sprintf(`INSERT INTO task (id, tmux_name, folder, is_task, number, stopped, last_window, snapshot, snapshot_at)
-			VALUES ('a', 'ENG-1', '/t/a', 1, 3, 1, '@2', '%s', '2026-12-09T10:00:00.000000000Z')`, layout),
+			VALUES ('a', 'cache-tab', '/t/a', 1, 3, 1, '@2', '%s', '2026-12-09T10:00:00.000000000Z')`, layout),
 		"INSERT INTO task (id, tmux_name, folder) VALUES ('b', 'backend/b', '/wt/b')",
 		"INSERT INTO pane (id, task_id, tmux_pane, window) VALUES ('p1', 'a', NULL, '@1'), ('p2', 'a', NULL, '@2'), ('p3', 'b', '%3', '@1')",
 	)
@@ -1148,7 +1148,7 @@ func TestMigration12CopiesSessionsSnapshotsAndPortBlocks(t *testing.T) {
 	}
 	rows.Close()
 	want := []session{
-		{"a", "a", "ENG-1", 1, sql.NullString{String: "@2", Valid: true}},
+		{"a", "a", "cache-tab", 1, sql.NullString{String: "@2", Valid: true}},
 		{"b", "b", "backend/b", 0, sql.NullString{}},
 	}
 	if fmt.Sprint(sessions) != fmt.Sprint(want) {
@@ -1290,8 +1290,8 @@ func noViolations(t *testing.T, st *Store) {
 
 func TestMigration13LeavesTaskAndPaneWithTheirOwnColumns(t *testing.T) {
 	st := openAt12(t,
-		"INSERT INTO task (id, tmux_name, folder) VALUES ('a', 'ENG-1', '/t/a')",
-		"INSERT INTO session (id, key, tmux_name) VALUES ('a', 'a', 'ENG-1')",
+		"INSERT INTO task (id, tmux_name, folder) VALUES ('a', 'cache-tab', '/t/a')",
+		"INSERT INTO session (id, key, tmux_name) VALUES ('a', 'a', 'cache-tab')",
 		"INSERT INTO pane (id, task_id, session_id, created_at) VALUES ('p1', 'a', 'a', '2026-12-09T10:00:00.000000000Z')")
 
 	for table, want := range map[string]string{
@@ -1323,10 +1323,10 @@ func TestMigration13LeavesTaskAndPaneWithTheirOwnColumns(t *testing.T) {
 
 func TestMigration13KeepsTheReferencesToTask(t *testing.T) {
 	st := openAt12(t,
-		"INSERT INTO task (id, tmux_name, folder) VALUES ('a', 'ENG-1', '/t/a'), ('b', 'ENG-2', '/t/b')",
-		"INSERT INTO session (id, key, tmux_name) VALUES ('a', 'a', 'ENG-1'), ('b', 'b', 'ENG-2')",
+		"INSERT INTO task (id, tmux_name, folder) VALUES ('a', 'cache-tab', '/t/a'), ('b', 'fix-login', '/t/b')",
+		"INSERT INTO session (id, key, tmux_name) VALUES ('a', 'a', 'cache-tab'), ('b', 'b', 'fix-login')",
 		`INSERT INTO worktree (id, task_id, repo, repo_name, name, path, created_at)
-			VALUES ('w1', 'a', 'github.com/x/backend', 'backend', 'ENG-1', '/t/a/backend', '2026-12-01T09:00:00.000000000Z')`,
+			VALUES ('w1', 'a', 'github.com/x/backend', 'backend', 'cache-tab', '/t/a/backend', '2026-12-01T09:00:00.000000000Z')`,
 		"INSERT INTO pane (id, task_id, session_id, created_at) VALUES ('pa', 'a', 'a', 'now'), ('pb', 'b', 'b', 'now')",
 		`INSERT INTO agent (id, task_id, pane_id, harness, started_at) VALUES
 			('aa', 'a', 'pa', 'claude', '2026-12-09T10:00:00.000000000Z'),
@@ -1364,31 +1364,31 @@ func TestMigration13KeepsTheReferencesToTask(t *testing.T) {
 
 func TestMigration13CopiesEachTasksName(t *testing.T) {
 	st := openAt12(t,
-		"INSERT INTO task (id, tmux_name, folder, is_task) VALUES ('a', 'ENG-1', '/t/a', 1), ('b', 'backend/feat', '/wt/backend/feat', 0)",
-		"INSERT INTO session (id, key, tmux_name) VALUES ('a', 'a', 'ENG-1'), ('b', 'b', 'backend/feat')",
+		"INSERT INTO task (id, tmux_name, folder, is_task) VALUES ('a', 'cache-tab', '/t/a', 1), ('b', 'backend/feat', '/wt/backend/feat', 0)",
+		"INSERT INTO session (id, key, tmux_name) VALUES ('a', 'a', 'cache-tab'), ('b', 'b', 'backend/feat')",
 		`INSERT INTO worktree (id, task_id, repo, repo_name, name, path, created_at) VALUES
-			('w1', 'a', 'github.com/x/backend', 'backend', 'ENG-1', '/t/a/backend', '2026-12-01T09:00:00.000000000Z'),
+			('w1', 'a', 'github.com/x/backend', 'backend', 'cache-tab', '/t/a/backend', '2026-12-01T09:00:00.000000000Z'),
 			('w2', 'b', 'github.com/x/backend', 'backend', 'feat', '/wt/backend/feat', '2026-12-01T09:00:00.000000000Z')`)
 
-	for id, want := range map[string]string{"a": "ENG-1", "b": "backend/feat"} {
+	for id, want := range map[string]string{"a": "cache-tab", "b": "backend/feat"} {
 		var name string
 		if err := st.DB.QueryRow("SELECT name FROM task WHERE id = ?", id).Scan(&name); err != nil || name != want {
 			t.Errorf("task %s's name = %q, %v; want %q", id, name, err, want)
 		}
 	}
-	if _, err := st.DB.Exec("INSERT INTO task (id, name, folder, created_at) VALUES ('c', 'ENG-1', '/t/c', 'now')"); err == nil {
-		t.Error("a second task called ENG-1 was inserted")
+	if _, err := st.DB.Exec("INSERT INTO task (id, name, folder, created_at) VALUES ('c', 'cache-tab', '/t/c', 'now')"); err == nil {
+		t.Error("a second task called cache-tab was inserted")
 	}
 }
 
 func TestMigration13DatesEachTaskByItsOldestWorktree(t *testing.T) {
 	before := time.Now()
 	st := openAt12(t,
-		"INSERT INTO task (id, tmux_name, folder) VALUES ('a', 'ENG-1', '/t/a'), ('b', 'ENG-2', '/t/b')",
-		"INSERT INTO session (id, key, tmux_name) VALUES ('a', 'a', 'ENG-1'), ('b', 'b', 'ENG-2')",
+		"INSERT INTO task (id, tmux_name, folder) VALUES ('a', 'cache-tab', '/t/a'), ('b', 'fix-login', '/t/b')",
+		"INSERT INTO session (id, key, tmux_name) VALUES ('a', 'a', 'cache-tab'), ('b', 'b', 'fix-login')",
 		`INSERT INTO worktree (id, task_id, repo, repo_name, name, path, created_at) VALUES
-			('w1', 'a', 'github.com/x/backend', 'backend', 'ENG-1', '/t/a/backend', '2026-12-05T09:00:00.000000000Z'),
-			('w2', 'a', 'github.com/x/frontend', 'frontend', 'ENG-1', '/t/a/frontend', '2026-11-20T09:00:00.000000000Z')`)
+			('w1', 'a', 'github.com/x/backend', 'backend', 'cache-tab', '/t/a/backend', '2026-12-05T09:00:00.000000000Z'),
+			('w2', 'a', 'github.com/x/frontend', 'frontend', 'cache-tab', '/t/a/frontend', '2026-11-20T09:00:00.000000000Z')`)
 	after := time.Now()
 
 	var created string
@@ -1431,8 +1431,8 @@ func TestMigration13KeepsPaneRowOrder(t *testing.T) {
 	p := testPath(t)
 	st := openAt(t, p, 12)
 	execAll(t, st,
-		"INSERT INTO task (id, tmux_name, folder) VALUES ('a', 'ENG-1', '/t/a')",
-		"INSERT INTO session (id, key, tmux_name) VALUES ('a', 'a', 'ENG-1')",
+		"INSERT INTO task (id, tmux_name, folder) VALUES ('a', 'cache-tab', '/t/a')",
+		"INSERT INTO session (id, key, tmux_name) VALUES ('a', 'a', 'cache-tab')",
 		// Out of id order, with a gap: the picker lists panes by rowid.
 		`INSERT INTO pane (id, task_id, session_id, created_at) VALUES
 			('zz', 'a', 'a', 'now'), ('gone', 'a', 'a', 'now'), ('mm', 'a', 'a', 'now'), ('aa', 'a', 'a', 'now')`,
@@ -1464,8 +1464,8 @@ func TestDeletingASessionTakesItsPanes(t *testing.T) {
 	a, g1 := qidtest.ID[qid.Task](1), qidtest.ID[qid.Agent](1)
 	p1, p2, p3 := qidtest.ID[qid.Pane](1), qidtest.ID[qid.Pane](2), qidtest.ID[qid.Pane](3)
 	execAll(t, st,
-		fmt.Sprintf("INSERT INTO task (id, display_id, name, folder, created_at) VALUES ('%s', '%s', 'ENG-1', '/t/a', 'now')", a, a.DisplayID()),
-		fmt.Sprintf("INSERT INTO session (id, key, tmux_name) VALUES ('s1', '%s', 'ENG-1'), ('s2', 'b', 'ENG-2')", a),
+		fmt.Sprintf("INSERT INTO task (id, display_id, name, folder, created_at) VALUES ('%s', '%s', 'cache-tab', '/t/a', 'now')", a, a.DisplayID()),
+		fmt.Sprintf("INSERT INTO session (id, key, tmux_name) VALUES ('s1', '%s', 'cache-tab'), ('s2', 'b', 'fix-login')", a),
 		fmt.Sprintf("INSERT INTO pane (id, display_id, session_id, created_at) VALUES ('%s', '%s', 's1', 'now'), ('%s', '%s', 's1', 'now'), ('%s', '%s', 's2', 'now')",
 			p1, p1.DisplayID(), p2, p2.DisplayID(), p3, p3.DisplayID()),
 		fmt.Sprintf("INSERT INTO agent (id, display_id, task_id, pane_id, harness, started_at) VALUES ('%s', '%s', '%s', '%s', 'claude', 'now')",
@@ -1488,12 +1488,12 @@ func TestMigration13TopsUpWhatMigration12Missed(t *testing.T) {
 	layout := `{"windows": [ {"name":"é"} ]}`
 	st := openAt12(t,
 		fmt.Sprintf(`INSERT INTO task (id, tmux_name, folder, number, stopped, last_window, snapshot, snapshot_at) VALUES
-			('a', 'ENG-1', '/t/a', 3, 0, NULL, '%s', '2026-12-09T10:00:00.000000000Z'),
+			('a', 'cache-tab', '/t/a', 3, 0, NULL, '%s', '2026-12-09T10:00:00.000000000Z'),
 			('b', 'backend/b', '/wt/backend/b', NULL, 1, '@2', NULL, NULL),
-			('c', 'ENG-3', '/t/c', 4, 0, NULL, '{"old":1}', '2026-12-01T10:00:00.000000000Z')`, layout),
+			('c', 'move-docs', '/t/c', 4, 0, NULL, '{"old":1}', '2026-12-01T10:00:00.000000000Z')`, layout),
 		// a has a session but no snapshot or port block; b has no session.
 		// c has all three, newer than its old columns.
-		"INSERT INTO session (id, key, tmux_name) VALUES ('a', 'a', 'ENG-1'), ('c', 'c', 'ENG-3')",
+		"INSERT INTO session (id, key, tmux_name) VALUES ('a', 'a', 'cache-tab'), ('c', 'c', 'move-docs')",
 		`INSERT INTO snapshot (session_id, layout, taken_at) VALUES ('c', '{"new":1}', '2026-12-08T10:00:00.000000000Z')`,
 		`INSERT INTO port_block (task_id, number, assigned_at) VALUES ('c', 5, '2026-12-08T10:00:00.000000000Z')`,
 		"INSERT INTO pane (id, task_id, session_id, created_at) VALUES ('p1', 'a', NULL, NULL), ('p2', 'c', 'c', '2026-12-08T10:00:00.000000000Z')")
@@ -1573,10 +1573,10 @@ func TestMigration13DeletesSessionsAndPortBlocksWhoseTaskIsGone(t *testing.T) {
 		// them. a's number and b's tmux name are held by rows of a task
 		// that's gone.
 		`INSERT INTO task (id, tmux_name, folder, number) VALUES
-			('a', 'ENG-1', '/t/a', 3),
-			('b', 'ENG-2', '/t/b', NULL)`,
+			('a', 'cache-tab', '/t/a', 3),
+			('b', 'fix-login', '/t/b', NULL)`,
 		"INSERT INTO port_block (task_id, number, assigned_at) VALUES ('gone', 3, '2026-12-08T10:00:00.000000000Z')",
-		"INSERT INTO session (id, key, tmux_name) VALUES ('gone', 'gone', 'ENG-2')",
+		"INSERT INTO session (id, key, tmux_name) VALUES ('gone', 'gone', 'fix-login')",
 		`INSERT INTO snapshot (session_id, layout, taken_at) VALUES ('gone', '{}', '2026-12-08T10:00:00.000000000Z')`,
 		// A pane in the gone session, and an agent of b's in it.
 		"INSERT INTO pane (id, task_id, session_id, created_at) VALUES ('p1', 'b', 'gone', '2026-12-08T10:00:00.000000000Z')",
@@ -1587,8 +1587,8 @@ func TestMigration13DeletesSessionsAndPortBlocksWhoseTaskIsGone(t *testing.T) {
 		t.Errorf("a's number = %d, %v; want 3", number, err)
 	}
 	var tmuxName string
-	if err := st.DB.QueryRow("SELECT tmux_name FROM session WHERE key = 'b'").Scan(&tmuxName); err != nil || tmuxName != "ENG-2" {
-		t.Errorf("b's session = %q, %v; want ENG-2", tmuxName, err)
+	if err := st.DB.QueryRow("SELECT tmux_name FROM session WHERE key = 'b'").Scan(&tmuxName); err != nil || tmuxName != "fix-login" {
+		t.Errorf("b's session = %q, %v; want fix-login", tmuxName, err)
 	}
 	for table, want := range map[string]int{"session": 2, "port_block": 1, "snapshot": 0, "pane": 0} {
 		if got := count(t, st, table); got != want {
@@ -1607,12 +1607,12 @@ func TestMigration14RecordsEachWorktreesTask(t *testing.T) {
 	st := openAt(t, p, 13)
 	execAll(t, st,
 		`INSERT INTO task (id, name, folder, created_at) VALUES
-			('a', 'ENG-1', '/t/a', '2026-12-01T09:00:00.000000000Z'),
-			('b', 'ENG-2', '/t/b', '2026-12-01T09:00:00.000000000Z')`,
+			('a', 'cache-tab', '/t/a', '2026-12-01T09:00:00.000000000Z'),
+			('b', 'fix-login', '/t/b', '2026-12-01T09:00:00.000000000Z')`,
 		`INSERT INTO worktree (id, task_id, repo, repo_name, name, path, created_at) VALUES
-			('w1', 'a', 'github.com/x/backend', 'backend', 'ENG-1', '/t/a/backend', '2026-12-01T09:00:00.000000000Z'),
-			('w2', 'a', 'github.com/x/frontend', 'frontend', 'ENG-1', '/t/a/frontend', '2026-12-01T09:00:00.000000000Z'),
-			('w3', 'b', 'github.com/x/backend', 'backend', 'ENG-2', '/t/b/backend', '2026-12-01T09:00:00.000000000Z')`)
+			('w1', 'a', 'github.com/x/backend', 'backend', 'cache-tab', '/t/a/backend', '2026-12-01T09:00:00.000000000Z'),
+			('w2', 'a', 'github.com/x/frontend', 'frontend', 'cache-tab', '/t/a/frontend', '2026-12-01T09:00:00.000000000Z'),
+			('w3', 'b', 'github.com/x/backend', 'backend', 'fix-login', '/t/b/backend', '2026-12-01T09:00:00.000000000Z')`)
 	st.Close()
 
 	st, err := openAtPath(p, 14)
@@ -1671,10 +1671,10 @@ func TestTaskMemberReferences(t *testing.T) {
 	// task_member refers to w1: each failed delete is task_member's doing.
 	execAll(t, st,
 		`INSERT INTO task (id, name, folder, created_at) VALUES
-			('a', 'ENG-1', '/t/a', '2026-12-01T09:00:00.000000000Z'),
-			('b', 'ENG-2', '/t/b', '2026-12-01T09:00:00.000000000Z')`,
+			('a', 'cache-tab', '/t/a', '2026-12-01T09:00:00.000000000Z'),
+			('b', 'fix-login', '/t/b', '2026-12-01T09:00:00.000000000Z')`,
 		`INSERT INTO worktree (id, task_id, repo, repo_name, name, path, created_at)
-			VALUES ('w1', 'b', 'github.com/x/backend', 'backend', 'ENG-1', '/t/a/backend', '2026-12-01T09:00:00.000000000Z')`,
+			VALUES ('w1', 'b', 'github.com/x/backend', 'backend', 'cache-tab', '/t/a/backend', '2026-12-01T09:00:00.000000000Z')`,
 		"INSERT INTO task_member (worktree_id, task_id) VALUES ('w1', 'a')")
 
 	if _, err := st.DB.Exec("DELETE FROM task WHERE id = 'a'"); err == nil || !strings.Contains(err.Error(), "FOREIGN KEY constraint failed") {
@@ -1751,9 +1751,9 @@ func wantWorktreeColumns(t *testing.T, db *sql.DB) {
 
 func TestMigration15LeavesWorktreeWithItsOwnColumns(t *testing.T) {
 	st := openAt14(t,
-		"INSERT INTO task (id, name, folder, created_at) VALUES ('a', 'ENG-1', '/t/a', 'now')",
+		"INSERT INTO task (id, name, folder, created_at) VALUES ('a', 'cache-tab', '/t/a', 'now')",
 		`INSERT INTO worktree (id, task_id, repo, repo_name, name, path, created_at)
-			VALUES ('w1', 'a', 'github.com/x/backend', 'backend', 'ENG-1', '/t/a/backend', 'now')`,
+			VALUES ('w1', 'a', 'github.com/x/backend', 'backend', 'cache-tab', '/t/a/backend', 'now')`,
 		"INSERT INTO task_member (worktree_id, task_id) VALUES ('w1', 'a')")
 
 	wantWorktreeColumns(t, st.DB)
@@ -1769,19 +1769,19 @@ func TestMigration15LeavesWorktreeWithItsOwnColumns(t *testing.T) {
 		t.Error("table worktree_new is still there")
 	}
 	_, err := st.DB.Exec(`INSERT INTO worktree (id, repo, repo_name, name, path, created_at)
-		VALUES ('w2', 'github.com/x/backend', 'backend', 'ENG-1', '/t/b/backend', 'now')`)
+		VALUES ('w2', 'github.com/x/backend', 'backend', 'cache-tab', '/t/b/backend', 'now')`)
 	if err == nil || !strings.Contains(err.Error(), "UNIQUE constraint failed: worktree.repo, worktree.name") {
-		t.Errorf("a second backend/ENG-1 = %v, want UNIQUE to refuse it", err)
+		t.Errorf("a second backend/cache-tab = %v, want UNIQUE to refuse it", err)
 	}
 	noViolations(t, st)
 }
 
 func TestMigration15KeepsTheReferencesToWorktree(t *testing.T) {
 	st := openAt14(t,
-		"INSERT INTO task (id, name, folder, created_at) VALUES ('a', 'ENG-1', '/t/a', 'now'), ('b', 'ENG-2', '/t/b', 'now')",
+		"INSERT INTO task (id, name, folder, created_at) VALUES ('a', 'cache-tab', '/t/a', 'now'), ('b', 'fix-login', '/t/b', 'now')",
 		`INSERT INTO worktree (id, task_id, repo, repo_name, name, path, created_at) VALUES
-			('w1', 'a', 'github.com/x/backend', 'backend', 'ENG-1', '/t/a/backend', 'now'),
-			('w2', 'b', 'github.com/x/backend', 'backend', 'ENG-2', '/t/b/backend', 'now')`,
+			('w1', 'a', 'github.com/x/backend', 'backend', 'cache-tab', '/t/a/backend', 'now'),
+			('w2', 'b', 'github.com/x/backend', 'backend', 'fix-login', '/t/b/backend', 'now')`,
 		"INSERT INTO task_member (worktree_id, task_id) VALUES ('w1', 'a'), ('w2', 'b')",
 		`INSERT INTO setup_run (worktree_id, started_at, log_path) VALUES
 			('w1', 'then', '/logs/1.log'), ('w2', 'then', '/logs/2.log'), ('w2', 'now', '/logs/3.log')`)
@@ -1837,12 +1837,12 @@ func TestMigration15KeepsEachWorktreesValues(t *testing.T) {
 	p := testPath(t)
 	st := openAt(t, p, 14)
 	execAll(t, st,
-		"INSERT INTO task (id, name, folder, created_at) VALUES ('a', 'ENG-1', '/t/a', 'now')",
+		"INSERT INTO task (id, name, folder, created_at) VALUES ('a', 'cache-tab', '/t/a', 'now')",
 		// Out of id order, with a gap in the rowids.
 		`INSERT INTO worktree (id, task_id, repo, repo_name, name, path, archived, adopted, missing, created_at, last_activity_at) VALUES
-			('zz', 'a', 'github.com/x/backend', 'backend', 'ENG-1', '/t/a/backend', 1, 0, 1, '2026-12-01T09:00:00.000000000Z', NULL),
-			('gone', 'a', 'github.com/x/web', 'web', 'ENG-1', '/t/a/web', 0, 0, 0, 'now', NULL),
-			('aa', 'a', 'github.com/x/frontend', 'frontend', 'ENG-1', '/t/a/frontend', 0, 1, 0, '2026-12-02T09:00:00.000000000Z', '2026-12-09T10:00:00.000000000Z')`,
+			('zz', 'a', 'github.com/x/backend', 'backend', 'cache-tab', '/t/a/backend', 1, 0, 1, '2026-12-01T09:00:00.000000000Z', NULL),
+			('gone', 'a', 'github.com/x/web', 'web', 'cache-tab', '/t/a/web', 0, 0, 0, 'now', NULL),
+			('aa', 'a', 'github.com/x/frontend', 'frontend', 'cache-tab', '/t/a/frontend', 0, 1, 0, '2026-12-02T09:00:00.000000000Z', '2026-12-09T10:00:00.000000000Z')`,
 		"DELETE FROM worktree WHERE id = 'gone'",
 		"INSERT INTO task_member (worktree_id, task_id) VALUES ('zz', 'a'), ('aa', 'a')")
 	before := worktreeRows(t, st)
@@ -1867,11 +1867,11 @@ func TestMigration15KeepsEachWorktreesValues(t *testing.T) {
 // task_id names before the column goes, and keeps the rows already there.
 func TestMigration15TopsUpWhatMigration14Missed(t *testing.T) {
 	st := openAt14(t,
-		"INSERT INTO task (id, name, folder, created_at) VALUES ('a', 'ENG-1', '/t/a', 'now'), ('b', 'ENG-2', '/t/b', 'now')",
+		"INSERT INTO task (id, name, folder, created_at) VALUES ('a', 'cache-tab', '/t/a', 'now'), ('b', 'fix-login', '/t/b', 'now')",
 		// w1's member row names a, though its task_id names b: the row is kept.
 		`INSERT INTO worktree (id, task_id, repo, repo_name, name, path, created_at) VALUES
-			('w1', 'b', 'github.com/x/backend', 'backend', 'ENG-1', '/t/a/backend', 'now'),
-			('w2', 'b', 'github.com/x/backend', 'backend', 'ENG-2', '/t/b/backend', 'now')`,
+			('w1', 'b', 'github.com/x/backend', 'backend', 'cache-tab', '/t/a/backend', 'now'),
+			('w2', 'b', 'github.com/x/backend', 'backend', 'fix-login', '/t/b/backend', 'now')`,
 		"INSERT INTO task_member (worktree_id, task_id) VALUES ('w1', 'a')")
 
 	got := readPairs(t, st.DB, "SELECT worktree_id, task_id FROM task_member")
@@ -1907,11 +1907,11 @@ func TestMigration16GivesEachRowItsQid(t *testing.T) {
 		// A task made first and removed, so the rowids have a gap.
 		"INSERT INTO task (id, name, folder, created_at) VALUES ('dddddddd', 'GONE', '/t/gone', '"+at16+"')",
 		"DELETE FROM task",
-		"INSERT INTO task (id, name, folder, about, created_at) VALUES ('k7wq2m3x', 'ENG-1', '/t/a', 'ship it', '"+at16+"')",
+		"INSERT INTO task (id, name, folder, about, created_at) VALUES ('k7wq2m3x', 'cache-tab', '/t/a', 'ship it', '"+at16+"')",
 		`INSERT INTO worktree (id, repo, repo_name, name, path, created_at)
-			VALUES ('aaaaaaaa', 'github.com/x/backend', 'backend', 'ENG-1', '/t/a/backend', '`+at16+`')`,
+			VALUES ('aaaaaaaa', 'github.com/x/backend', 'backend', 'cache-tab', '/t/a/backend', '`+at16+`')`,
 		"INSERT INTO task_member (worktree_id, task_id) VALUES ('aaaaaaaa', 'k7wq2m3x')",
-		"INSERT INTO session (id, key, tmux_name) VALUES ('k7wq2m3x', 'k7wq2m3x', 'ENG-1')",
+		"INSERT INTO session (id, key, tmux_name) VALUES ('k7wq2m3x', 'k7wq2m3x', 'cache-tab')",
 		"INSERT INTO snapshot (session_id, layout, taken_at) VALUES ('k7wq2m3x', '"+layout+"', '"+at16+"')",
 		"INSERT INTO port_block (task_id, number, assigned_at) VALUES ('k7wq2m3x', 3, '"+at16+"')",
 		"INSERT INTO pane (id, session_id, tmux_pane, window, created_at) VALUES ('77777777', 'k7wq2m3x', '%1', '@1', '"+at16+"')",
@@ -1922,11 +1922,11 @@ func TestMigration16GivesEachRowItsQid(t *testing.T) {
 		"INSERT INTO setup_run (worktree_id, started_at, log_path, pane_id) VALUES ('aaaaaaaa', '"+at16+"', '/logs/1.log', '77777777')",
 		"INSERT INTO status (setup_run_id, status, since) VALUES (1, 'done', '"+at16+"')",
 		`INSERT INTO status_history (agent_id, setup_run_id, pane_id, task, at, to_status, origin)
-			VALUES ('77777777', NULL, '77777777', 'ENG-1', '`+at16+`', 'idle', 'hook'),
-			(NULL, 1, NULL, 'ENG-1', '`+at16+`', 'done', 'hook')`,
+			VALUES ('77777777', NULL, '77777777', 'cache-tab', '`+at16+`', 'idle', 'hook'),
+			(NULL, 1, NULL, 'cache-tab', '`+at16+`', 'done', 'hook')`,
 		`INSERT INTO event (at, kind, task, task_id, actor, actor_task, actor_pane)
-			VALUES ('`+at16+`', 'task_created', 'ENG-1', 'k7wq2m3x', 'agent', 'ENG-1', '77777777'),
-			('`+at16+`', 'note', 'ENG-1', NULL, 'user', NULL, NULL)`)
+			VALUES ('`+at16+`', 'task_created', 'cache-tab', 'k7wq2m3x', 'agent', 'cache-tab', '77777777'),
+			('`+at16+`', 'note', 'cache-tab', NULL, 'user', NULL, NULL)`)
 	before := map[string]string{}
 	for _, table := range tables16 {
 		before[table] = tableRowids(t, st, table)
@@ -1977,7 +1977,7 @@ func TestMigration16GivesEachRowItsQid(t *testing.T) {
 		"SELECT setup_run_id FROM status_history WHERE id = 2":     "1",
 		"SELECT task_id FROM event WHERE id = 1":                   taskQid,
 		"SELECT actor_pane FROM event WHERE id = 1":                paneQid,
-		"SELECT task || '|' || actor_task FROM event WHERE id = 1": "ENG-1|ENG-1",
+		"SELECT task || '|' || actor_task FROM event WHERE id = 1": "cache-tab|cache-tab",
 		"SELECT about FROM task":                                   "ship it",
 	} {
 		var got string
@@ -2019,10 +2019,10 @@ func TestMigration16MapsAGoneIDTheSameWayEverywhere(t *testing.T) {
 	st := openAt(t, p, 15)
 	execAll(t, st,
 		`INSERT INTO status_history (pane_id, task, at, to_status, origin)
-			VALUES ('bbbbbbbb', 'ENG-1', '2026-12-08T09:00:00.000000000Z', 'idle', 'hook')`,
+			VALUES ('bbbbbbbb', 'cache-tab', '2026-12-08T09:00:00.000000000Z', 'idle', 'hook')`,
 		`INSERT INTO event (at, kind, task, task_id, actor, actor_task, actor_pane) VALUES
-			('2026-12-08T09:30:00.000000000Z', 'note', 'ENG-1', NULL, 'agent', 'ENG-1', 'bbbbbbbb'),
-			('2026-12-08T09:00:00.000000000Z', 'task_removed', 'ENG-3', 'cccccccc', 'user', NULL, NULL)`)
+			('2026-12-08T09:30:00.000000000Z', 'note', 'cache-tab', NULL, 'agent', 'cache-tab', 'bbbbbbbb'),
+			('2026-12-08T09:00:00.000000000Z', 'task_removed', 'move-docs', 'cccccccc', 'user', NULL, NULL)`)
 	st.Close()
 
 	// Stop at 16: migration 22 rebuilds event without these columns.
@@ -2054,8 +2054,8 @@ func TestMigration16KeepsSnapshotPanesWithoutAnID(t *testing.T) {
 			st := openAt(t, p, 15)
 			layout := `{"windows":[{"name":"editor","panes":[` + c.pane + `,{"id":"bbbbbbbb","dir":"/t/c"}]}]}`
 			execAll(t, st,
-				"INSERT INTO task (id, name, folder, created_at) VALUES ('k7wq2m3x', 'ENG-1', '/t/a', '"+at16+"')",
-				"INSERT INTO session (id, key, tmux_name) VALUES ('k7wq2m3x', 'k7wq2m3x', 'ENG-1')",
+				"INSERT INTO task (id, name, folder, created_at) VALUES ('k7wq2m3x', 'cache-tab', '/t/a', '"+at16+"')",
+				"INSERT INTO session (id, key, tmux_name) VALUES ('k7wq2m3x', 'k7wq2m3x', 'cache-tab')",
 				"INSERT INTO snapshot (session_id, layout, taken_at) VALUES ('k7wq2m3x', '"+layout+"', '"+at16+"')")
 			st.Close()
 
@@ -2081,8 +2081,8 @@ func TestMigration16KeepsQidsItFinds(t *testing.T) {
 	p := testPath(t)
 	st := openAt(t, p, 15)
 	execAll(t, st,
-		"INSERT INTO task (id, name, folder, created_at) VALUES ('k7wq2m3x', 'ENG-1', '/t/a', '"+at16+"')",
-		"INSERT INTO session (id, key, tmux_name) VALUES ('k7wq2m3x', 'k7wq2m3x', 'ENG-1')",
+		"INSERT INTO task (id, name, folder, created_at) VALUES ('k7wq2m3x', 'cache-tab', '/t/a', '"+at16+"')",
+		"INSERT INTO session (id, key, tmux_name) VALUES ('k7wq2m3x', 'k7wq2m3x', 'cache-tab')",
 		"INSERT INTO pane (id, session_id, created_at) VALUES ('"+pane+"', 'k7wq2m3x', '"+at16+"')")
 	st.Close()
 
@@ -2100,7 +2100,7 @@ func TestMigration16KeepsQidsItFinds(t *testing.T) {
 func TestMigration16RefusesAnIDItCantMap(t *testing.T) {
 	p := testPath(t)
 	st := openAt(t, p, 15)
-	execAll(t, st, "INSERT INTO task (id, name, folder, created_at) VALUES ('t1', 'ENG-1', '/t/a', '"+at16+"')")
+	execAll(t, st, "INSERT INTO task (id, name, folder, created_at) VALUES ('t1', 'cache-tab', '/t/a', '"+at16+"')")
 	st.Close()
 
 	_, err := Open(p)
@@ -2205,13 +2205,13 @@ func TestMigration16Schema(t *testing.T) {
 	wantSchema16(t, st.DB)
 
 	const task = "qid::task:01a25518-857b-77ed-8d33-7757ed0d3377"
-	execAll(t, st, "INSERT INTO task (id, display_id, name, folder, created_at) VALUES ('"+task+"', 'k7wq2m3x', 'ENG-1', '/t/a', 'now')")
+	execAll(t, st, "INSERT INTO task (id, display_id, name, folder, created_at) VALUES ('"+task+"', 'k7wq2m3x', 'cache-tab', '/t/a', 'now')")
 	for insert, want := range map[string]string{
-		"INSERT INTO task (id, display_id, name, folder, created_at) VALUES ('abcd1234', 'abcd1234', 'ENG-2', '/t/b', 'now')":                                       "CHECK constraint failed",
-		"INSERT INTO task (id, display_id, name, folder, created_at) VALUES ('qid::pane:01a25518-857b-77ed-8d33-7757ed0d3378', 'k7wq2m3y', 'ENG-2', '/t/b', 'now')": "CHECK constraint failed",
-		"INSERT INTO task (id, display_id, name, folder, created_at) VALUES ('qid::task:01a25518-857b-77ed-8d33-7757ed0d3378', '', 'ENG-2', '/t/b', 'now')":         "CHECK constraint failed",
-		"INSERT INTO task (id, display_id, name, folder, created_at) VALUES ('qid::task:01a25518-857b-77ed-8d33-7757ed0d3378', 'k7wq2m3x', 'ENG-2', '/t/b', 'now')": "UNIQUE constraint failed: task.display_id",
-		"INSERT INTO task (id, name, folder, created_at) VALUES ('qid::task:01a25518-857b-77ed-8d33-7757ed0d3378', 'ENG-2', '/t/b', 'now')":                         "NOT NULL constraint failed: task.display_id",
+		"INSERT INTO task (id, display_id, name, folder, created_at) VALUES ('abcd1234', 'abcd1234', 'fix-login', '/t/b', 'now')":                                       "CHECK constraint failed",
+		"INSERT INTO task (id, display_id, name, folder, created_at) VALUES ('qid::pane:01a25518-857b-77ed-8d33-7757ed0d3378', 'k7wq2m3y', 'fix-login', '/t/b', 'now')": "CHECK constraint failed",
+		"INSERT INTO task (id, display_id, name, folder, created_at) VALUES ('qid::task:01a25518-857b-77ed-8d33-7757ed0d3378', '', 'fix-login', '/t/b', 'now')":         "CHECK constraint failed",
+		"INSERT INTO task (id, display_id, name, folder, created_at) VALUES ('qid::task:01a25518-857b-77ed-8d33-7757ed0d3378', 'k7wq2m3x', 'fix-login', '/t/b', 'now')": "UNIQUE constraint failed: task.display_id",
+		"INSERT INTO task (id, name, folder, created_at) VALUES ('qid::task:01a25518-857b-77ed-8d33-7757ed0d3378', 'fix-login', '/t/b', 'now')":                         "NOT NULL constraint failed: task.display_id",
 	} {
 		if _, err := st.DB.Exec(insert); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%s = %v, want %s", insert, err, want)

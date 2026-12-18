@@ -92,7 +92,7 @@ CREATE TABLE port_block (
   assigned_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS "task" (
   id              TEXT PRIMARY KEY,
-  name            TEXT NOT NULL UNIQUE,         -- ENG-3794, or backend/feat for an old-layout record
+  name            TEXT NOT NULL UNIQUE,         -- split-billing, or backend/feat for an old-layout record
   folder          TEXT NOT NULL,                -- the task folder, or an old-layout record's worktree
   about           TEXT,
   migrate_rebuild INTEGER NOT NULL DEFAULT 0,

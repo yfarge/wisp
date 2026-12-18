@@ -10,7 +10,7 @@ var migrations = []migration{
 -- One per lone workspace or task: everything its tmux session is built from.
 CREATE TABLE sessions (
   id          TEXT PRIMARY KEY,           -- also the tmux option @ws_session
-  tmux_name   TEXT NOT NULL UNIQUE,       -- backend/ENG-3794, or ENG-3794 for a task
+  tmux_name   TEXT NOT NULL UNIQUE,       -- backend/split-billing, or split-billing for a task
   folder      TEXT NOT NULL,              -- the worktree, or the task folder
   is_task     INTEGER NOT NULL DEFAULT 0,
   number      INTEGER UNIQUE,             -- NULL until first setup; freed by remove
@@ -408,7 +408,7 @@ UPDATE pane SET session_id = COALESCE(session_id, task_id),
 -- SET NULL, and it fails the migration on any reference left broken.
 CREATE TABLE task_new (
   id              TEXT PRIMARY KEY,
-  name            TEXT NOT NULL UNIQUE,         -- ENG-3794, or backend/feat for an old-layout record
+  name            TEXT NOT NULL UNIQUE,         -- split-billing, or backend/feat for an old-layout record
   folder          TEXT NOT NULL,                -- the task folder, or an old-layout record's worktree
   about           TEXT,
   migrate_rebuild INTEGER NOT NULL DEFAULT 0,
@@ -598,7 +598,7 @@ UPDATE legacy_id SET display_id = wisp_display_id(qid);
 CREATE TABLE task_new (
   id              TEXT PRIMARY KEY CHECK (id GLOB 'qid::task:*'),
   display_id      TEXT NOT NULL UNIQUE CHECK (length(display_id) = 8),
-  name            TEXT NOT NULL UNIQUE,         -- ENG-3794, or backend/feat for an old-layout record
+  name            TEXT NOT NULL UNIQUE,         -- split-billing, or backend/feat for an old-layout record
   folder          TEXT NOT NULL,                -- the task folder, or an old-layout record's worktree
   about           TEXT,
   migrate_rebuild INTEGER NOT NULL DEFAULT 0,

@@ -59,12 +59,12 @@ func TestRenameMovesSnapshotAndResumeDirsInOneTransaction(t *testing.T) {
 	s := taskSandbox(t, "")
 	// The snapshots wisp snapshot asks for, taken now.
 	s.chore("snapshot")
-	if out, err := s.Wisp(s.Home, "archive", "ENG-1"); err != nil {
+	if out, err := s.Wisp(s.Home, "archive", "cache-tab"); err != nil {
 		t.Fatalf("wisp archive: %v\n%s", err, out)
 	}
-	old, folder := s.Path("worktrees/ENG-1"), s.Path("worktrees/ENG-2")
+	old, folder := s.Path("worktrees/cache-tab"), s.Path("worktrees/fix-login")
 	st := s.store()
-	tk, err := task.FindTask(st, "ENG-1")
+	tk, err := task.FindTask(st, "cache-tab")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -73,7 +73,7 @@ func TestRenameMovesSnapshotAndResumeDirsInOneTransaction(t *testing.T) {
 	s.SQL(`INSERT INTO agent (id, display_id, task_id, pane_id, harness, resume_command, resume_cwd, started_at)
 		VALUES (?, ?, ?, ?, 'claude', '["claude"]', ?, '2026-12-01T09:00:00.000000000Z')`, fakeAgent(9), displayOf(fakeAgent(9)), tk.ID, fakePane(9), filepath.Join(old, "backend"))
 
-	if out, err := s.Wisp(s.Home, "rename", "ENG-1", "ENG-2"); err != nil {
+	if out, err := s.Wisp(s.Home, "rename", "cache-tab", "fix-login"); err != nil {
 		t.Fatalf("wisp rename: %v\n%s", err, out)
 	}
 
@@ -108,13 +108,13 @@ func TestRenameMovesSnapshotAndResumeDirsInOneTransaction(t *testing.T) {
 // event naming the run.
 func TestRenamingATaskCompletesItsRun(t *testing.T) {
 	s := taskSandbox(t, "")
-	if out, err := s.Wisp(s.Home, "archive", "ENG-1"); err != nil {
+	if out, err := s.Wisp(s.Home, "archive", "cache-tab"); err != nil {
 		t.Fatalf("wisp archive: %v\n%s", err, out)
 	}
 
-	stdout, stderr, code := s.WispSplit("wisp rename", s.Home, nil, "", "rename", "ENG-1", "ENG-2", "--branch")
-	want := "wisp: renamed ENG-1 to ENG-2\nwisp: renamed backend's branch to ENG-2\nwisp: renamed frontend's branch to ENG-2\n" +
-		"wisp: bring it back with wisp resume ENG-2\n"
+	stdout, stderr, code := s.WispSplit("wisp rename", s.Home, nil, "", "rename", "cache-tab", "fix-login", "--branch")
+	want := "wisp: renamed cache-tab to fix-login\nwisp: renamed backend's branch to fix-login\nwisp: renamed frontend's branch to fix-login\n" +
+		"wisp: bring it back with wisp resume fix-login\n"
 	if code != 0 || stdout != want || stderr != "" {
 		t.Errorf("exit %d, stdout %q, stderr %q; want 0, %q, nothing", code, stdout, stderr, want)
 	}
@@ -125,8 +125,8 @@ func TestRenamingATaskCompletesItsRun(t *testing.T) {
 		t.Errorf("%s task_renamed events name the run, want 1", got)
 	}
 	for _, repo := range []string{"backend", "frontend"} {
-		if b := strings.TrimSpace(s.Run(s.Path("worktrees/ENG-2/"+repo), "git", "branch", "--show-current")); b != "ENG-2" {
-			t.Errorf("%s's branch is %q, want ENG-2", repo, b)
+		if b := strings.TrimSpace(s.Run(s.Path("worktrees/fix-login/"+repo), "git", "branch", "--show-current")); b != "fix-login" {
+			t.Errorf("%s's branch is %q, want fix-login", repo, b)
 		}
 	}
 }
@@ -135,14 +135,14 @@ func TestRenamingATaskCompletesItsRun(t *testing.T) {
 // rename is done, and exits 0.
 func TestAFailedHookIsAWarning(t *testing.T) {
 	s := taskSandbox(t, "[[windows]]\nname = \"terminal\"\ncommand = \"\"\n[hooks]\nafter-worktree-rename = [\"false\"]\n")
-	if out, err := s.Wisp(s.Home, "archive", "ENG-1"); err != nil {
+	if out, err := s.Wisp(s.Home, "archive", "cache-tab"); err != nil {
 		t.Fatalf("wisp archive: %v\n%s", err, out)
 	}
 
-	stdout, stderr, code := s.WispSplit("wisp rename", s.Home, nil, "", "rename", "ENG-1", "ENG-2")
-	want := "wisp: warning: backend/ENG-2: after-worktree-rename command failed (false): exit status 1\n" +
-		"wisp: warning: frontend/ENG-2: after-worktree-rename command failed (false): exit status 1\n"
-	if code != 0 || stderr != want || !strings.HasSuffix(stdout, "wisp: bring it back with wisp resume ENG-2\n") {
+	stdout, stderr, code := s.WispSplit("wisp rename", s.Home, nil, "", "rename", "cache-tab", "fix-login")
+	want := "wisp: warning: backend/fix-login: after-worktree-rename command failed (false): exit status 1\n" +
+		"wisp: warning: frontend/fix-login: after-worktree-rename command failed (false): exit status 1\n"
+	if code != 0 || stderr != want || !strings.HasSuffix(stdout, "wisp: bring it back with wisp resume fix-login\n") {
 		t.Errorf("exit %d, stdout %q, stderr %q; want 0, the resume line, and %q", code, stdout, stderr, want)
 	}
 	if got := s.query("SELECT state FROM workflow_run WHERE workflow = 'rename'"); got != "completed" {
@@ -154,31 +154,31 @@ func TestAFailedHookIsAWarning(t *testing.T) {
 // is back, git has each worktree there, and the task keeps its name.
 func TestCtrlCBeforeTheRecordsUndoesTheRename(t *testing.T) {
 	s := taskSandbox(t, "")
-	if out, err := s.Wisp(s.Home, "archive", "ENG-1"); err != nil {
+	if out, err := s.Wisp(s.Home, "archive", "cache-tab"); err != nil {
 		t.Fatalf("wisp archive: %v\n%s", err, out)
 	}
-	w := s.start([]string{"WISP_FAIL_ACTIVITY=rename/repair=pause"}, "rename", "ENG-1", "ENG-2")
+	w := s.start([]string{"WISP_FAIL_ACTIVITY=rename/repair=pause"}, "rename", "cache-tab", "fix-login")
 	pause := s.waitForPause()
-	if !testkit.Exists(s.Path("worktrees/ENG-2")) {
+	if !testkit.Exists(s.Path("worktrees/fix-login")) {
 		t.Fatal("the folder didn't move before repair")
 	}
 	w.signal(os.Interrupt)
 	w.waitForLine("wisp: cancelling: finishing repair, then undoing")
 	os.Remove(pause)
 	out, code := w.wait()
-	if code != 1 || !strings.HasSuffix(out, "wisp: cancelled: rename of ENG-1 undone\n") || strings.Contains(out, "wisp: renamed") {
+	if code != 1 || !strings.HasSuffix(out, "wisp: cancelled: rename of cache-tab undone\n") || strings.Contains(out, "wisp: renamed") {
 		t.Errorf("exit %d, want 1 ending with the cancelled line, and no renamed line:\n%s", code, out)
 	}
-	if testkit.Exists(s.Path("worktrees/ENG-2")) || !testkit.Exists(s.Path("worktrees/ENG-1/backend")) {
+	if testkit.Exists(s.Path("worktrees/fix-login")) || !testkit.Exists(s.Path("worktrees/cache-tab/backend")) {
 		t.Error("the folder isn't back where it was")
 	}
 	for _, repo := range []string{"backend", "frontend"} {
-		if list := s.Run(s.Path("src/"+repo), "git", "worktree", "list", "--porcelain"); !strings.Contains(list, "worktree "+s.Path("worktrees/ENG-1/"+repo)+"\n") {
-			t.Errorf("git lists\n%s\nwant %s", list, s.Path("worktrees/ENG-1/"+repo))
+		if list := s.Run(s.Path("src/"+repo), "git", "worktree", "list", "--porcelain"); !strings.Contains(list, "worktree "+s.Path("worktrees/cache-tab/"+repo)+"\n") {
+			t.Errorf("git lists\n%s\nwant %s", list, s.Path("worktrees/cache-tab/"+repo))
 		}
 	}
-	if got := s.query("SELECT name FROM task WHERE id = '" + s.taskIDOf("ENG-1") + "'"); got != "ENG-1" {
-		t.Errorf("the task is called %q, want ENG-1", got)
+	if got := s.query("SELECT name FROM task WHERE id = '" + s.taskIDOf("cache-tab") + "'"); got != "cache-tab" {
+		t.Errorf("the task is called %q, want cache-tab", got)
 	}
 	if got := s.query("SELECT state FROM workflow_run WHERE workflow = 'rename'"); got != "cancelled" {
 		t.Errorf("the run is %q, want cancelled", got)
@@ -189,10 +189,10 @@ func TestCtrlCBeforeTheRecordsUndoesTheRename(t *testing.T) {
 // goes on in wispd, and completes, renaming the task once.
 func TestAHungUpRenameGoesOnInWispd(t *testing.T) {
 	s := taskSandbox(t, "")
-	if out, err := s.Wisp(s.Home, "archive", "ENG-1"); err != nil {
+	if out, err := s.Wisp(s.Home, "archive", "cache-tab"); err != nil {
 		t.Fatalf("wisp archive: %v\n%s", err, out)
 	}
-	w := s.start([]string{"WISP_FAIL_ACTIVITY=rename/repair=pause"}, "rename", "ENG-1", "ENG-2")
+	w := s.start([]string{"WISP_FAIL_ACTIVITY=rename/repair=pause"}, "rename", "cache-tab", "fix-login")
 	pause := s.waitForPause()
 	w.signal(syscall.SIGHUP)
 	if out, code := w.wait(); code == 0 {
@@ -205,7 +205,7 @@ func TestAHungUpRenameGoesOnInWispd(t *testing.T) {
 	if got := s.query("SELECT count(*) FROM workflow_run WHERE workflow = 'rename'"); got != "1" {
 		t.Errorf("%s rename runs, want one", got)
 	}
-	if testkit.Exists(s.Path("worktrees/ENG-1")) || !testkit.Exists(s.Path("worktrees/ENG-2/backend")) {
+	if testkit.Exists(s.Path("worktrees/cache-tab")) || !testkit.Exists(s.Path("worktrees/fix-login/backend")) {
 		t.Error("the folder isn't at its new place")
 	}
 }
@@ -215,10 +215,10 @@ func TestAHungUpRenameGoesOnInWispd(t *testing.T) {
 // rename always ran them.
 func TestRenameHooksGetNoStdin(t *testing.T) {
 	s := taskSandbox(t, "[[windows]]\nname = \"terminal\"\ncommand = \"\"\n[hooks]\nafter-worktree-rename = [\"cat >> $HOME/hook-stdin\"]\n")
-	if out, err := s.Wisp(s.Home, "archive", "ENG-1"); err != nil {
+	if out, err := s.Wisp(s.Home, "archive", "cache-tab"); err != nil {
 		t.Fatalf("wisp archive: %v\n%s", err, out)
 	}
-	if _, stderr, code := s.WispSplit("wisp rename", s.Home, nil, "typed at the terminal\n", "rename", "ENG-1", "ENG-2"); code != 0 {
+	if _, stderr, code := s.WispSplit("wisp rename", s.Home, nil, "typed at the terminal\n", "rename", "cache-tab", "fix-login"); code != 0 {
 		t.Fatalf("wisp rename exited %d:\n%s", code, stderr)
 	}
 	b, err := os.ReadFile(s.Path("hook-stdin"))

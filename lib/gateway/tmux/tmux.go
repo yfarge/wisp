@@ -130,7 +130,7 @@ func socketArgs() []string {
 }
 
 // SessionTarget is a -t target naming exactly this session. The = stops
-// tmux taking ENG-1 for ENG-12, and the closing colon stops it reading
+// tmux taking cache-tab for cache-table, and the closing colon stops it reading
 // a dot in the name (a repo folder like next.js) as the window.pane
 // separator. Append a window name or index to target a window.
 func SessionTarget(name string) string {

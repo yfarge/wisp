@@ -239,7 +239,7 @@ Usage:
   wisp doctor
 
 Flags:
-  -v         Verbose output (debug logging)
+  -v         Print each step as add, remove, archive, rename, resume or migrate runs it
 
 Commands:
   add        Create a task: a worktree of the repo you're in (or of each --repos) in one
@@ -289,9 +289,9 @@ Commands:
              config.toml that no longer decodes; it doesn't start wispd, and exits 1 when
              it doesn't answer, a consumer is failing or config.toml doesn't decode
 
-A task (wisp add ENG-1, or with --repos backend,frontend) keeps a worktree
-of each repo in ~/.wisp/tasks/ENG-1/<repo>/, in one session named ENG-1.
-A task is named ENG-1; one repo's worktree in it ENG-1/backend (or backend,
+A task (wisp add cache-tab, or with --repos backend,frontend) keeps a worktree
+of each repo in ~/.wisp/tasks/cache-tab/<repo>/, in one session named cache-tab.
+A task is named cache-tab; one repo's worktree in it cache-tab/backend (or backend,
 inside the task). With no name, a command takes the task you're in. Records from
 the old layout still show; commands that change them say to run wisp migrate.
 
@@ -302,8 +302,8 @@ Examples:
   wisp add my-feature              # branch off HEAD (or config default)
   wisp add my-feature main         # branch off main (origin's, fetched first)
   wisp remove my-feature           # tear down the task
-  wisp add ENG-1 --repos backend,frontend   # a task across two repos
-  wisp rename ENG-1 ENG-2 --branch         # after wisp archive ENG-1
+  wisp add cache-tab --repos backend,frontend   # a task across two repos
+  wisp rename cache-tab fix-login --branch  # after wisp archive cache-tab
   wisp resume my-feature           # switch to it, rebuilding it if needed
   wisp resume --all                # after a reboot: every session, each agent in its conversation
   wisp list                        # show all tasks

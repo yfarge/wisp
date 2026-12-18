@@ -19,7 +19,7 @@ A workspace is a slot rather than a branch, so its branch merging doesn't make i
 **A workspace untouched for 30 days with no session is *dormant*. Archive is the usual way to put it away. Remove is permanent and refuses to lose work. `ws prune` brings both together, and the import adopts every unrecorded worktree as archived so cleanup goes through the same checks.**
 
 **What `ws` found on 2026-12-07** (read-only):
-- **30 records.** 13 are in use, with a session and a Claude and last commits 0 to 19 days old. 14 have no session, with last commits 6 to 123 days old. Several of those still hold uncommitted work, such as `ENG-2222` with 69 changed files. 3 point at empty folders: backend `incident-347`, backend `add-search-filters`, and frontend `summary-page-redesign`.
+- **30 records.** 13 are in use, with a session and a Claude and last commits 0 to 19 days old. 14 have no session, with last commits 6 to 123 days old. Several of those still hold uncommitted work, such as `skip-empty` with 69 changed files. 3 point at empty folders: backend `incident-347`, backend `add-search-filters`, and frontend `summary-page-redesign`.
 - **83 worktrees with no record.** 53 are backend, 28 frontend and 2 tools. 80 are under `~/worktrees/<repo>/`, 2 are Claude's own `.claude/worktrees`, and 1 is in a Claude scratchpad.
   - 2 have missing folders, so `git worktree prune` would clear them.
   - 9 have uncommitted changes and 8 have unpushed commits. About 29 are on branches that were never pushed, and only 9 are merged into `main`.
@@ -56,7 +56,7 @@ A workspace is a slot rather than a branch, so its branch merging doesn't make i
 
 **Tasks:**
 - Archiving applies to a whole task, since it has one session.
-- Removing one workspace of a task needs its qualified name, such as `backend/ENG-3794`. `--task` removes them all.
+- Removing one workspace of a task needs its qualified name, such as `backend/split-billing`. `--task` removes them all.
 - When the last workspace leaves, the task folder and its session go too.
 
 **Numbers (changes [How ports and databases are kept apart](09-ports-and-databases.md)):**

@@ -33,23 +33,23 @@ func testStore(t *testing.T) *sqlite.Store {
 
 func TestCreateGivesTheSessionItsKeyAsItsID(t *testing.T) {
 	st := testStore(t)
-	id, err := Create(st.DB, task1, "ENG-1")
+	id, err := Create(st.DB, task1, "cache-tab")
 	if err != nil || id != task1 {
 		t.Fatalf("Create = %q, %v; want T1", id, err)
 	}
 	got, err := Get(st, id)
-	if err != nil || got != (Session{ID: task1, Key: task1, Name: "ENG-1"}) {
+	if err != nil || got != (Session{ID: task1, Key: task1, Name: "cache-tab"}) {
 		t.Errorf("Get = %+v, %v", got, err)
 	}
 }
 
 func TestCreateRefusesATakenTmuxName(t *testing.T) {
 	st := testStore(t)
-	if _, err := Create(st.DB, task1, "ENG-1"); err != nil {
+	if _, err := Create(st.DB, task1, "cache-tab"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Create(st.DB, task2, "ENG-1"); err == nil || !strings.Contains(err.Error(), "ENG-1") {
-		t.Errorf("a second session called ENG-1: %v, want it refused", err)
+	if _, err := Create(st.DB, task2, "cache-tab"); err == nil || !strings.Contains(err.Error(), "cache-tab") {
+		t.Errorf("a second session called cache-tab: %v, want it refused", err)
 	}
 	if all, _ := All(st); len(all) != 1 {
 		t.Errorf("sessions = %+v, want only T1", all)
@@ -58,24 +58,24 @@ func TestCreateRefusesATakenTmuxName(t *testing.T) {
 
 func TestRenameChangesOnlyTheTmuxName(t *testing.T) {
 	st := testStore(t)
-	id, _ := Create(st.DB, task1, "ENG-1")
+	id, _ := Create(st.DB, task1, "cache-tab")
 	if err := SetStopped(st.DB, id, true); err != nil {
 		t.Fatal(err)
 	}
-	if err := Rename(st.DB, id, "ENG-2"); err != nil {
+	if err := Rename(st.DB, id, "fix-login"); err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := Get(st, id); got != (Session{ID: task1, Key: task1, Name: "ENG-2", Stopped: true}) {
+	if got, _ := Get(st, id); got != (Session{ID: task1, Key: task1, Name: "fix-login", Stopped: true}) {
 		t.Errorf("after the rename: %+v", got)
 	}
-	if err := Rename(st.DB, qid.Qid("none"), "ENG-3"); err == nil {
+	if err := Rename(st.DB, qid.Qid("none"), "move-docs"); err == nil {
 		t.Error("renaming a session that doesn't exist succeeded")
 	}
 }
 
 func TestSetStoppedAndGet(t *testing.T) {
 	st := testStore(t)
-	id, _ := Create(st.DB, task1, "ENG-1")
+	id, _ := Create(st.DB, task1, "cache-tab")
 	if got, _ := Get(st, id); got.Stopped {
 		t.Error("a new session is stopped")
 	}
@@ -98,8 +98,8 @@ func TestSetStoppedAndGet(t *testing.T) {
 
 func TestDeleteTakesTheSnapshotWithIt(t *testing.T) {
 	st := testStore(t)
-	id, _ := Create(st.DB, task1, "ENG-1")
-	keep, _ := Create(st.DB, task2, "ENG-2")
+	id, _ := Create(st.DB, task1, "cache-tab")
+	keep, _ := Create(st.DB, task2, "fix-login")
 	for _, sid := range []qid.Qid{id, keep} {
 		if _, err := st.DB.Exec(`INSERT INTO snapshot (session_id, layout, taken_at) VALUES (?, '{}', ?)`, sid, sqlite.Now()); err != nil {
 			t.Fatal(err)
@@ -141,17 +141,17 @@ func TestAllInReadsEverySessionInTheTransaction(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	if _, err := Create(tx, task1, "ENG-1"); err != nil {
+	if _, err := Create(tx, task1, "cache-tab"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Create(tx, task2, "ENG-2"); err != nil {
+	if _, err := Create(tx, task2, "fix-login"); err != nil {
 		t.Fatal(err)
 	}
 	got, err := AllIn(tx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []Session{{ID: task1, Key: task1, Name: "ENG-1"}, {ID: task2, Key: task2, Name: "ENG-2"}}
+	want := []Session{{ID: task1, Key: task1, Name: "cache-tab"}, {ID: task2, Key: task2, Name: "fix-login"}}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("AllIn = %+v, want %+v", got, want)
 	}

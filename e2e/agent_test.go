@@ -59,10 +59,10 @@ func TestAnAgentsAddNeverSwitchesTheClient(t *testing.T) {
 func TestAgentsCantArchiveRemoveRenameResumeOrPick(t *testing.T) {
 	s := taskSandbox(t, "")
 	for _, args := range [][]string{
-		{"archive", "ENG-1"},
-		{"remove", "ENG-1"},
-		{"rename", "ENG-1", "ENG-2"},
-		{"resume", "ENG-1", "--no-attach"},
+		{"archive", "cache-tab"},
+		{"remove", "cache-tab"},
+		{"rename", "cache-tab", "fix-login"},
+		{"resume", "cache-tab", "--no-attach"},
 		{"resume", "--all", "--no-attach"},
 		{"pick"},
 	} {
@@ -71,11 +71,11 @@ func TestAgentsCantArchiveRemoveRenameResumeOrPick(t *testing.T) {
 			t.Errorf("an agent's wisp %v: err = %v, want a refusal saying agents can't\n%s", args, err, out)
 		}
 	}
-	if !s.HasSession("ENG-1") {
-		t.Error("ENG-1's session stopped")
+	if !s.HasSession("cache-tab") {
+		t.Error("cache-tab's session stopped")
 	}
-	if got := s.archivedByRepo("ENG-1"); len(got) != 2 || got["backend"] || got["frontend"] {
-		t.Errorf("ENG-1's worktrees: %v, want backend and frontend, not archived", got)
+	if got := s.archivedByRepo("cache-tab"); len(got) != 2 || got["backend"] || got["frontend"] {
+		t.Errorf("cache-tab's worktrees: %v, want backend and frontend, not archived", got)
 	}
 }
 
@@ -128,8 +128,8 @@ func TestAnAgentCantAddIntoAnotherExistingTask(t *testing.T) {
 	s.Repo("backend")
 	s.Repo("frontend")
 	for _, args := range [][]string{
-		{"add", "ENG-5", "--no-attach"},
-		{"archive", "ENG-5"},
+		{"add", "trim-logs", "--no-attach"},
+		{"archive", "trim-logs"},
 		{"add", "other", "--no-attach"},
 	} {
 		if out, err := s.Wisp(s.Path("src/backend"), args...); err != nil {
@@ -139,16 +139,16 @@ func TestAnAgentCantAddIntoAnotherExistingTask(t *testing.T) {
 
 	const addRefusal = "agents can't add a repo to that task: it's outside their task and its sub tasks; ask the user"
 	for _, pane := range []string{"", s.Pane("other", "agent")} {
-		out, err := s.asAgentOf(pane, s.Path("src/frontend"), "add", "ENG-5", "--no-attach")
+		out, err := s.asAgentOf(pane, s.Path("src/frontend"), "add", "trim-logs", "--no-attach")
 		if err == nil || !strings.Contains(out, addRefusal) {
-			t.Errorf("an agent's wisp add ENG-5 (pane %q): err = %v, want %q\n%s", pane, err, addRefusal, out)
+			t.Errorf("an agent's wisp add trim-logs (pane %q): err = %v, want %q\n%s", pane, err, addRefusal, out)
 		}
 	}
-	if s.HasSession("ENG-5") {
-		t.Error("ENG-5 was resumed")
+	if s.HasSession("trim-logs") {
+		t.Error("trim-logs was resumed")
 	}
-	if got := s.archivedByRepo("ENG-5"); len(got) != 1 || !got["backend"] {
-		t.Errorf("ENG-5's worktrees: %v, want backend alone, archived", got)
+	if got := s.archivedByRepo("trim-logs"); len(got) != 1 || !got["backend"] {
+		t.Errorf("trim-logs's worktrees: %v, want backend alone, archived", got)
 	}
 }
 

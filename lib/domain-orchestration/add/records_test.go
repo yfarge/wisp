@@ -36,19 +36,19 @@ func TestAddingASecondRepoKeepsTheTasksOneSession(t *testing.T) {
 	if err != nil || len(all) != 1 {
 		t.Fatalf("sessions = %+v (%v), want one", all, err)
 	}
-	if s := all[0]; s.ID != members[0].TaskID.Qid() || s.Key != members[0].TaskID.Qid() || s.Name != "ENG-1" || members[1].TaskID.Qid() != s.ID {
-		t.Errorf("session = %+v, want the task's %s, named ENG-1", s, members[0].TaskID)
+	if s := all[0]; s.ID != members[0].TaskID.Qid() || s.Key != members[0].TaskID.Qid() || s.Name != "cache-tab" || members[1].TaskID.Qid() != s.ID {
+		t.Errorf("session = %+v, want the task's %s, named cache-tab", s, members[0].TaskID)
 	}
 }
 
 func TestRecordAddWritesTheWorktreeItsMemberAndTheTask(t *testing.T) {
 	st := openTestStore(t)
-	w := &task.Worktree{Name: "ENG-1", Repo: "github.com/acme/backend", RepoName: "backend", Path: "/wt/ENG-1/backend", CreatedAt: time.Now().UTC()}
-	if err := addtest.Record(st, w, "/wt/ENG-1", actor.Actor{Kind: actor.User}, ""); err != nil {
+	w := &task.Worktree{Name: "cache-tab", Repo: "github.com/acme/backend", RepoName: "backend", Path: "/wt/cache-tab/backend", CreatedAt: time.Now().UTC()}
+	if err := addtest.Record(st, w, "/wt/cache-tab", actor.Actor{Kind: actor.User}, ""); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := qid.ParseOf[qid.Worktree](string(w.ID)); err != nil || w.TaskName != "ENG-1" || w.Folder != "/wt/ENG-1" || !w.InTask {
-		t.Errorf("filled in: %+v, want a worktree qid, task ENG-1 at /wt/ENG-1, in a task", w)
+	if _, err := qid.ParseOf[qid.Worktree](string(w.ID)); err != nil || w.TaskName != "cache-tab" || w.Folder != "/wt/cache-tab" || !w.InTask {
+		t.Errorf("filled in: %+v, want a worktree qid, task cache-tab at /wt/cache-tab, in a task", w)
 	}
 	if n := countRows(t, st, "SELECT COUNT(*) FROM task_member"); n != 1 {
 		t.Errorf("%d task_member rows, want 1", n)
@@ -56,8 +56,8 @@ func TestRecordAddWritesTheWorktreeItsMemberAndTheTask(t *testing.T) {
 	if n := countRows(t, st, "SELECT COUNT(*) FROM task_member WHERE worktree_id = ? AND task_id = ?", w.ID, w.TaskID); n != 1 {
 		t.Errorf("no task_member row (%s, %s)", w.ID, w.TaskID)
 	}
-	if tk, err := task.GetTask(st, w.TaskID); err != nil || tk.Name != "ENG-1" || tk.Folder != "/wt/ENG-1" {
-		t.Errorf("task = %+v, %v; want ENG-1 at /wt/ENG-1", tk, err)
+	if tk, err := task.GetTask(st, w.TaskID); err != nil || tk.Name != "cache-tab" || tk.Folder != "/wt/cache-tab" {
+		t.Errorf("task = %+v, %v; want cache-tab at /wt/cache-tab", tk, err)
 	}
 }
 
@@ -158,8 +158,8 @@ func TestAnAddGoesOnlyIntoTheCheckedTask(t *testing.T) {
 }
 
 func taskMembers() []*task.Worktree {
-	b := &task.Worktree{Name: "ENG-1", RepoName: "backend", Repo: "github.com/acme/backend", Path: "/wt/ENG-1/backend", Folder: "/wt/ENG-1", TaskName: "ENG-1", InTask: true}
-	f := &task.Worktree{Name: "ENG-1", RepoName: "frontend", Repo: "github.com/acme/frontend", Path: "/wt/ENG-1/frontend", Folder: "/wt/ENG-1", TaskName: "ENG-1", InTask: true}
+	b := &task.Worktree{Name: "cache-tab", RepoName: "backend", Repo: "github.com/acme/backend", Path: "/wt/cache-tab/backend", Folder: "/wt/cache-tab", TaskName: "cache-tab", InTask: true}
+	f := &task.Worktree{Name: "cache-tab", RepoName: "frontend", Repo: "github.com/acme/frontend", Path: "/wt/cache-tab/frontend", Folder: "/wt/cache-tab", TaskName: "cache-tab", InTask: true}
 	return []*task.Worktree{b, f}
 }
 

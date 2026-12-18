@@ -13,21 +13,21 @@ Workspace names collide between repos, mostly because the same ticket is worked 
 **Names are unique per repo, workspaces that share a name form a task, and a task gets a folder with one Claude working across its repos.**
 
 **Names and identity:**
-- A workspace is identified by repo plus name. Each repo can have its own `ENG-3794`.
-- The qualified form `backend/ENG-3794` always works. A bare `ENG-3794` resolves to the current repo first, then to the only match. If several match, `ws` fails and lists them.
+- A workspace is identified by repo plus name. Each repo can have its own `split-billing`.
+- The qualified form `backend/split-billing` always works. A bare `split-billing` resolves to the current repo first, then to the only match. If several match, `ws` fails and lists them.
 - Behind the name, every workspace has a stable id in the database, and its tmux session is tagged with that id, so a rename can never orphan the session. This is lazyworktree's tag and agent-deck's "Titles are for humans; identity is for machines."
 - The repo's short name is its folder name (`backend`, `frontend`, `tools`). `owner-repo` is used only when two repos share a folder name.
 
 **Tasks:**
-- Workspaces that share a name across repos form a **task** automatically, with no separate grouping step. `backend/ENG-3794` and `frontend/ENG-3794` form the task `ENG-3794`.
+- Workspaces that share a name across repos form a **task** automatically, with no separate grouping step. `backend/split-billing` and `frontend/split-billing` form the task `split-billing`.
   - *Changed 2026-12-07:* tasks are explicit. A task exists only when made with `--repos`, or by `ws add <task>` from another repo. Workspaces that merely share a name stay apart, so two unrelated `fix-tests` branches don't merge into one session. See the [implementation review](../../../research/2026-12-07-implementation-review.md).
-- `ws add ENG-3794 --repos backend,frontend[,tools]` creates the task. A repo can be added to a running task later, such as tools partway through.
+- `ws add split-billing --repos backend,frontend[,tools]` creates the task. A repo can be added to a running task later, such as tools partway through.
 - The list shows a task's workspaces together, with a key to jump between them.
-- `ws resume ENG-3794` resumes the whole task.
+- `ws resume split-billing` resumes the whole task.
 - Removing needs the qualified name, or an explicit `--task` to remove every workspace in the task, so one command can't remove both by accident.
 
 **Task folders:**
-- A task gets a folder holding a real worktree of each of its repos: `~/worktrees/ENG-3794/backend`, `~/worktrees/ENG-3794/frontend`. A workspace on its own keeps the current layout, `~/worktrees/backend/X`. Each workspace record stores its own path, so both layouts can exist side by side.
+- A task gets a folder holding a real worktree of each of its repos: `~/worktrees/split-billing/backend`, `~/worktrees/split-billing/frontend`. A workspace on its own keeps the current layout, `~/worktrees/backend/X`. Each workspace record stores its own path, so both layouts can exist side by side.
 - The worktrees must be real, not symlinks. In a folder of symlinks, Claude never loads the repos' `CLAUDE.md` files.
 - One Claude starts at the task folder. Each repo's `CLAUDE.md`, rules and skills load on demand, the first time Claude works in that repo. This is the layout Orca and T3 Code use.
 
@@ -44,7 +44,7 @@ Workspace names collide between repos, mostly because the same ticket is worked 
 
 **Renaming and the existing names:**
 - `ws rename` works like workmux's. It moves the directory and the tmux session, renames the branch only with `--branch`, and checks every possible collision before changing anything.
-- The import keeps existing names as they are, including `ENG-3794A`. Tidy them afterwards with `ws rename`.
+- The import keeps existing names as they are, including `split-billing-b`. Tidy them afterwards with `ws rename`.
 
 **Archive** (stop the session but keep the record and the worktree) went to [When a workspace is stale](10-workspace-cleanup.md).
 

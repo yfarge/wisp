@@ -289,7 +289,7 @@ CREATE TABLE flow_steps (
 
 -- One unfinished run per task. A rename holds both names.
 CREATE TABLE flow_locks (
-  subject TEXT PRIMARY KEY,                 -- task:ENG-3794
+  subject TEXT PRIMARY KEY,                 -- task:split-billing
   run_id  TEXT NOT NULL REFERENCES flow_runs(id) ON DELETE CASCADE
 );
 ```
@@ -463,8 +463,8 @@ func Retryable(err error) error
 
 **Who notices an unfinished run.**
 
-- **The same command again.** `wisp add ENG-1` while an add of ENG-1 is unfinished continues it if the input matches, like reusing an idempotency key. If the input differs, wisp refuses and shows the hint.
-- **Any other command on that task** gets `*Busy` with the git-style message: "wisp add of ENG-1 stopped at worktree:web (git: …). Run `wisp add ENG-1 --continue`, or `--abort`."
+- **The same command again.** `wisp add cache-tab` while an add of cache-tab is unfinished continues it if the input matches, like reusing an idempotency key. If the input differs, wisp refuses and shows the hint.
+- **Any other command on that task** gets `*Busy` with the git-style message: "wisp add of cache-tab stopped at worktree:web (git: …). Run `wisp add cache-tab --continue`, or `--abort`."
 - **The picker and `wisp list`** show a badge from `Journal.Open`. They never resume a run themselves: resuming runs effects, and those belong to a command the user asked for.
 - **`wisp doctor`** lists every unfinished run and also reconciles drift with the same probes.
 

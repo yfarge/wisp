@@ -214,18 +214,18 @@ func TestClaimPaneOptionKeepsTheFirstValue(t *testing.T) {
 	}
 }
 
-// tmux matches a session name by prefix; ENG-1 isn't running because
-// ENG-12 is.
+// tmux matches a session name by prefix; cache-tab isn't running because
+// cache-table is.
 func TestSessionExistsMatchesTheWholeName(t *testing.T) {
 	privateServer(t)
-	if err := CreateSession("ENG-12", t.TempDir()); err != nil {
+	if err := CreateSession("cache-table", t.TempDir()); err != nil {
 		t.Fatal(err)
 	}
-	if SessionExists("ENG-1") {
-		t.Error("ENG-1 exists because ENG-12 does")
+	if SessionExists("cache-tab") {
+		t.Error("cache-tab exists because cache-table does")
 	}
-	if !SessionExists("ENG-12") {
-		t.Error("ENG-12 doesn't exist")
+	if !SessionExists("cache-table") {
+		t.Error("cache-table doesn't exist")
 	}
 }
 

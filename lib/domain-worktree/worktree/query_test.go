@@ -69,24 +69,24 @@ func TestListIsSortedByQualifiedName(t *testing.T) {
 
 func TestResolveQualifiedName(t *testing.T) {
 	st := testStore(t)
-	mustInsert(t, st, newWorktree("backend", "ENG-1"))
-	want := mustInsert(t, st, newWorktree("frontend", "ENG-1"))
+	mustInsert(t, st, newWorktree("backend", "cache-tab"))
+	want := mustInsert(t, st, newWorktree("frontend", "cache-tab"))
 
-	got, err := Resolve(st.DB, "frontend/ENG-1", "backend")
+	got, err := Resolve(st.DB, "frontend/cache-tab", "backend")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got.ID != want.ID {
-		t.Errorf("Resolve(frontend/ENG-1) = %s, want %s", got.Qualified(), want.Qualified())
+		t.Errorf("Resolve(frontend/cache-tab) = %s, want %s", got.Qualified(), want.Qualified())
 	}
 }
 
 func TestResolveBareNamePrefersTheCurrentRepo(t *testing.T) {
 	st := testStore(t)
-	mustInsert(t, st, newWorktree("backend", "ENG-1"))
-	want := mustInsert(t, st, newWorktree("frontend", "ENG-1"))
+	mustInsert(t, st, newWorktree("backend", "cache-tab"))
+	want := mustInsert(t, st, newWorktree("frontend", "cache-tab"))
 
-	got, err := Resolve(st.DB, "ENG-1", "frontend")
+	got, err := Resolve(st.DB, "cache-tab", "frontend")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -97,9 +97,9 @@ func TestResolveBareNamePrefersTheCurrentRepo(t *testing.T) {
 
 func TestResolveBareNameFindsTheOnlyMatch(t *testing.T) {
 	st := testStore(t)
-	want := mustInsert(t, st, newWorktree("backend", "ENG-1"))
+	want := mustInsert(t, st, newWorktree("backend", "cache-tab"))
 
-	got, err := Resolve(st.DB, "ENG-1", "frontend")
+	got, err := Resolve(st.DB, "cache-tab", "frontend")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -110,13 +110,13 @@ func TestResolveBareNameFindsTheOnlyMatch(t *testing.T) {
 
 func TestResolveAmbiguousBareNameListsTheMatches(t *testing.T) {
 	st := testStore(t)
-	mustInsert(t, st, newWorktree("backend", "ENG-1"))
-	mustInsert(t, st, newWorktree("frontend", "ENG-1"))
+	mustInsert(t, st, newWorktree("backend", "cache-tab"))
+	mustInsert(t, st, newWorktree("frontend", "cache-tab"))
 
-	_, err := Resolve(st.DB, "ENG-1", "")
-	want := "'ENG-1' is in more than one repo; use one of: backend/ENG-1, frontend/ENG-1"
+	_, err := Resolve(st.DB, "cache-tab", "")
+	want := "'cache-tab' is in more than one repo; use one of: backend/cache-tab, frontend/cache-tab"
 	if err == nil || err.Error() != want {
-		t.Errorf("Resolve(ENG-1) = %v, want %q", err, want)
+		t.Errorf("Resolve(cache-tab) = %v, want %q", err, want)
 	}
 }
 
@@ -163,15 +163,15 @@ func TestForIDsReadsOnlyTheNamedWorktrees(t *testing.T) {
 
 func TestRecorded(t *testing.T) {
 	st := testStore(t)
-	w := mustInsert(t, st, newWorktree("backend", "ENG-1"))
+	w := mustInsert(t, st, newWorktree("backend", "cache-tab"))
 
 	cases := []struct {
 		repo, name string
 		want       bool
 	}{
-		{w.Repo, "ENG-1", true},
-		{w.Repo, "ENG-2", false},
-		{"github.com/acme/frontend", "ENG-1", false},
+		{w.Repo, "cache-tab", true},
+		{w.Repo, "fix-login", false},
+		{"github.com/acme/frontend", "cache-tab", false},
 	}
 	for _, c := range cases {
 		got, err := Recorded(st.DB, c.repo, c.name)
@@ -186,7 +186,7 @@ func TestRecorded(t *testing.T) {
 
 func TestNameTakenFollowsTheRenameRule(t *testing.T) {
 	st := testStore(t)
-	w := mustInsert(t, st, newWorktree("backend", "ENG-1"))
+	w := mustInsert(t, st, newWorktree("backend", "cache-tab"))
 
 	other := qidtest.ID[qid.Worktree](1)
 	cases := []struct {
@@ -195,11 +195,11 @@ func TestNameTakenFollowsTheRenameRule(t *testing.T) {
 		exceptID             ID
 		want                 bool
 	}{
-		{"the same repo and name, another id", w.Repo, "backend", "ENG-1", other, true},
-		{"the same id", w.Repo, "backend", "ENG-1", w.ID, false},
-		{"an empty repo, the same repo_name", "", "backend", "ENG-1", other, true},
-		{"another name", w.Repo, "backend", "ENG-2", other, false},
-		{"another repo", "github.com/acme/frontend", "frontend", "ENG-1", other, false},
+		{"the same repo and name, another id", w.Repo, "backend", "cache-tab", other, true},
+		{"the same id", w.Repo, "backend", "cache-tab", w.ID, false},
+		{"an empty repo, the same repo_name", "", "backend", "cache-tab", other, true},
+		{"another name", w.Repo, "backend", "fix-login", other, false},
+		{"another repo", "github.com/acme/frontend", "frontend", "cache-tab", other, false},
 	}
 	for _, c := range cases {
 		got, err := NameTaken(st.DB, c.repo, c.repoName, c.name, c.exceptID)
@@ -214,7 +214,7 @@ func TestNameTakenFollowsTheRenameRule(t *testing.T) {
 
 func TestInRepo(t *testing.T) {
 	st := testStore(t)
-	mustInsert(t, st, newWorktree("backend", "ENG-1"))
+	mustInsert(t, st, newWorktree("backend", "cache-tab"))
 
 	for repoName, want := range map[string]bool{"backend": true, "frontend": false} {
 		got, err := InRepo(st.DB, repoName)

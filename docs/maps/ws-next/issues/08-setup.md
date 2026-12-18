@@ -57,6 +57,6 @@ Inputs: ticket 04.
 
 **Not built:** whole-directory `clonefile` of `node_modules`, which saves only 5–9 s now that setup doesn't block and is discouraged by Apple, and `.worktreeinclude`, since nothing needs copying today.
 
-**Tasks:** `ws add ENG-3794 --repos backend,frontend` creates each worktree in the task folder, links the hand-written parent config in, and opens the one task session with a setup window per repo (`setup:backend`, `setup:frontend`) running in parallel.
+**Tasks:** `ws add split-billing --repos backend,frontend` creates each worktree in the task folder, links the hand-written parent config in, and opens the one task session with a setup window per repo (`setup:backend`, `setup:frontend`) running in parallel.
 
 **Glossary:** **Status** now covers any program in a pane, and *needs you* includes a failed setup. **Setup** now runs alongside the session, can be run again, and can be *stale*.

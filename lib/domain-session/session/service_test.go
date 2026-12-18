@@ -57,21 +57,21 @@ func TestEveryServiceRefusesWithoutACaller(t *testing.T) {
 	if _, err := Create(st.DB, task2, "kept"); err != nil {
 		t.Fatal(err)
 	}
-	taskSession(t, "ENG-1")
-	windows := windowNames(t, "ENG-1")
+	taskSession(t, "cache-tab")
+	windows := windowNames(t, "cache-tab")
 	for _, c := range []struct {
 		name string
 		call func(context.Context) error
 	}{
-		{"CreateRecord", func(ctx context.Context) error { return CreateRecord(ctx, st.DB, task1, "ENG-1") }},
+		{"CreateRecord", func(ctx context.Context) error { return CreateRecord(ctx, st.DB, task1, "cache-tab") }},
 		{"DeleteRecord", func(ctx context.Context) error { return DeleteRecord(ctx, st.DB, task2) }},
 		{"Stop", func(ctx context.Context) error { return Stop(ctx, task1) }},
 		{"CloseRepoWindows", func(ctx context.Context) error {
-			return CloseRepoWindows(ctx, task1, worktree1, "", "ENG-1", "backend")
+			return CloseRepoWindows(ctx, task1, worktree1, "", "cache-tab", "backend")
 		}},
 		{"SwitchAway", func(ctx context.Context) error { _, err := SwitchAway(ctx, task1, "/dev/ttys999"); return err }},
 		{"SwitchBack", func(ctx context.Context) error {
-			return SwitchBack(ctx, task1, []Moved{{Client: "/dev/ttys999", To: "B"}}, "ENG-1")
+			return SwitchBack(ctx, task1, []Moved{{Client: "/dev/ttys999", To: "B"}}, "cache-tab")
 		}},
 	} {
 		if err := c.call(context.Background()); !errors.Is(err, check.ErrNoCaller) {
@@ -81,8 +81,8 @@ func TestEveryServiceRefusesWithoutACaller(t *testing.T) {
 	if all, err := All(st); err != nil || len(all) != 1 || all[0].ID != task2 {
 		t.Errorf("sessions = %+v, %v; want task2's alone, as it was", all, err)
 	}
-	if got := windowNames(t, "ENG-1"); !slices.Equal(got, windows) {
-		t.Errorf("ENG-1's windows = %q, want %q, as they were", got, windows)
+	if got := windowNames(t, "cache-tab"); !slices.Equal(got, windows) {
+		t.Errorf("cache-tab's windows = %q, want %q, as they were", got, windows)
 	}
 }
 
@@ -92,10 +92,10 @@ func TestEveryServiceRefusesWithoutACaller(t *testing.T) {
 func TestTheServicesCheckTheirKeys(t *testing.T) {
 	sandboxServer(t)
 	st := testStore(t)
-	if _, err := Create(st.DB, task1, "ENG-1"); err != nil {
+	if _, err := Create(st.DB, task1, "cache-tab"); err != nil {
 		t.Fatal(err)
 	}
-	taskSession(t, "ENG-1")
+	taskSession(t, "cache-tab")
 	for _, c := range []struct {
 		name, want string
 		call       func(context.Context) error
@@ -106,42 +106,42 @@ func TestTheServicesCheckTheirKeys(t *testing.T) {
 			func(ctx context.Context) error { return DeleteRecord(ctx, st.DB, task1) }},
 		{"CloseRepoWindows", "agents can't remove that worktree: it's outside their task and its sub tasks; ask the user",
 			func(ctx context.Context) error {
-				return CloseRepoWindows(ctx, task2, worktree1, string(task1), "ENG-1", "backend")
+				return CloseRepoWindows(ctx, task2, worktree1, string(task1), "cache-tab", "backend")
 			}},
 		{"SwitchAway", "agents can't stop that task's session: it stops every agent in the task; ask the user",
 			func(ctx context.Context) error { _, err := SwitchAway(ctx, task1, "/dev/ttys999"); return err }},
 		{"SwitchBack", "agents can't stop that task's session: it stops every agent in the task; ask the user",
 			func(ctx context.Context) error {
-				return SwitchBack(ctx, task1, []Moved{{Client: "/dev/ttys999", To: "B"}}, "ENG-1")
+				return SwitchBack(ctx, task1, []Moved{{Client: "/dev/ttys999", To: "B"}}, "cache-tab")
 			}},
 	} {
 		if err := c.call(asAgentOfT1); err == nil || err.Error() != c.want {
 			t.Errorf("%s as task1's agent = %v, want %q", c.name, err, c.want)
 		}
 	}
-	if s, err := Get(st, task1); err != nil || s.ID != task1 || !tmux.SessionExists("ENG-1") || len(windowNames(t, "ENG-1")) != 5 {
-		t.Errorf("a refused service changed something: session %+v (%v), running %v", s, err, tmux.SessionExists("ENG-1"))
+	if s, err := Get(st, task1); err != nil || s.ID != task1 || !tmux.SessionExists("cache-tab") || len(windowNames(t, "cache-tab")) != 5 {
+		t.Errorf("a refused service changed something: session %+v (%v), running %v", s, err, tmux.SessionExists("cache-tab"))
 	}
 	// Nor of one in its own task that its task's agents didn't add.
 	const notAdded = "agents can't remove that worktree: their task's agents didn't add it; ask the user"
-	if err := CloseRepoWindows(asAgentOfT1, task1, worktree1, "", "ENG-1", "backend"); err == nil || err.Error() != notAdded {
+	if err := CloseRepoWindows(asAgentOfT1, task1, worktree1, "", "cache-tab", "backend"); err == nil || err.Error() != notAdded {
 		t.Errorf("CloseRepoWindows of a worktree the user added = %v, want %q", err, notAdded)
 	}
-	if len(windowNames(t, "ENG-1")) != 5 {
+	if len(windowNames(t, "cache-tab")) != 5 {
 		t.Error("a refused CloseRepoWindows closed windows")
 	}
 	// It may close windows of a worktree its task added, in its own task.
-	if err := CloseRepoWindows(asAgentOfT1, task1, worktree1, string(task1), "ENG-1", "backend"); err != nil {
+	if err := CloseRepoWindows(asAgentOfT1, task1, worktree1, string(task1), "cache-tab", "backend"); err != nil {
 		t.Errorf("CloseRepoWindows in its own task = %v, want nil", err)
 	}
 }
 
 func TestCreateAndDeleteRecord(t *testing.T) {
 	st := testStore(t)
-	if err := CreateRecord(asUser, st.DB, task1, "ENG-1"); err != nil {
+	if err := CreateRecord(asUser, st.DB, task1, "cache-tab"); err != nil {
 		t.Fatal(err)
 	}
-	if s, err := Get(st, task1); err != nil || s != (Session{ID: task1, Key: task1, Name: "ENG-1"}) {
+	if s, err := Get(st, task1); err != nil || s != (Session{ID: task1, Key: task1, Name: "cache-tab"}) {
 		t.Errorf("Get after CreateRecord = %+v, %v", s, err)
 	}
 	for range 2 { // deleting one already gone is done
@@ -189,38 +189,38 @@ func TestStopEndsTheTaggedSession(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = tmux.KillSession("renamed") }) // when Stop didn't
-	// ENG-1 has task1's name but no tag; it keeps the server up.
-	newSession(t, "ENG-1", "x")
+	// cache-tab has task1's name but no tag; it keeps the server up.
+	newSession(t, "cache-tab", "x")
 	if got := Tagged(task1); got != "renamed" {
 		t.Errorf("Tagged = %q, want renamed", got)
 	}
-	if got := IsRunning(task1, "ENG-1"); got != probe.Happened {
+	if got := IsRunning(task1, "cache-tab"); got != probe.Happened {
 		t.Errorf("IsRunning before Stop = %s, want happened", got)
 	}
 	if err := Stop(asUser, task1); err != nil {
 		t.Fatal(err)
 	}
-	if tmux.SessionExists("renamed") || !tmux.SessionExists("ENG-1") {
-		t.Errorf("after Stop: renamed running %v, ENG-1 running %v; want only ENG-1", tmux.SessionExists("renamed"), tmux.SessionExists("ENG-1"))
+	if tmux.SessionExists("renamed") || !tmux.SessionExists("cache-tab") {
+		t.Errorf("after Stop: renamed running %v, cache-tab running %v; want only cache-tab", tmux.SessionExists("renamed"), tmux.SessionExists("cache-tab"))
 	}
 	// A session of the task's name that isn't tagged may be wisp's or
 	// not: unknown.
-	if got := IsRunning(task1, "ENG-1"); got != probe.Unknown {
-		t.Errorf("IsRunning with only an untagged ENG-1 = %s, want unknown", got)
+	if got := IsRunning(task1, "cache-tab"); got != probe.Unknown {
+		t.Errorf("IsRunning with only an untagged cache-tab = %s, want unknown", got)
 	}
-	if got := IsRunning(task1, "ENG-9"); got != probe.NotHappened {
+	if got := IsRunning(task1, "wrap-lines"); got != probe.NotHappened {
 		t.Errorf("IsRunning with no session of either = %s, want not happened", got)
 	}
 	if err := Stop(asUser, task1); err != nil {
 		t.Errorf("Stop with no tagged session = %v, want nil", err)
 	}
-	if !tmux.SessionExists("ENG-1") {
+	if !tmux.SessionExists("cache-tab") {
 		t.Error("Stop ended a session that only has the task's name")
 	}
 }
 
 func TestIsRunningWithNoServer(t *testing.T) {
-	if got := IsRunning(task1, "ENG-1"); got != probe.NotHappened {
+	if got := IsRunning(task1, "cache-tab"); got != probe.NotHappened {
 		t.Errorf("IsRunning with no server = %s, want not happened", got)
 	}
 	if got := Tagged(task1); got != "" {
@@ -230,11 +230,11 @@ func TestIsRunningWithNoServer(t *testing.T) {
 
 func TestCloseRepoWindowsClosesOnlyThatRepos(t *testing.T) {
 	sandboxServer(t)
-	taskSession(t, "ENG-1")
-	if err := CloseRepoWindows(asUser, task1, worktree1, "", "ENG-1", "backend"); err != nil {
+	taskSession(t, "cache-tab")
+	if err := CloseRepoWindows(asUser, task1, worktree1, "", "cache-tab", "backend"); err != nil {
 		t.Fatal(err)
 	}
-	if got, want := windowNames(t, "ENG-1"), []string{"agent", "frontend:terminal", "frontend:server"}; !slices.Equal(got, want) {
+	if got, want := windowNames(t, "cache-tab"), []string{"agent", "frontend:terminal", "frontend:server"}; !slices.Equal(got, want) {
 		t.Errorf("windows = %q, want %q", got, want)
 	}
 	if err := CloseRepoWindows(asUser, task1, worktree1, "", "no-such-session", "backend"); err != nil {
@@ -243,7 +243,7 @@ func TestCloseRepoWindowsClosesOnlyThatRepos(t *testing.T) {
 	if err := CloseRepoWindows(asUser, task1, worktree1, "", "", "frontend"); err != nil {
 		t.Errorf("CloseRepoWindows with no session named = %v, want nil", err)
 	}
-	if got, want := windowNames(t, "ENG-1"), []string{"agent", "frontend:terminal", "frontend:server"}; !slices.Equal(got, want) {
+	if got, want := windowNames(t, "cache-tab"), []string{"agent", "frontend:terminal", "frontend:server"}; !slices.Equal(got, want) {
 		t.Errorf("after closing in no session, windows = %q, want %q", got, want)
 	}
 }
@@ -251,12 +251,12 @@ func TestCloseRepoWindowsClosesOnlyThatRepos(t *testing.T) {
 // ClientsOn lists the terminals showing a session: none for a session no
 // terminal shows, or with no server.
 func TestClientsOnASessionNoTerminalShows(t *testing.T) {
-	if got := ClientsOn("ENG-1"); got != nil {
+	if got := ClientsOn("cache-tab"); got != nil {
 		t.Errorf("ClientsOn with no server = %q, want none", got)
 	}
 	sandboxServer(t)
-	newSession(t, "ENG-1", "agent")
-	if got := ClientsOn("ENG-1"); got != nil {
+	newSession(t, "cache-tab", "agent")
+	if got := ClientsOn("cache-tab"); got != nil {
 		t.Errorf("ClientsOn = %q, want none", got)
 	}
 }
@@ -268,15 +268,15 @@ func TestSwitchBackLeavesATerminalYouMovedSince(t *testing.T) {
 	sandboxServer(t)
 	newSession(t, "B", "w")
 	newSession(t, "C", "w")
-	newSession(t, "ENG-1", "agent")
-	first, second := tmuxtest.Attach(t, "ENG-1"), tmuxtest.Attach(t, "ENG-1")
+	newSession(t, "cache-tab", "agent")
+	first, second := tmuxtest.Attach(t, "cache-tab"), tmuxtest.Attach(t, "cache-tab")
 	var moved []Moved
 	for _, c := range []string{first, second} {
 		m, err := SwitchAway(asUser, task1, c)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if m.Client != c || m.To == "" || m.To == "ENG-1" || clientSession(c) != m.To {
+		if m.Client != c || m.To == "" || m.To == "cache-tab" || clientSession(c) != m.To {
 			t.Fatalf("SwitchAway(%s) = %+v, the terminal on %s", c, m, clientSession(c))
 		}
 		moved = append(moved, m)
@@ -290,11 +290,11 @@ func TestSwitchBackLeavesATerminalYouMovedSince(t *testing.T) {
 		}
 	}
 	elsewhere := clientSession(second)
-	if err := SwitchBack(asUser, task1, moved, "ENG-1"); err != nil {
+	if err := SwitchBack(asUser, task1, moved, "cache-tab"); err != nil {
 		t.Fatal(err)
 	}
-	if got := clientSession(first); got != "ENG-1" {
-		t.Errorf("the terminal left where SwitchAway put it is on %s, want ENG-1", got)
+	if got := clientSession(first); got != "cache-tab" {
+		t.Errorf("the terminal left where SwitchAway put it is on %s, want cache-tab", got)
 	}
 	if got := clientSession(second); got != elsewhere {
 		t.Errorf("the terminal you moved to %s is on %s, want it left there", elsewhere, got)

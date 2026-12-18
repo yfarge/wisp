@@ -26,7 +26,7 @@ The outcome line is how the user follows your work without opening your window. 
 
 | Good | Why not the other |
 | --- | --- |
-| `Retry webhook deliveries on timeout · PR #412 in review` (goal: 35) | `ENG-3901: Webhook deliveries fail silently after a gateway timeout`: the ticket's title, with the ID wasted at the start |
+| `Retry webhook deliveries on timeout · PR #412 in review` (goal: 35) | `fix-webhooks: Webhook deliveries fail silently after a gateway timeout`: the ticket's title, with the name wasted at the start |
 | `Lock audit log rows at export time · fixing tests` (goal: 34) | `Working on the audit log row lock`: no goal, no state |
 | `Sort ~/work/docs into ERDs and RFCs · moving files` (goal: 35) | `The legacyWebhookQueue cleanup stack (#412..#437) is green and its manual-replay delivery write is fixed`: too long for the picker on any screen, and no state |
 

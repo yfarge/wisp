@@ -15,20 +15,20 @@ func taskWorktree(repoName, name string) *task.Worktree {
 
 func TestATasksWorktreesShareOneSession(t *testing.T) {
 	st := testStore(t)
-	b := mustAdd(t, st, taskWorktree("backend", "ENG-1"), "/tmp/worktrees/ENG-1")
-	f := mustAdd(t, st, taskWorktree("frontend", "ENG-1"), "/tmp/worktrees/ENG-1")
-	if b.TaskID != f.TaskID || b.SessionName() != "ENG-1" || !b.InTask || b.Folder != "/tmp/worktrees/ENG-1" {
+	b := mustAdd(t, st, taskWorktree("backend", "cache-tab"), "/tmp/worktrees/cache-tab")
+	f := mustAdd(t, st, taskWorktree("frontend", "cache-tab"), "/tmp/worktrees/cache-tab")
+	if b.TaskID != f.TaskID || b.SessionName() != "cache-tab" || !b.InTask || b.Folder != "/tmp/worktrees/cache-tab" {
 		t.Fatalf("backend %+v\nfrontend %+v", b, f)
 	}
-	got, _ := task.ResolveWorktree(st, "frontend/ENG-1", "")
-	if got.SessionName() != "ENG-1" || !got.InTask || got.Folder != "/tmp/worktrees/ENG-1" {
+	got, _ := task.ResolveWorktree(st, "frontend/cache-tab", "")
+	if got.SessionName() != "cache-tab" || !got.InTask || got.Folder != "/tmp/worktrees/cache-tab" {
 		t.Errorf("read back: %+v", got)
 	}
 	members, err := task.Members(st, b.TaskID)
 	if err != nil || len(members) != 2 || members[0].RepoName != "backend" || members[1].RepoName != "frontend" {
 		t.Errorf("Members = %v, %v", members, err)
 	}
-	if err := tasktest.Add(st, taskWorktree("backend", "ENG-1"), "/tmp/worktrees/ENG-1"); err == nil {
+	if err := tasktest.Add(st, taskWorktree("backend", "cache-tab"), "/tmp/worktrees/cache-tab"); err == nil {
 		t.Error("a repo went into a task twice")
 	}
 }
@@ -47,8 +47,8 @@ func TestALoneWorktreeIsItsOwnSession(t *testing.T) {
 
 func TestAWorktreeIsInATaskWhenItsFolderIsntTheTasks(t *testing.T) {
 	st := testStore(t)
-	mustAdd(t, st, taskWorktree("backend", "ENG-1"), "/tmp/worktrees/ENG-1")
-	got, err := task.ResolveWorktree(st, "backend/ENG-1", "")
+	mustAdd(t, st, taskWorktree("backend", "cache-tab"), "/tmp/worktrees/cache-tab")
+	got, err := task.ResolveWorktree(st, "backend/cache-tab", "")
 	if err != nil || !got.InTask {
 		t.Errorf("InTask = false for %+v, %v", got, err)
 	}
@@ -67,12 +67,12 @@ func TestCreateRecordsRefusesASessionThatIsntATask(t *testing.T) {
 	st := testStore(t)
 	w := mustAddOldLayout(t, st, newWorktree("backend", "x"))
 	// An old-layout record named like the task: its folder is its worktree.
-	if _, err := st.DB.Exec("UPDATE task SET name = 'ENG-1' WHERE id = ?", w.TaskID); err != nil {
+	if _, err := st.DB.Exec("UPDATE task SET name = 'cache-tab' WHERE id = ?", w.TaskID); err != nil {
 		t.Fatal(err)
 	}
-	_, err := createRecords(st, asUser, task.NewRecords{TaskID: newTaskID(), Name: "ENG-1", Folder: "/tmp/worktrees/ENG-1",
+	_, err := createRecords(st, asUser, task.NewRecords{TaskID: newTaskID(), Name: "cache-tab", Folder: "/tmp/worktrees/cache-tab",
 		CreatedAt: w.CreatedAt, Checked: w.TaskID})
-	if err == nil || err.Error() != "a session called 'ENG-1' exists and isn't a task" {
+	if err == nil || err.Error() != "a session called 'cache-tab' exists and isn't a task" {
 		t.Errorf("err = %v, want a refusal", err)
 	}
 }

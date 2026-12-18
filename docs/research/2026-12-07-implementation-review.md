@@ -78,7 +78,7 @@ Area A committed (see git log): A1 A2 A3 A4 A5+D3 A6 A12 A14.
 Ruling: A14 kill-before-trash has no test — what it prevents (processes writing into the moved folder) races with signal delivery; verified by trace — cost if wrong: a stray write lands in .trash and purge retries it.
 Ruling: A14 task folder stays os.RemoveAll, not trashed — its worktrees are trashed one by one first, so it holds only the .claude link and stray files — cost: a big stray file in the task root is deleted in the foreground.
 Ruling: A3 failure shows via tmux display-message -d 0 (stays until a key) — a 750ms flash would be missed — cost: the status line holds the message until a key.
-Ruling: D3 README corrected (archive/resume/rename take a task name; setup/info take a repo's full name) rather than teaching setup/info/explain task names — the picker, the main user of setup on a task, now runs it per repo — cost: typing `wisp setup ENG-1` still errors (with a clear message).
+Ruling: D3 README corrected (archive/resume/rename take a task name; setup/info take a repo's full name) rather than teaching setup/info/explain task names — the picker, the main user of setup on a task, now runs it per repo — cost: typing `wisp setup cache-tab` still errors (with a clear message).
 Ruling: A12 a worktree whose HEAD git can't count (unborn branch) is refused without --force — fail closed — cost: one extra --force in a rare case.
 Ruling: A4 drops only the variables Vars sets (WISP_NAME/REPO/WORKTREE_PATH/SESSION_NAME/NUMBER/OLD_NAME); settings such as WISP_TMUX_SOCKET pass through.
 Area D committed: D1 D2 D4 D8 D12 (+ WindowExists exact target).

@@ -222,10 +222,10 @@ The owner's database, read on 2026-12-10 at migration 13:
   No caller uses these yet; Task 43 switches every caller over.
 
 - [ ] **Step 1:** Write these failing tests:
-  - `TestInsertGivesAnIDAndRefusesATakenName`: the id has 8 characters; a second `backend/ENG-1` fails with an error containing `worktree 'backend/ENG-1' already exists`; `frontend/ENG-1` is fine.
+  - `TestInsertGivesAnIDAndRefusesATakenName`: the id has 8 characters; a second `backend/cache-tab` fails with an error containing `worktree 'backend/cache-tab' already exists`; `frontend/cache-tab` is fine.
   - Move these from `domain-task/task/task_test.go`, giving each the `worktree.` type:
     - `TestListIsSortedByQualifiedName`;
-    - the five `TestResolve…` tests, with the same messages: `worktree 'x' not found`, and `'ENG-1' is in more than one repo; use one of: backend/ENG-1, frontend/ENG-1`.
+    - the five `TestResolve…` tests, with the same messages: `worktree 'x' not found`, and `'cache-tab' is in more than one repo; use one of: backend/cache-tab, frontend/cache-tab`.
   - `TestForIDsReadsOnlyTheNamedWorktrees`: three rows; `ForIDs` of two gives those two; an unknown id is absent; `ForIDs(nil)` gives an empty map and no error.
   - `TestSetPlaceChangesNameAndPath`.
   - `TestSetArchivedChangesOnlyTheNamedWorktrees`.
@@ -309,7 +309,7 @@ The owner's database, read on 2026-12-10 at migration 13:
       - `w.ID` has 8 characters;
       - `w.TaskName` = name, `w.Folder` = folder, `w.InTask`.
     - `TestTwoAddsIntoANewTaskAtOnceMakeOneTask`.
-      - Setup: two stores on one file, one goroutine each, adding `backend` and `frontend` to `ENG-1` through `addRecords`, 20 rounds from a barrier, each round on a new task name.
+      - Setup: two stores on one file, one goroutine each, adding `backend` and `frontend` to `cache-tab` through `addRecords`, 20 rounds from a barrier, each round on a new task name.
       - Assert per round: no error, 1 task, 1 session, 2 member rows with the same `task_id`.
     - `TestRemovingTheLastWorktreeDeletesEverythingInOneTransaction`.
       - Setup: a run, a `status` row for it, a snapshot and a port block.

@@ -64,7 +64,7 @@ func count(t *testing.T, st *sqlite.Store, query string, args ...any) int {
 func TestCreateGivesAnIDAndATaskRow(t *testing.T) {
 	st := testStore(t)
 	created := time.Date(2026, 3, 12, 10, 0, 0, 0, time.UTC)
-	taskID, err := task.Create(st.DB, "backend/ENG-1", "/tmp/worktrees/backend/ENG-1", created)
+	taskID, err := task.Create(st.DB, "backend/cache-tab", "/tmp/worktrees/backend/cache-tab", created)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -76,8 +76,8 @@ func TestCreateGivesAnIDAndATaskRow(t *testing.T) {
 	if err != nil {
 		t.Fatalf("task row: %v", err)
 	}
-	if name != "backend/ENG-1" || folder != "/tmp/worktrees/backend/ENG-1" || stamp != sqlite.Stamp(created) {
-		t.Errorf("task row = %q, %q, %q; want backend/ENG-1, its folder, %q", name, folder, stamp, sqlite.Stamp(created))
+	if name != "backend/cache-tab" || folder != "/tmp/worktrees/backend/cache-tab" || stamp != sqlite.Stamp(created) {
+		t.Errorf("task row = %q, %q, %q; want backend/cache-tab, its folder, %q", name, folder, stamp, sqlite.Stamp(created))
 	}
 	if n := count(t, st, "SELECT COUNT(*) FROM worktree"); n != 0 {
 		t.Errorf("Create wrote %d worktree rows, want none", n)
@@ -113,25 +113,25 @@ func TestCreateGivesATaskQidAndDisplayID(t *testing.T) {
 
 func TestOldLayoutRecordsAreTasksOfTheirOwn(t *testing.T) {
 	st := testStore(t)
-	b := mustAddOldLayout(t, st, newWorktree("backend", "ENG-1"))
-	f := mustAddOldLayout(t, st, newWorktree("frontend", "ENG-1"))
+	b := mustAddOldLayout(t, st, newWorktree("backend", "cache-tab"))
+	f := mustAddOldLayout(t, st, newWorktree("frontend", "cache-tab"))
 	_, werr := qid.ParseOf[qid.Worktree](string(b.ID))
 	_, terr := qid.ParseOf[qid.Task](string(b.TaskID))
 	if werr != nil || terr != nil || b.TaskID == f.TaskID {
 		t.Errorf("ids = %q/%q and %q/%q, want a worktree and task qid each and two tasks", b.ID, b.TaskID, f.ID, f.TaskID)
 	}
-	if b.TaskName != "backend/ENG-1" || b.Folder != b.Path || b.InTask {
-		t.Errorf("backend = %+v, want task backend/ENG-1 at its own path", b)
+	if b.TaskName != "backend/cache-tab" || b.Folder != b.Path || b.InTask {
+		t.Errorf("backend = %+v, want task backend/cache-tab at its own path", b)
 	}
 }
 
 func TestResolveReturnsWhatWasCreated(t *testing.T) {
 	st := testStore(t)
-	w := newWorktree("backend", "ENG-1")
+	w := newWorktree("backend", "cache-tab")
 	w.Archived, w.Adopted, w.Missing = true, true, true
 	mustAddOldLayout(t, st, w)
 
-	got, err := task.ResolveWorktree(st, "backend/ENG-1", "")
+	got, err := task.ResolveWorktree(st, "backend/cache-tab", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -220,7 +220,7 @@ func TestListLeavesOutAWorktreeInNoTask(t *testing.T) {
 
 func TestDeleteKeepsATaskThatStillHasAMember(t *testing.T) {
 	st := testStore(t)
-	w := mustAdd(t, st, taskWorktree("backend", "ENG-1"), "/tmp/worktrees/ENG-1")
+	w := mustAdd(t, st, taskWorktree("backend", "cache-tab"), "/tmp/worktrees/cache-tab")
 
 	gone, err := task.Delete(st.DB, w.TaskID)
 	if err != nil || gone {
@@ -521,7 +521,7 @@ func TestInOldLayout(t *testing.T) {
 		t.Fatal(err)
 	}
 	tasks := filepath.Join(dir, "tasks")
-	inside := filepath.Join(tasks, "ENG-1", "backend")
+	inside := filepath.Join(tasks, "cache-tab", "backend")
 	if err := os.MkdirAll(inside, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -537,7 +537,7 @@ func TestInOldLayout(t *testing.T) {
 		"outside the tasks folder":            {tasks, filepath.Join(dir, "worktrees", "backend", "feat"), true},
 		"no path":                             {tasks, "", true},
 		"a symlinked tasks folder":            {link, inside, false},
-		"a path through the symlinked folder": {tasks, filepath.Join(link, "ENG-1", "backend"), false},
+		"a path through the symlinked folder": {tasks, filepath.Join(link, "cache-tab", "backend"), false},
 	}
 	for name, c := range cases {
 		if got := task.InOldLayout(c.tasksDir, c.path); got != c.want {

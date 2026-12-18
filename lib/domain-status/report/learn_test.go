@@ -178,12 +178,12 @@ func touchTask(st *sqlite.Store, taskID task.ID, at time.Time) error {
 
 func TestTouchTaskTouchesOnlyItsMembers(t *testing.T) {
 	st := openTestStore(t)
-	a := taskWorktree(t, st, "backend", "ENG-1")
-	b := &task.Worktree{Name: "ENG-1", Repo: "github.com/acme/frontend", RepoName: "frontend", Path: filepath.Join(a.Folder, "frontend")}
+	a := taskWorktree(t, st, "backend", "cache-tab")
+	b := &task.Worktree{Name: "cache-tab", Repo: "github.com/acme/frontend", RepoName: "frontend", Path: filepath.Join(a.Folder, "frontend")}
 	if err := tasktest.Add(st, b, a.Folder); err != nil {
 		t.Fatal(err)
 	}
-	taskWorktree(t, st, "backend", "ENG-2")
+	taskWorktree(t, st, "backend", "fix-login")
 	at := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
 
 	if err := touchTask(st, a.TaskID, at); err != nil {
@@ -192,7 +192,7 @@ func TestTouchTaskTouchesOnlyItsMembers(t *testing.T) {
 	if err := touchTask(st, a.TaskID, at.Add(-time.Hour)); err != nil { // an older report changes nothing
 		t.Fatal(err)
 	}
-	want := map[string]string{"backend/ENG-1": sqlite.Stamp(at), "frontend/ENG-1": sqlite.Stamp(at), "backend/ENG-2": ""}
+	want := map[string]string{"backend/cache-tab": sqlite.Stamp(at), "frontend/cache-tab": sqlite.Stamp(at), "backend/fix-login": ""}
 	if got := lastActivity(t, st); !maps.Equal(got, want) {
 		t.Errorf("last activity = %v, want %v", got, want)
 	}
@@ -202,7 +202,7 @@ func TestTouchTaskTouchesOnlyItsMembers(t *testing.T) {
 // make, touches nothing and isn't an error.
 func TestTouchTaskWithNoMembersChangesNothing(t *testing.T) {
 	st := openTestStore(t)
-	w := taskWorktree(t, st, "backend", "ENG-1")
+	w := taskWorktree(t, st, "backend", "cache-tab")
 	at := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
 	if err := touchTask(st, w.TaskID, at); err != nil {
 		t.Fatal(err)

@@ -398,7 +398,7 @@ func TestTheRoutersOwnFailuresAskOnPreToolUse(t *testing.T) {
 	} {
 		for _, event := range []string{"PreToolUse", "PostToolUse"} {
 			t.Run(c.name+"/"+event, func(t *testing.T) {
-				stub := &stubWispd{t: t, task: "ENG-1"}
+				stub := &stubWispd{t: t, task: "cache-tab"}
 				_, d := routerTest(t, stub, time.Second)
 				var in []byte
 				switch {
@@ -421,8 +421,8 @@ func TestTheRoutersOwnFailuresAskOnPreToolUse(t *testing.T) {
 				}
 				if log := hookLogText(t); !strings.Contains(log, event) || !strings.Contains(log, c.says) {
 					t.Errorf("hook.log = %q, want a line for %s saying %q", log, event, c.says)
-				} else if c.task && !strings.Contains(log, "(ENG-1)") {
-					t.Errorf("hook.log = %q, want it to name ENG-1", log)
+				} else if c.task && !strings.Contains(log, "(cache-tab)") {
+					t.Errorf("hook.log = %q, want it to name cache-tab", log)
 				}
 				_, posted := stub.sent()
 				if len(posted) != 1 || posted[0].Harness != wire.HarnessRouter || posted[0].Event != wire.EventRouterError {
@@ -442,7 +442,7 @@ func TestTheRoutersOwnFailuresAskOnPreToolUse(t *testing.T) {
 // the answer its repos gave.
 func TestACrashAfterTheAnswerDoesntAsk(t *testing.T) {
 	backend := t.TempDir()
-	stub := &stubWispd{t: t, task: "ENG-1", answer: backendAnswer(t, backend, "", true)}
+	stub := &stubWispd{t: t, task: "cache-tab", answer: backendAnswer(t, backend, "", true)}
 	_, d := routerTest(t, stub, time.Second)
 	in, _ := json.Marshal(map[string]any{"tool_name": "Bash", "cwd": backend, "tool_input": map[string]any{"command": "rm x"}})
 	var out bytes.Buffer
@@ -530,7 +530,7 @@ func TestARefusalFromWispdAsksOnPreToolUse(t *testing.T) {
 // hook or the rule that refused the call, its repo, and what it was about.
 func TestBlocksArePostedToWispd(t *testing.T) {
 	backend := t.TempDir()
-	stub := &stubWispd{t: t, task: "ENG-1", answer: backendAnswer(t, backend, `[{"type": "command", "command": "echo no casting >&2; exit 2"}]`, true)}
+	stub := &stubWispd{t: t, task: "cache-tab", answer: backendAnswer(t, backend, `[{"type": "command", "command": "echo no casting >&2; exit 2"}]`, true)}
 	_, d := routerTest(t, stub, time.Second)
 	run := func(call map[string]any) (int, string) {
 		t.Helper()
@@ -606,7 +606,7 @@ func TestTheAnswerIsWrittenBeforeTheBlockIsRecorded(t *testing.T) {
 	backend := t.TempDir()
 	var mu sync.Mutex
 	var order []string
-	stub := &stubWispd{t: t, task: "ENG-1", answer: backendAnswer(t, backend, `[{"type": "command", "command": "echo no >&2; exit 2"}]`, true),
+	stub := &stubWispd{t: t, task: "cache-tab", answer: backendAnswer(t, backend, `[{"type": "command", "command": "echo no >&2; exit 2"}]`, true),
 		hookStatus: http.StatusInternalServerError}
 	stub.onHook = func() { mu.Lock(); order = append(order, "posted"); mu.Unlock() }
 	ht, d := routerTest(t, stub, time.Second)
@@ -639,13 +639,13 @@ func TestTheAnswerIsWrittenBeforeTheBlockIsRecorded(t *testing.T) {
 // the task wispd answered with.
 func TestAHookTheRouterCantRunIsLoggedAndPosted(t *testing.T) {
 	backend := t.TempDir()
-	stub := &stubWispd{t: t, task: "ENG-1", answer: hooksAnswer(backend, `[{"type": "http", "url": "http://localhost:1/check"}]`)}
+	stub := &stubWispd{t: t, task: "cache-tab", answer: hooksAnswer(backend, `[{"type": "http", "url": "http://localhost:1/check"}]`)}
 	_, d := routerTest(t, stub, time.Second)
 	in, _ := json.Marshal(map[string]any{"tool_name": "Bash", "cwd": backend, "tool_input": map[string]any{"command": "make"}})
 	if exit, _, errOut := runRouter(d, "PreToolUse", in); exit != 2 {
 		t.Errorf("exit %d (%s), want 2", exit, errOut)
 	}
-	if log := hookLogText(t); !strings.Contains(log, "http hook") || !strings.Contains(log, "ENG-1") {
+	if log := hookLogText(t); !strings.Contains(log, "http hook") || !strings.Contains(log, "cache-tab") {
 		t.Errorf("hook.log = %q, want a line naming the http hook and the task", log)
 	}
 	_, posted := stub.sent()
