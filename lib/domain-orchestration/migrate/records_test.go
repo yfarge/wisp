@@ -72,12 +72,12 @@ func oldLoneRecord(t *testing.T, st *sqlite.Store, cfg *migrate.Config, repo, na
 func TestMigrateRollsBackWhenAPartFails(t *testing.T) {
 	st, id, folder := movingTask(t)
 	before := recordsOf(t, st, id)
-	if !strings.Contains(before, "session ENG-1 0") || !strings.Contains(before, "snapshot ") {
+	if !strings.Contains(before, "session cache-tab 0") || !strings.Contains(before, "snapshot ") {
 		t.Fatalf("the fixture has no session or snapshot:\n%s", before)
 	}
 	failResumeMoves(t, st)
 
-	err := moveRecordsAs(st, &migrate.Config{Task: taskconfig.Section{TasksDir: filepath.Dir(folder)}}, id, "ENG-2")
+	err := moveRecordsAs(st, &migrate.Config{Task: taskconfig.Section{TasksDir: filepath.Dir(folder)}}, id, "fix-login")
 
 	if err == nil || !strings.Contains(err.Error(), "wisp-test-abort") {
 		t.Fatalf("records = %v, want the resume folders' failure", err)
@@ -116,9 +116,9 @@ func moveRecordsAs(st *sqlite.Store, cfg *migrate.Config, taskID task.ID, name s
 // folders with the task.
 func TestMigrateRecordsMovesSnapshotAndResumeDirs(t *testing.T) {
 	st, id, folder := movingTask(t)
-	to := filepath.Join(filepath.Dir(folder), "ENG-2")
+	to := filepath.Join(filepath.Dir(folder), "fix-login")
 
-	if err := moveRecordsAs(st, &migrate.Config{Task: taskconfig.Section{TasksDir: filepath.Dir(folder)}}, id, "ENG-2"); err != nil {
+	if err := moveRecordsAs(st, &migrate.Config{Task: taskconfig.Section{TasksDir: filepath.Dir(folder)}}, id, "fix-login"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -179,7 +179,7 @@ func TestMigrateMovesAStoppedTasksSnapshotUnderItsNewName(t *testing.T) {
 	}
 }
 
-// movingTask is a store holding task ENG-1, in folder, with backend's
+// movingTask is a store holding task cache-tab, in folder, with backend's
 // worktree, a snapshot whose pane is in that worktree, and pane p1, whose
 // agent's resume folder is the worktree too.
 func movingTask(t *testing.T) (st *sqlite.Store, taskID task.ID, folder string) {
@@ -189,8 +189,8 @@ func movingTask(t *testing.T) (st *sqlite.Store, taskID task.ID, folder string) 
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { st.Close() })
-	folder = filepath.Join(t.TempDir(), "ENG-1")
-	w := &task.Worktree{Name: "ENG-1", Repo: "github.com/acme/backend", RepoName: "backend",
+	folder = filepath.Join(t.TempDir(), "cache-tab")
+	w := &task.Worktree{Name: "cache-tab", Repo: "github.com/acme/backend", RepoName: "backend",
 		Path: filepath.Join(folder, "backend"), CreatedAt: time.Now().UTC()}
 	if err := addtest.Record(st, w, folder, actor.Actor{Kind: actor.User}, ""); err != nil {
 		t.Fatal(err)

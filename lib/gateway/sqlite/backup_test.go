@@ -573,9 +573,9 @@ func TestOpeningAt13BacksUpBefore15(t *testing.T) {
 	p := testPath(t)
 	st := openAt(t, p, 13)
 	execAll(t, st,
-		"INSERT INTO task (id, name, folder, created_at) VALUES ('t1', 'ENG-1', '/t/a', 'now')",
+		"INSERT INTO task (id, name, folder, created_at) VALUES ('t1', 'cache-tab', '/t/a', 'now')",
 		`INSERT INTO worktree (id, task_id, repo, repo_name, name, path, created_at)
-			VALUES ('w1', 't1', 'github.com/x/backend', 'backend', 'ENG-1', '/t/a/backend', 'now')`)
+			VALUES ('w1', 't1', 'github.com/x/backend', 'backend', 'cache-tab', '/t/a/backend', 'now')`)
 	st.Close()
 
 	// Stop at 15: migration 16 refuses ids like t1.
@@ -605,7 +605,7 @@ func TestOpeningAt13BacksUpBefore15(t *testing.T) {
 func TestOpeningAt11BacksUpBefore13(t *testing.T) {
 	p := testPath(t)
 	st := openAt(t, p, 11)
-	execAll(t, st, "INSERT INTO task (id, tmux_name, folder, number) VALUES ('t1', 'ENG-1', '/t/a', 3)")
+	execAll(t, st, "INSERT INTO task (id, tmux_name, folder, number) VALUES ('t1', 'cache-tab', '/t/a', 3)")
 	st.Close()
 
 	st, err := openAtPath(p, 13)
@@ -634,7 +634,7 @@ func TestOpeningAt11BacksUpBefore13(t *testing.T) {
 func TestOpeningAt15BacksUpBefore16(t *testing.T) {
 	p := testPath(t)
 	st := openAt(t, p, 15)
-	execAll(t, st, "INSERT INTO task (id, name, folder, created_at) VALUES ('k7wq2m3x', 'ENG-1', '/t/a', '2026-12-08T10:00:00.123456789Z')")
+	execAll(t, st, "INSERT INTO task (id, name, folder, created_at) VALUES ('k7wq2m3x', 'cache-tab', '/t/a', '2026-12-08T10:00:00.123456789Z')")
 	st.Close()
 
 	st, err := openAtPath(p, 16)
@@ -664,7 +664,7 @@ func TestOpeningAt16BacksUpBefore17(t *testing.T) {
 	p := testPath(t)
 	st := openAt(t, p, 16)
 	const task = "qid::task:01a25518-857b-77ed-8d33-7757ed0d3377"
-	execAll(t, st, "INSERT INTO task (id, display_id, name, folder, created_at) VALUES ('"+task+"', 'k7wq2m3x', 'ENG-1', '/t/a', '2026-12-08T10:00:00.123456789Z')")
+	execAll(t, st, "INSERT INTO task (id, display_id, name, folder, created_at) VALUES ('"+task+"', 'k7wq2m3x', 'cache-tab', '/t/a', '2026-12-08T10:00:00.123456789Z')")
 	st.Close()
 
 	st, err := openAtPath(p, 17)
@@ -697,7 +697,7 @@ func TestOpeningAt17BacksUpBefore18(t *testing.T) {
 	p := testPath(t)
 	st := openAt(t, p, 17)
 	const task = "qid::task:01a25518-857b-77ed-8d33-7757ed0d3377"
-	execAll(t, st, "INSERT INTO task (id, display_id, name, folder, created_at) VALUES ('"+task+"', 'k7wq2m3x', 'ENG-1', '/t/a', '2026-12-08T10:00:00.123456789Z')")
+	execAll(t, st, "INSERT INTO task (id, display_id, name, folder, created_at) VALUES ('"+task+"', 'k7wq2m3x', 'cache-tab', '/t/a', '2026-12-08T10:00:00.123456789Z')")
 	st.Close()
 
 	st, err := openAtPath(p, 18)

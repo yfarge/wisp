@@ -23,7 +23,7 @@ func taskSandbox(t *testing.T, config string) *sandbox {
 	s := newSandbox(t, config)
 	s.Repo("backend")
 	s.Repo("frontend")
-	if out, err := s.Wisp(s.Path("src/backend"), "add", "ENG-1", "--repos", "backend,frontend", "--no-attach"); err != nil {
+	if out, err := s.Wisp(s.Path("src/backend"), "add", "cache-tab", "--repos", "backend,frontend", "--no-attach"); err != nil {
 		t.Fatalf("wisp add: %v\n%s", err, out)
 	}
 	return s
@@ -31,23 +31,23 @@ func taskSandbox(t *testing.T, config string) *sandbox {
 
 func TestRemovingARepoFromItsOwnWindowInATaskFinishes(t *testing.T) {
 	s := taskSandbox(t, "")
-	wt := s.Path("worktrees/ENG-1/backend")
+	wt := s.Path("worktrees/cache-tab/backend")
 
-	s.TypeIn(s.Pane("ENG-1", "backend:terminal"), "env WISP_FORBID_STORE=1 "+s.Bin+" remove --force backend") // the repo, from inside the task
+	s.TypeIn(s.Pane("cache-tab", "backend:terminal"), "env WISP_FORBID_STORE=1 "+s.Bin+" remove --force backend") // the repo, from inside the task
 
 	s.WaitFor("backend's record to go", func() bool { return !s.HasRecord(wt) })
 	s.WaitFor("backend's worktree to go", func() bool { return !testkit.Exists(wt) })
-	if !s.HasRecord(s.Path("worktrees/ENG-1/frontend")) {
+	if !s.HasRecord(s.Path("worktrees/cache-tab/frontend")) {
 		t.Error("frontend's record went too")
 	}
-	s.Pane("ENG-1", "frontend:terminal")
+	s.Pane("cache-tab", "frontend:terminal")
 }
 
-// offRangeBlock gives ENG-1 the port block numbered 4400, ports
+// offRangeBlock gives cache-tab the port block numbered 4400, ports
 // 64000–64009, well away from the blocks of real worktrees, so the test's
 // lsof never looks at them.
 func (s *sandbox) offRangeBlock() {
-	s.SQL(`INSERT INTO port_block (task_id, number, assigned_at) SELECT id, 4400, '2026-12-01T00:00:00.000000000Z' FROM task WHERE name = 'ENG-1'`)
+	s.SQL(`INSERT INTO port_block (task_id, number, assigned_at) SELECT id, 4400, '2026-12-01T00:00:00.000000000Z' FROM task WHERE name = 'cache-tab'`)
 }
 
 // listenOn starts a server listening on port 64002, in dir ("" for the
@@ -86,7 +86,7 @@ func TestRemovingOneRepoOfATaskLeavesTheOthersServersRunning(t *testing.T) {
 	s.offRangeBlock()
 	exited := listenOn(t, "")
 
-	if out, err := s.Wisp(s.Home, "remove", "--force", "ENG-1/backend"); err != nil {
+	if out, err := s.Wisp(s.Home, "remove", "--force", "cache-tab/backend"); err != nil {
 		t.Fatalf("wisp remove: %v\n%s", err, out)
 	}
 	select {
@@ -136,16 +136,16 @@ func TestRemovingFromAnUntaggedSessionIsWatchedToItsEnd(t *testing.T) {
 func TestRemovingATaskStopsAServerInItsWorktree(t *testing.T) {
 	s := taskSandbox(t, "")
 	s.offRangeBlock()
-	exited := listenOn(t, s.Path("worktrees/ENG-1/backend"))
+	exited := listenOn(t, s.Path("worktrees/cache-tab/backend"))
 
-	out, err := s.Wisp(s.Home, "remove", "--force", "ENG-1")
+	out, err := s.Wisp(s.Home, "remove", "--force", "cache-tab")
 	if err != nil {
 		t.Fatalf("wisp remove: %v\n%s", err, out)
 	}
 	select {
 	case <-exited:
 	case <-time.After(10 * time.Second):
-		t.Fatalf("the server in ENG-1's backend worktree still runs after the remove:\n%s", out)
+		t.Fatalf("the server in cache-tab's backend worktree still runs after the remove:\n%s", out)
 	}
 	if strings.Contains(out, "left process") {
 		t.Errorf("the remove says it left the task's own server running:\n%s", out)
@@ -487,21 +487,21 @@ func TestATeardownThatWritesInTheWorktreeBringsTheSessionBack(t *testing.T) {
 // again in the task's session, which kept running.
 func TestCtrlCAfterTheStopOpensTheReposWindowsAgain(t *testing.T) {
 	s := taskSandbox(t, "")
-	id := s.taskIDOf("ENG-1")
-	w := s.start([]string{pauseRemove("stop")}, "remove", "ENG-1/frontend")
+	id := s.taskIDOf("cache-tab")
+	w := s.start([]string{pauseRemove("stop")}, "remove", "cache-tab/frontend")
 	pause := s.waitForPause()
-	if open := s.windowsOf("ENG-1"); open["frontend:terminal"] != "" {
+	if open := s.windowsOf("cache-tab"); open["frontend:terminal"] != "" {
 		t.Fatalf("paused after stop, but frontend's window is open: %v", open)
 	}
 	w.signal(os.Interrupt)
 	w.waitForLine("wisp: cancelling: finishing stop, then undoing")
 	os.Remove(pause)
 	out, code := w.wait()
-	if code != 1 || !strings.HasSuffix(out, "wisp: cancelled: remove of ENG-1 undone\n") {
+	if code != 1 || !strings.HasSuffix(out, "wisp: cancelled: remove of cache-tab undone\n") {
 		t.Errorf("exit %d, want 1 ending with the cancelled line:\n%s", code, out)
 	}
-	s.runsTagged("ENG-1", id, "backend:terminal", "frontend:terminal")
-	wt := s.Path("worktrees/ENG-1/frontend")
+	s.runsTagged("cache-tab", id, "backend:terminal", "frontend:terminal")
+	wt := s.Path("worktrees/cache-tab/frontend")
 	if !s.HasRecord(wt) || !testkit.Exists(wt) {
 		t.Error("frontend's worktree or record went")
 	}
@@ -514,22 +514,22 @@ func TestCtrlCAfterTheStopOpensTheReposWindowsAgain(t *testing.T) {
 // the session back from its snapshot, tagged, with its windows.
 func TestCtrlCAfterTheStopBringsTheSessionBack(t *testing.T) {
 	s := taskSandbox(t, "")
-	id := s.taskIDOf("ENG-1")
-	w := s.start([]string{pauseRemove("stop")}, "remove", "ENG-1")
+	id := s.taskIDOf("cache-tab")
+	w := s.start([]string{pauseRemove("stop")}, "remove", "cache-tab")
 	pause := s.waitForPause()
-	if s.HasSession("ENG-1") {
-		t.Fatal("paused after stop, but ENG-1's session runs")
+	if s.HasSession("cache-tab") {
+		t.Fatal("paused after stop, but cache-tab's session runs")
 	}
 	w.signal(os.Interrupt)
 	w.waitForLine("wisp: cancelling: finishing stop, then undoing")
 	os.Remove(pause)
 	out, code := w.wait()
-	if code != 1 || !strings.HasSuffix(out, "wisp: cancelled: remove of ENG-1 undone\n") {
+	if code != 1 || !strings.HasSuffix(out, "wisp: cancelled: remove of cache-tab undone\n") {
 		t.Errorf("exit %d, want 1 ending with the cancelled line:\n%s", code, out)
 	}
-	s.runsTagged("ENG-1", id, "backend:terminal", "frontend:terminal")
+	s.runsTagged("cache-tab", id, "backend:terminal", "frontend:terminal")
 	for _, repo := range []string{"backend", "frontend"} {
-		if wt := s.Path("worktrees/ENG-1/" + repo); !s.HasRecord(wt) || !testkit.Exists(wt) {
+		if wt := s.Path("worktrees/cache-tab/" + repo); !s.HasRecord(wt) || !testkit.Exists(wt) {
 			t.Errorf("%s's worktree or record went", repo)
 		}
 	}
@@ -543,12 +543,12 @@ func TestCtrlCAfterTheStopBringsTheSessionBack(t *testing.T) {
 // finding 30).
 func TestRemovingATaskSaysWhatItDeletesThenWhatItRemoved(t *testing.T) {
 	s := taskSandbox(t, "")
-	stdout, stderr, code := s.WispSplit("wisp remove", s.Home, nil, "", "remove", "ENG-1")
+	stdout, stderr, code := s.WispSplit("wisp remove", s.Home, nil, "", "remove", "cache-tab")
 	if code != 0 {
 		t.Fatalf("wisp remove exited %d:\n%s%s", code, stdout, stderr)
 	}
 	deleting := "wisp: deleting its files in the background (log: " + s.Path("state/wisp/logs/purge.log") + ")\n"
-	want := deleting + deleting + "wisp: removed ENG-1/backend\nwisp: removed ENG-1/frontend\n"
+	want := deleting + deleting + "wisp: removed cache-tab/backend\nwisp: removed cache-tab/frontend\n"
 	if stdout != want {
 		t.Errorf("wisp remove said:\n%s\nwant:\n%s", stdout, want)
 	}
@@ -673,12 +673,12 @@ func TestATaskCantBeNamedLikeARepoInAnotherTask(t *testing.T) {
 
 func TestATaskCantBeRenamedLikeARepo(t *testing.T) {
 	s := taskSandbox(t, "")
-	if out, err := s.Wisp(s.Home, "archive", "ENG-1"); err != nil {
+	if out, err := s.Wisp(s.Home, "archive", "cache-tab"); err != nil {
 		t.Fatalf("wisp archive: %v\n%s", err, out)
 	}
-	out, err := s.Wisp(s.Home, "rename", "ENG-1", "backend")
+	out, err := s.Wisp(s.Home, "rename", "cache-tab", "backend")
 	if err == nil || !strings.Contains(out, "repo") {
-		t.Errorf("wisp rename ENG-1 backend: err = %v, want a refusal\n%s", err, out)
+		t.Errorf("wisp rename cache-tab backend: err = %v, want a refusal\n%s", err, out)
 	}
 }
 
@@ -781,8 +781,8 @@ func TestAFailedTeardownKeepsTheWorktree(t *testing.T) {
 func TestRemovingATaskRunsEachTeardownOnce(t *testing.T) {
 	s := taskSandbox(t, "teardown = [\"basename $PWD >> $HOME/torn-down\"]\n[[windows]]\nname = \"terminal\"\ncommand = \"\"\n")
 
-	if out, err := s.Wisp(s.Home, "remove", "--force", "ENG-1"); err != nil {
-		t.Fatalf("wisp remove ENG-1: %v\n%s", err, out)
+	if out, err := s.Wisp(s.Home, "remove", "--force", "cache-tab"); err != nil {
+		t.Fatalf("wisp remove cache-tab: %v\n%s", err, out)
 	}
 	b, err := os.ReadFile(s.Path("torn-down"))
 	if err != nil {
@@ -800,9 +800,9 @@ func TestRemovingATaskRunsEachTeardownOnce(t *testing.T) {
 func TestRemovingATaskWarnsAboutTheConfigOnce(t *testing.T) {
 	s := taskSandbox(t, "[hooks]\nbefore-worktree-remove = [\"true\"]\n[[windows]]\nname = \"terminal\"\ncommand = \"\"\n")
 
-	out, err := s.Wisp(s.Home, "remove", "--force", "ENG-1")
+	out, err := s.Wisp(s.Home, "remove", "--force", "cache-tab")
 	if err != nil {
-		t.Fatalf("wisp remove ENG-1: %v\n%s", err, out)
+		t.Fatalf("wisp remove cache-tab: %v\n%s", err, out)
 	}
 	if n := strings.Count(out, "wisp: config: before-worktree-remove is now teardown"); n != 1 {
 		t.Errorf("the warning printed %d times, want once:\n%s", n, out)
@@ -949,29 +949,29 @@ func TestRemoveForceFreesTheBranchOfAWorktreeThatLostItsRepo(t *testing.T) {
 // the session. --task, which it once needed, is still taken.
 func TestRemoveTaskRemovesEveryWorktreeAndTheFolder(t *testing.T) {
 	s := taskSandbox(t, "")
-	if out, err := s.Wisp(s.Path("src/backend"), "add", "ENG-2", "--no-attach"); err != nil {
+	if out, err := s.Wisp(s.Path("src/backend"), "add", "fix-login", "--no-attach"); err != nil {
 		t.Fatalf("wisp add: %v\n%s", err, out)
 	}
 
-	if out, err := s.Wisp(s.Home, "remove", "ENG-1"); err != nil {
-		t.Fatalf("wisp remove ENG-1: %v\n%s", err, out)
+	if out, err := s.Wisp(s.Home, "remove", "cache-tab"); err != nil {
+		t.Fatalf("wisp remove cache-tab: %v\n%s", err, out)
 	}
 	for _, repo := range []string{"backend", "frontend"} {
-		if s.HasRecord(s.Path("worktrees/ENG-1/" + repo)) {
+		if s.HasRecord(s.Path("worktrees/cache-tab/" + repo)) {
 			t.Errorf("%s's record is still there", repo)
 		}
 	}
-	if testkit.Exists(s.Path("worktrees/ENG-1")) {
+	if testkit.Exists(s.Path("worktrees/cache-tab")) {
 		t.Error("the task's folder is still there")
 	}
-	if s.HasSession("ENG-1") {
+	if s.HasSession("cache-tab") {
 		t.Error("the task's session is still running")
 	}
 
-	if out, err := s.Wisp(s.Home, "remove", "--task", "ENG-2"); err != nil {
-		t.Fatalf("wisp remove --task ENG-2: %v\n%s", err, out)
+	if out, err := s.Wisp(s.Home, "remove", "--task", "fix-login"); err != nil {
+		t.Fatalf("wisp remove --task fix-login: %v\n%s", err, out)
 	}
-	if s.HasRecord(s.Path("worktrees/ENG-2/backend")) || testkit.Exists(s.Path("worktrees/ENG-2")) {
+	if s.HasRecord(s.Path("worktrees/fix-login/backend")) || testkit.Exists(s.Path("worktrees/fix-login")) {
 		t.Error("wisp remove --task left the task")
 	}
 }
@@ -981,20 +981,20 @@ func TestRemoveTaskRemovesEveryWorktreeAndTheFolder(t *testing.T) {
 func TestRemoveOneWorktreeKeepsTheTask(t *testing.T) {
 	s := taskSandbox(t, "")
 
-	if out, err := s.Wisp(s.Home, "remove", "ENG-1/frontend"); err != nil {
-		t.Fatalf("wisp remove ENG-1/frontend: %v\n%s", err, out)
+	if out, err := s.Wisp(s.Home, "remove", "cache-tab/frontend"); err != nil {
+		t.Fatalf("wisp remove cache-tab/frontend: %v\n%s", err, out)
 	}
-	if s.HasRecord(s.Path("worktrees/ENG-1/frontend")) || testkit.Exists(s.Path("worktrees/ENG-1/frontend")) {
+	if s.HasRecord(s.Path("worktrees/cache-tab/frontend")) || testkit.Exists(s.Path("worktrees/cache-tab/frontend")) {
 		t.Error("frontend's worktree is still there")
 	}
-	if !s.HasRecord(s.Path("worktrees/ENG-1/backend")) || !testkit.Exists(s.Path("worktrees/ENG-1/backend")) {
+	if !s.HasRecord(s.Path("worktrees/cache-tab/backend")) || !testkit.Exists(s.Path("worktrees/cache-tab/backend")) {
 		t.Error("backend's worktree went too")
 	}
-	if !s.HasSession("ENG-1") {
+	if !s.HasSession("cache-tab") {
 		t.Fatal("the task's session stopped")
 	}
-	s.Pane("ENG-1", "backend:terminal")
-	if windows := s.Tmux("list-windows", "-t", "=ENG-1:", "-F", "#{window_name}"); strings.Contains(windows, "frontend:") {
+	s.Pane("cache-tab", "backend:terminal")
+	if windows := s.Tmux("list-windows", "-t", "=cache-tab:", "-F", "#{window_name}"); strings.Contains(windows, "frontend:") {
 		t.Errorf("frontend's windows are still open:\n%s", windows)
 	}
 }
@@ -1002,7 +1002,7 @@ func TestRemoveOneWorktreeKeepsTheTask(t *testing.T) {
 func TestRemovingTheLastWorktreeRemovesTheTask(t *testing.T) {
 	s := taskSandbox(t, "")
 
-	for _, name := range []string{"ENG-1/frontend", "ENG-1/backend"} {
+	for _, name := range []string{"cache-tab/frontend", "cache-tab/backend"} {
 		if out, err := s.Wisp(s.Home, "remove", name); err != nil {
 			t.Fatalf("wisp remove %s: %v\n%s", name, err, out)
 		}
@@ -1010,22 +1010,22 @@ func TestRemovingTheLastWorktreeRemovesTheTask(t *testing.T) {
 	if out, _ := s.Wisp(s.Home, "list", "--all", "--json"); strings.TrimSpace(out) != "[]" {
 		t.Errorf("tasks are left:\n%s", out)
 	}
-	if testkit.Exists(s.Path("worktrees/ENG-1")) {
+	if testkit.Exists(s.Path("worktrees/cache-tab")) {
 		t.Error("the task's folder is still there")
 	}
-	if s.HasSession("ENG-1") {
+	if s.HasSession("cache-tab") {
 		t.Error("the task's session is still running")
 	}
 }
 
-// snapshotted is the task sandbox with a snapshot taken, and ENG-1's id.
+// snapshotted is the task sandbox with a snapshot taken, and cache-tab's id.
 func snapshotted(t *testing.T) (*sandbox, task.ID) {
 	s := taskSandbox(t, "")
 	// The snapshots wisp snapshot asks for, taken now.
 	s.chore("snapshot")
 	st := s.store()
 	defer st.Close()
-	tk, err := task.FindTask(st, "ENG-1")
+	tk, err := task.FindTask(st, "cache-tab")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1038,7 +1038,7 @@ func snapshotted(t *testing.T) (*sandbox, task.ID) {
 func TestRemovingTheLastWorktreeDeletesTheSessionAndSnapshot(t *testing.T) {
 	s, id := snapshotted(t)
 
-	for _, name := range []string{"ENG-1/frontend", "ENG-1/backend"} {
+	for _, name := range []string{"cache-tab/frontend", "cache-tab/backend"} {
 		if out, err := s.Wisp(s.Home, "remove", name); err != nil {
 			t.Fatalf("wisp remove %s: %v\n%s", name, err, out)
 		}
@@ -1056,13 +1056,13 @@ func TestRemovingTheLastWorktreeDeletesTheSessionAndSnapshot(t *testing.T) {
 func TestRemovingOneOfTwoWorktreesKeepsTheSession(t *testing.T) {
 	s, id := snapshotted(t)
 
-	if out, err := s.Wisp(s.Home, "remove", "ENG-1/frontend"); err != nil {
-		t.Fatalf("wisp remove ENG-1/frontend: %v\n%s", err, out)
+	if out, err := s.Wisp(s.Home, "remove", "cache-tab/frontend"); err != nil {
+		t.Fatalf("wisp remove cache-tab/frontend: %v\n%s", err, out)
 	}
 	st := s.store()
 	defer st.Close()
-	if got, err := session.Get(st, id.Qid()); err != nil || got.ID != id.Qid() || got.Name != "ENG-1" {
-		t.Errorf("session = %+v (%v), want ENG-1's kept", got, err)
+	if got, err := session.Get(st, id.Qid()); err != nil || got.ID != id.Qid() || got.Name != "cache-tab" {
+		t.Errorf("session = %+v (%v), want cache-tab's kept", got, err)
 	}
 	if snap, err := snapshot.Get(st, id.Qid()); err != nil || snap == nil {
 		t.Errorf("the snapshot went (%v)", err)

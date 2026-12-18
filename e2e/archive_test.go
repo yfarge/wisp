@@ -49,18 +49,18 @@ func (s *sandbox) hasSnapshot(id string) bool {
 // session and stops it, says so as it always has, and the run completes.
 func TestArchivingATaskCompletesItsRun(t *testing.T) {
 	s := taskSandbox(t, "")
-	id := s.taskIDOf("ENG-1")
+	id := s.taskIDOf("cache-tab")
 
-	stdout, stderr, code := s.WispSplit("wisp archive", s.Home, nil, "", "archive", "ENG-1")
-	if want := "wisp: archived ENG-1; wisp resume ENG-1 brings it back\n"; code != 0 || stdout != want || stderr != "" {
+	stdout, stderr, code := s.WispSplit("wisp archive", s.Home, nil, "", "archive", "cache-tab")
+	if want := "wisp: archived cache-tab; wisp resume cache-tab brings it back\n"; code != 0 || stdout != want || stderr != "" {
 		t.Errorf("exit %d, stdout %q, stderr %q; want 0, %q, nothing", code, stdout, stderr, want)
 	}
-	s.archivedWhole("ENG-1", true)
-	if s.HasSession("ENG-1") {
-		t.Error("ENG-1's session still runs")
+	s.archivedWhole("cache-tab", true)
+	if s.HasSession("cache-tab") {
+		t.Error("cache-tab's session still runs")
 	}
 	if !s.hasSnapshot(id) {
-		t.Error("ENG-1 has no snapshot")
+		t.Error("cache-tab has no snapshot")
 	}
 	if got := s.query("SELECT state FROM workflow_run WHERE workflow = 'archive'"); got != "completed" {
 		t.Errorf("the run is %q, want completed", got)
@@ -69,11 +69,11 @@ func TestArchivingATaskCompletesItsRun(t *testing.T) {
 		t.Errorf("%s task_archived events name the run, want 1", got)
 	}
 
-	if out, err := s.Wisp(s.Home, "resume", "ENG-1", "--no-attach"); err != nil {
+	if out, err := s.Wisp(s.Home, "resume", "cache-tab", "--no-attach"); err != nil {
 		t.Fatalf("wisp resume: %v\n%s", err, out)
 	}
-	s.runsTagged("ENG-1", id, "backend:terminal", "frontend:terminal")
-	s.archivedWhole("ENG-1", false)
+	s.runsTagged("cache-tab", id, "backend:terminal", "frontend:terminal")
+	s.archivedWhole("cache-tab", false)
 }
 
 // A session of the task's name with no tag, as sessions made before they
@@ -81,34 +81,34 @@ func TestArchivingATaskCompletesItsRun(t *testing.T) {
 // does: wisp archive stops it, as it always has.
 func TestArchiveStopsAnUntaggedSessionOfItsName(t *testing.T) {
 	s := taskSandbox(t, "")
-	s.Tmux("set-option", "-u", "-t", "=ENG-1:", "@ws_session")
+	s.Tmux("set-option", "-u", "-t", "=cache-tab:", "@ws_session")
 
-	if out, err := s.Wisp(s.Home, "archive", "ENG-1"); err != nil {
+	if out, err := s.Wisp(s.Home, "archive", "cache-tab"); err != nil {
 		t.Fatalf("wisp archive: %v\n%s", err, out)
 	}
-	if s.HasSession("ENG-1") {
-		t.Error("ENG-1's session still runs")
+	if s.HasSession("cache-tab") {
+		t.Error("cache-tab's session still runs")
 	}
-	s.archivedWhole("ENG-1", true)
+	s.archivedWhole("cache-tab", true)
 }
 
 // Ctrl-C before the stop, the archive's pivot, undoes it: the task isn't
 // archived, and its session runs on.
 func TestCtrlCBeforeTheStopUnarchives(t *testing.T) {
 	s := taskSandbox(t, "")
-	id := s.taskIDOf("ENG-1")
-	w := s.start([]string{pauseArchive("snapshot")}, "archive", "ENG-1")
+	id := s.taskIDOf("cache-tab")
+	w := s.start([]string{pauseArchive("snapshot")}, "archive", "cache-tab")
 	pause := s.waitForPause()
-	s.archivedWhole("ENG-1", true)
+	s.archivedWhole("cache-tab", true)
 	w.signal(os.Interrupt)
 	w.waitForLine("wisp: cancelling: finishing snapshot, then undoing")
 	os.Remove(pause)
 	out, code := w.wait()
-	if code != 1 || !strings.HasSuffix(out, "wisp: cancelled: archive of ENG-1 undone\n") || strings.Contains(out, "wisp: archived") {
+	if code != 1 || !strings.HasSuffix(out, "wisp: cancelled: archive of cache-tab undone\n") || strings.Contains(out, "wisp: archived") {
 		t.Errorf("exit %d, want 1 ending with the cancelled line, and no archived line:\n%s", code, out)
 	}
-	s.archivedWhole("ENG-1", false)
-	s.runsTagged("ENG-1", id, "backend:terminal", "frontend:terminal")
+	s.archivedWhole("cache-tab", false)
+	s.runsTagged("cache-tab", id, "backend:terminal", "frontend:terminal")
 	if got := s.query("SELECT state FROM workflow_run WHERE workflow = 'archive'"); got != "cancelled" {
 		t.Errorf("the run is %q, want cancelled", got)
 	}
@@ -165,7 +165,7 @@ func TestArchiveFromInsideItsSessionSwitchesAwayFirst(t *testing.T) {
 // goes on in wispd, and completes.
 func TestAHungUpArchiveGoesOnInWispd(t *testing.T) {
 	s := taskSandbox(t, "")
-	w := s.start([]string{pauseArchive("snapshot")}, "archive", "ENG-1")
+	w := s.start([]string{pauseArchive("snapshot")}, "archive", "cache-tab")
 	pause := s.waitForPause()
 	w.signal(syscall.SIGHUP)
 	if out, code := w.wait(); code == 0 {
@@ -175,9 +175,9 @@ func TestAHungUpArchiveGoesOnInWispd(t *testing.T) {
 	s.WaitFor("the run to complete", func() bool {
 		return s.query("SELECT state FROM workflow_run WHERE workflow = 'archive'") == "completed"
 	})
-	s.archivedWhole("ENG-1", true)
-	if s.HasSession("ENG-1") {
-		t.Error("ENG-1's session still runs")
+	s.archivedWhole("cache-tab", true)
+	if s.HasSession("cache-tab") {
+		t.Error("cache-tab's session still runs")
 	}
 }
 
@@ -186,12 +186,12 @@ func TestAHungUpArchiveGoesOnInWispd(t *testing.T) {
 // wisp resume then brings the task back, finishing nothing first.
 func TestAnArchiveCutShortIsFinishedByTheNextWispd(t *testing.T) {
 	s := taskSandbox(t, "")
-	tid := s.taskIDOf("ENG-1")
+	tid := s.taskIDOf("cache-tab")
 	s.StartWispd()
 	old := s.Wispd
-	w := s.start([]string{"WISP_FAIL_ACTIVITY=archive/snapshot=die"}, "archive", "ENG-1")
+	w := s.start([]string{"WISP_FAIL_ACTIVITY=archive/snapshot=die"}, "archive", "cache-tab")
 	if code := old.ExitCode(t); code != -1 {
-		t.Fatalf("wispd exited %d, want -1: killed at ENG-1's snapshot", code)
+		t.Fatalf("wispd exited %d, want -1: killed at cache-tab's snapshot", code)
 	}
 	if got := s.query("SELECT state FROM workflow_run WHERE workflow = 'archive'"); got != "running" {
 		t.Fatalf("the archive is %q, want running: cut short", got)
@@ -201,17 +201,17 @@ func TestAnArchiveCutShortIsFinishedByTheNextWispd(t *testing.T) {
 	if out, code := w.wait(); code != 0 {
 		t.Fatalf("wisp archive exited %d once the next wispd finished its run:\n%s", code, out)
 	}
-	if want := "wispd: resuming " + id + " (archive of ENG-1)"; !strings.Contains(s.Wispd.Log(), want) {
+	if want := "wispd: resuming " + id + " (archive of cache-tab)"; !strings.Contains(s.Wispd.Log(), want) {
 		t.Errorf("wispd's log doesn't say %q:\n%s", want, s.Wispd.Log())
 	}
-	s.archivedWhole("ENG-1", true)
+	s.archivedWhole("cache-tab", true)
 
-	_, stderr, code := s.WispSplit("wisp resume", s.Home, nil, "", "resume", "ENG-1", "--no-attach")
+	_, stderr, code := s.WispSplit("wisp resume", s.Home, nil, "", "resume", "cache-tab", "--no-attach")
 	if code != 0 || strings.Contains(stderr, "cut short") {
 		t.Fatalf("wisp resume exited %d, want 0 finishing nothing:\n%s", code, stderr)
 	}
-	s.archivedWhole("ENG-1", false)
-	s.runsTagged("ENG-1", tid, "backend:terminal", "frontend:terminal")
+	s.archivedWhole("cache-tab", false)
+	s.runsTagged("cache-tab", tid, "backend:terminal", "frontend:terminal")
 }
 
 // wisp resume of a task whose archive parked is refused, naming the run,
@@ -219,13 +219,13 @@ func TestAnArchiveCutShortIsFinishedByTheNextWispd(t *testing.T) {
 // session it brings back.
 func TestResumeDuringAParkedArchiveIsRefused(t *testing.T) {
 	s := taskSandbox(t, "")
-	id := s.parkedArchiveOf("ENG-1")
+	id := s.parkedArchiveOf("cache-tab")
 
-	_, stderr, code := s.WispSplit("wisp resume", s.Home, nil, "", "resume", "ENG-1", "--no-attach")
-	if want := "wisp: ENG-1 has a parked archive run: wisp workflow show " + id + "\n"; code == 0 || stderr != want {
+	_, stderr, code := s.WispSplit("wisp resume", s.Home, nil, "", "resume", "cache-tab", "--no-attach")
+	if want := "wisp: cache-tab has a parked archive run: wisp workflow show " + id + "\n"; code == 0 || stderr != want {
 		t.Errorf("exit %d, said:\n%s\nwant a failure saying %q", code, stderr, want)
 	}
-	s.archivedWhole("ENG-1", true)
+	s.archivedWhole("cache-tab", true)
 	if got := s.query("SELECT state FROM workflow_run WHERE workflow = 'archive'"); got != "parked" {
 		t.Errorf("the run is %q, want parked still", got)
 	}

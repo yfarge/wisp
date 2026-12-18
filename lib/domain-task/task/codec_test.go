@@ -28,11 +28,11 @@ func TestCodecTaskRoundTrips(t *testing.T) {
 	doneAt := time.Date(2026, 4, 1, 8, 30, 0, 5, time.UTC)
 
 	every := Task{
-		ID: qidtest.ID[qid.Task](1), Name: "ENG-1", Folder: "/tasks/ENG-1", About: "ship it",
+		ID: qidtest.ID[qid.Task](1), Name: "cache-tab", Folder: "/tasks/cache-tab", About: "ship it",
 		ParentID: parent, DoneReason: "merged", DoneAt: doneAt,
 	}
 	// Every nullable column NULL: no outcome line, no parent, no done mark.
-	none := Task{ID: qidtest.ID[qid.Task](2), Name: "ENG-3", Folder: "/tasks/ENG-3"}
+	none := Task{ID: qidtest.ID[qid.Task](2), Name: "move-docs", Folder: "/tasks/move-docs"}
 
 	for name, want := range map[string]Task{"every column set": every, "every nullable column NULL": none} {
 		if err := q.InsertTask(background, insertParams(want.ID, want.Name, want.Folder, created, want.ParentID)); err != nil {

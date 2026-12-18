@@ -63,13 +63,13 @@ The docs call this "the supported way to read session state from outside Claude 
 | `state` (background sessions only) | `working`, `blocked`, `done`, `failed`, `stopped` | `blocked` = needs you |
 | `cwd`, `kind`, `startedAt`, `sessionId`, `name`, `pid`, `id` | identity | join on `cwd` = `worktree_path` |
 
-Checked on this machine: the command returned 26 entries. The interactive entries had the keys `cwd, kind, name, pid, sessionId, startedAt, status`, and their `cwd` values were `ws` worktree paths such as `~/worktrees/api/ENG-3265`. `status` was `busy` or `idle`, and I saw no `waiting` entries at the time. `claude daemon status` still read `not running` afterwards, so a `--json` call doesn't start the supervisor.
+Checked on this machine: the command returned 26 entries. The interactive entries had the keys `cwd, kind, name, pid, sessionId, startedAt, status`, and their `cwd` values were `ws` worktree paths such as `~/worktrees/api/tidy-config`. `status` was `busy` or `idle`, and I saw no `waiting` entries at the time. `claude daemon status` still read `not running` afterwards, so a `--json` call doesn't start the supervisor.
 
 Caveats for `ws`:
 
 - **More than one session per worktree.** I saw five sessions with `cwd` `~/worktrees/api/bench`. `ws` has to combine them, for example "needs you" if any session is waiting.
 - **`cwd` follows the session.** It changes with `/cd` and EnterWorktree, so a session can leave its workspace's directory.
-- **No tmux pane in the output.** The internal file `~/.claude/sessions/<pid>.json` has a `tmux` field (for example `"api/ENG-3363:@12.%12"`), but it's undocumented. Don't depend on it.
+- **No tmux pane in the output.** The internal file `~/.claude/sessions/<pid>.json` has a `tmux` field (for example `"api/lint-hooks:@12.%12"`), but it's undocumented. Don't depend on it.
 - **`idle` covers both "finished, your turn" and "never prompted".** If `ws` wants *finished but unseen* to count as needs-you, it has to track that itself, for example by noting when a session goes from `busy` to `idle`.
 
 ### Terminal title and built-in notifications

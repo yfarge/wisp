@@ -120,7 +120,7 @@ From [How the state database is designed](../maps/ws-next/issues/15-state-store.
 
 * `ws.db` in `~/.local/state/ws/` (folder `0700`, file `0600`), opened by every `ws` process with `modernc.org/sqlite` (1–5 ms a write, 30 concurrent writers measured) and T3 Code's settings: WAL, `busy_timeout=5000`, `synchronous=NORMAL`, `checkpoint_fullfsync=ON`, `foreign_keys=ON`, `temp_store=MEMORY`, `journal_size_limit`. Writes are short `BEGIN IMMEDIATE` transactions.
 * Numbered Go migrations recorded with id, name and time, one transaction each. `ws` refuses a database whose history doesn't match its own list, and changes nothing.
-* Names are unique per repo (`backend/ENG-3794`); a bare name resolves to the current repo, then to the only match, else fails listing the matches. Each workspace and session has a short random id; the session is tagged `@ws_session` so a rename can't orphan it.
+* Names are unique per repo (`backend/split-billing`); a bare name resolves to the current repo, then to the only match, else fails listing the matches. Each workspace and session has a short random id; the session is tagged `@ws_session` so a rename can't orphan it.
 * The first run imports the 30 JSON records, flags those whose worktree is missing, and moves `~/.config/ws/workspaces/` to `workspaces.bak/`. `ws import --dry-run` previews it.
 * Daily `VACUUM INTO` backups, 7 kept; a damaged database gives recovery steps and `ws db restore`.
 
@@ -265,8 +265,8 @@ Build slices:
 
 From [Names, tasks and task folders](../maps/ws-next/issues/17-names-and-tasks.md).
 
-* A **task** is made on purpose, never by a shared name alone. `ws add ENG-3794 --repos backend,frontend` makes one, and `ws add ENG-3794` run from another repo adds that repo to it. Two workspaces that merely share a name, such as `backend/fix-tests` and `frontend/fix-tests`, stay apart (decided 2026-12-07, see the [implementation review](../research/2026-12-07-implementation-review.md)).
-* `ws add ENG-3794 --repos backend,frontend` creates a task folder (`~/worktrees/ENG-3794/<repo>`, real worktrees, not symlinks), one session with a Claude at the task folder and each repo's windows named `backend:server`, and a setup window per repo running in parallel. A repo can be added to a running task.
+* A **task** is made on purpose, never by a shared name alone. `ws add split-billing --repos backend,frontend` makes one, and `ws add split-billing` run from another repo adds that repo to it. Two workspaces that merely share a name, such as `backend/fix-tests` and `frontend/fix-tests`, stay apart (decided 2026-12-07, see the [implementation review](../research/2026-12-07-implementation-review.md)).
+* `ws add split-billing --repos backend,frontend` creates a task folder (`~/worktrees/split-billing/<repo>`, real worktrees, not symlinks), one session with a Claude at the task folder and each repo's windows named `backend:server`, and a setup window per repo running in parallel. A repo can be added to a running task.
 * `ws` links a hand-written parent Claude config (such as `~/work/.claude/settings.json`) into each task folder, so repo guardrails apply.
 * Archiving applies to the whole task; removing one workspace needs its qualified name, and `--task` removes all of them.
 * `ws rename` moves the folder and the session, renames the database, renames the branch only with `--branch`, and checks every collision before changing anything. The picker leaves renaming out.
@@ -297,7 +297,7 @@ CREATE TABLE migrations (
 -- One per lone workspace or task: everything its tmux session is built from.
 CREATE TABLE sessions (
   id          TEXT PRIMARY KEY,           -- short random id, also tmux @ws_session
-  tmux_name   TEXT NOT NULL UNIQUE,       -- backend/ENG-3794, or ENG-3794 for a task
+  tmux_name   TEXT NOT NULL UNIQUE,       -- backend/split-billing, or split-billing for a task
   folder      TEXT NOT NULL,              -- the worktree, or the task folder
   is_task     INTEGER NOT NULL DEFAULT 0,
   number      INTEGER UNIQUE,             -- NULL until first setup; freed by remove
@@ -401,7 +401,7 @@ sequenceDiagram
   participant G as git
   participant T as tmux
   participant S as ws setup (setup window)
-  U->>W: ws add ENG-3794
+  U->>W: ws add split-billing
   W->>D: insert session and workspace rows
   W->>G: git worktree add
   W->>T: new-session, windows, @ws_session, @ws_pane; editor and claude start

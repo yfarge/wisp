@@ -219,7 +219,7 @@ func TestListAndInfoSayNothingOfAFailedTmuxWhichWispdLogsOnce(t *testing.T) {
 
 func TestNoUserFacingTextSaysWorkspace(t *testing.T) {
 	var b strings.Builder
-	printTable(&b, listRows([]wire.Task{{Name: "ENG-1", Repos: []wire.TaskRepo{{Repo: "backend", Path: "/w/backend"}}}}, false))
+	printTable(&b, listRows([]wire.Task{{Name: "cache-tab", Repos: []wire.TaskRepo{{Repo: "backend", Path: "/w/backend"}}}}, false))
 	printTable(&b, nil)
 	if strings.Contains(strings.ToLower(b.String()), "workspace") {
 		t.Errorf("wisp list says workspace:\n%s", b.String())

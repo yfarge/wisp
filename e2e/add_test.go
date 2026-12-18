@@ -54,22 +54,22 @@ func (s *sandbox) listAll() []listedTask {
 func TestAddingARepoToAnArchivedTaskUnarchivesIt(t *testing.T) {
 	s := taskSandbox(t, "")
 	s.Repo("tools")
-	if out, err := s.Wisp(s.Home, "archive", "ENG-1"); err != nil {
+	if out, err := s.Wisp(s.Home, "archive", "cache-tab"); err != nil {
 		t.Fatalf("wisp archive: %v\n%s", err, out)
 	}
 
-	if out, err := s.Wisp(s.Path("src/tools"), "add", "ENG-1", "--no-attach"); err != nil {
+	if out, err := s.Wisp(s.Path("src/tools"), "add", "cache-tab", "--no-attach"); err != nil {
 		t.Fatalf("wisp add: %v\n%s", err, out)
 	}
 
-	if !s.HasSession("ENG-1") {
+	if !s.HasSession("cache-tab") {
 		t.Fatal("the task's session isn't running")
 	}
 	// Archived is kept per worktree: each record is checked, since the
 	// task reads archived only when all of them are.
-	got := s.archivedByRepo("ENG-1")
+	got := s.archivedByRepo("cache-tab")
 	if len(got) != 3 {
-		t.Fatalf("ENG-1's worktrees: %v, want backend, frontend and tools", got)
+		t.Fatalf("cache-tab's worktrees: %v, want backend, frontend and tools", got)
 	}
 	for repo, archived := range got {
 		if archived {

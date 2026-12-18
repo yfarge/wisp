@@ -518,9 +518,9 @@ func TestCreateAsksForANameInTheSelectedRepo(t *testing.T) {
 	if !strings.Contains(bottomLine(m), "new task in frontend") {
 		t.Fatalf("line = %q", bottomLine(m))
 	}
-	typed(m, "ENG-1")
+	typed(m, "cache-tab")
 	press(m, "enter")
-	if len(acts.calls) != 1 || acts.calls[0] != "create ENG-1 from frontend/old-wait" {
+	if len(acts.calls) != 1 || acts.calls[0] != "create cache-tab from frontend/old-wait" {
 		t.Errorf("calls = %q", acts.calls)
 	}
 }
@@ -592,9 +592,9 @@ func TestPastingIntoTheFilters(t *testing.T) {
 func TestPastingANewWorktreeName(t *testing.T) {
 	m, acts := newModel(t, sample())
 	press(m, "c")
-	paste(m, "ENG-123", true)
+	paste(m, "show-usage", true)
 	press(m, "enter")
-	if len(acts.calls) != 1 || !strings.Contains(acts.calls[0], "ENG-123") {
+	if len(acts.calls) != 1 || !strings.Contains(acts.calls[0], "show-usage") {
 		t.Errorf("calls = %q", acts.calls)
 	}
 }
@@ -640,11 +640,11 @@ func lineWith(lines []string, prefix string) string {
 // A task's repos each have their own setup: one failing doesn't mark the
 // others.
 func TestEachRepoOfATaskShowsItsOwnSetup(t *testing.T) {
-	tk := item("ENG-1", true)
+	tk := item("cache-tab", true)
 	tk.Repos = []wire.TaskRepo{
-		{Repo: "backend", Branch: "ENG-1", Setup: wire.TaskSetup{State: "failed", Failed: true, Rerun: true}},
-		{Repo: "frontend", Branch: "ENG-1", Setup: wire.TaskSetup{State: "succeeded"}},
-		{Repo: "data", Branch: "ENG-1", Setup: wire.TaskSetup{State: "running", Running: true}},
+		{Repo: "backend", Branch: "cache-tab", Setup: wire.TaskSetup{State: "failed", Failed: true, Rerun: true}},
+		{Repo: "frontend", Branch: "cache-tab", Setup: wire.TaskSetup{State: "succeeded"}},
+		{Repo: "data", Branch: "cache-tab", Setup: wire.TaskSetup{State: "running", Running: true}},
 	}
 	m, _ := newModel(t, []wire.Task{tk})
 	lines := detailLines(m)

@@ -21,13 +21,13 @@ func isAgent(cmd string) bool {
 	return len(f) > 0 && slices.Contains([]string{"claude", "omp"}, filepath.Base(f[0]))
 }
 
-// layoutTask is ENG-1 with two repos, backend and frontend; hasSetup names
+// layoutTask is cache-tab with two repos, backend and frontend; hasSetup names
 // the repos that have setup.
 func layoutTask(hasSetup ...string) (Task, []Repo) {
-	t := Task{Folder: "/wt/ENG-1", Exe: "/bin/ws"}
+	t := Task{Folder: "/wt/cache-tab", Exe: "/bin/ws"}
 	var repos []Repo
 	for _, name := range []string{"backend", "frontend"} {
-		repos = append(repos, Repo{Name: name, Path: "/wt/ENG-1/" + name, Address: "ENG-1/" + name,
+		repos = append(repos, Repo{Name: name, Path: "/wt/cache-tab/" + name, Address: "cache-tab/" + name,
 			HasSetup: slices.Contains(hasSetup, name)})
 	}
 	return t, repos
@@ -53,19 +53,19 @@ func TestLayoutMatchesTodaysWindows(t *testing.T) {
 			},
 			hasSetup: []string{"backend"},
 			want: []Window{
-				{"claude", "/wt/ENG-1", "claude --permission-mode=auto", true},
-				{"backend:editor", "/wt/ENG-1/backend", "nvim .", false},
-				{"backend:server", "/wt/ENG-1/backend", "'/bin/ws' setup --wait 'ENG-1/backend' && pnpm dev", false},
-				{"frontend:editor", "/wt/ENG-1/frontend", "nvim .", false},
-				{"frontend:server", "/wt/ENG-1/frontend", "pnpm dev", false},
+				{"claude", "/wt/cache-tab", "claude --permission-mode=auto", true},
+				{"backend:editor", "/wt/cache-tab/backend", "nvim .", false},
+				{"backend:server", "/wt/cache-tab/backend", "'/bin/ws' setup --wait 'cache-tab/backend' && pnpm dev", false},
+				{"frontend:editor", "/wt/cache-tab/frontend", "nvim .", false},
+				{"frontend:server", "/wt/cache-tab/frontend", "pnpm dev", false},
 			},
 		},
 		{
 			name:    "the sandbox's one shell",
 			windows: []sessionconfig.Window{{Name: "terminal"}},
 			want: []Window{
-				{"backend:terminal", "/wt/ENG-1/backend", "", false},
-				{"frontend:terminal", "/wt/ENG-1/frontend", "", false},
+				{"backend:terminal", "/wt/cache-tab/backend", "", false},
+				{"frontend:terminal", "/wt/cache-tab/frontend", "", false},
 			},
 		},
 		{
@@ -73,21 +73,21 @@ func TestLayoutMatchesTodaysWindows(t *testing.T) {
 			windows:  []sessionconfig.Window{{Name: "server", Command: "pnpm dev", WaitForSetup: true}, {Name: "shell", WaitForSetup: true}},
 			hasSetup: []string{"backend", "frontend"},
 			want: []Window{
-				{"backend:server", "/wt/ENG-1/backend", "'/bin/ws' setup --wait 'ENG-1/backend' && pnpm dev", false},
-				{"backend:shell", "/wt/ENG-1/backend", "", false},
-				{"frontend:server", "/wt/ENG-1/frontend", "'/bin/ws' setup --wait 'ENG-1/frontend' && pnpm dev", false},
-				{"frontend:shell", "/wt/ENG-1/frontend", "", false},
+				{"backend:server", "/wt/cache-tab/backend", "'/bin/ws' setup --wait 'cache-tab/backend' && pnpm dev", false},
+				{"backend:shell", "/wt/cache-tab/backend", "", false},
+				{"frontend:server", "/wt/cache-tab/frontend", "'/bin/ws' setup --wait 'cache-tab/frontend' && pnpm dev", false},
+				{"frontend:shell", "/wt/cache-tab/frontend", "", false},
 			},
 		},
 		{
 			name:    "the default windows",
 			windows: sessionconfig.DefaultWindows(),
 			want: []Window{
-				{"claude", "/wt/ENG-1", "claude", true},
-				{"backend:editor", "/wt/ENG-1/backend", "nvim .", false},
-				{"backend:terminal", "/wt/ENG-1/backend", "", false},
-				{"frontend:editor", "/wt/ENG-1/frontend", "nvim .", false},
-				{"frontend:terminal", "/wt/ENG-1/frontend", "", false},
+				{"claude", "/wt/cache-tab", "claude", true},
+				{"backend:editor", "/wt/cache-tab/backend", "nvim .", false},
+				{"backend:terminal", "/wt/cache-tab/backend", "", false},
+				{"frontend:editor", "/wt/cache-tab/frontend", "nvim .", false},
+				{"frontend:terminal", "/wt/cache-tab/frontend", "", false},
 			},
 		},
 	}

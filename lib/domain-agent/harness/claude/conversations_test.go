@@ -14,21 +14,21 @@ import (
 // LinkConversations links each, leaving a link already there, and gives
 // what it couldn't link.
 func TestLinkConversationsMovedUnchanged(t *testing.T) {
-	tr := "/h/.claude/projects/-wt-ENG-1-backend/abc.jsonl"
-	link, target, ok := projectLink(tr, "/wt/ENG-1", "/wt/ENG-2")
-	if !ok || target != "/h/.claude/projects/-wt-ENG-1-backend" || link != "/h/.claude/projects/-wt-ENG-2-backend" {
+	tr := "/h/.claude/projects/-wt-cache-tab-backend/abc.jsonl"
+	link, target, ok := projectLink(tr, "/wt/cache-tab", "/wt/fix-login")
+	if !ok || target != "/h/.claude/projects/-wt-cache-tab-backend" || link != "/h/.claude/projects/-wt-fix-login-backend" {
 		t.Errorf("link %q → %q, %v", link, target, ok)
 	}
 	// The folder itself, and one whose name has . and _, which become dashes too.
-	if link, _, ok := projectLink("/h/p/-wt-ENG-1/i.jsonl", "/wt/ENG-1", "/wt/ENG-2"); !ok || link != "/h/p/-wt-ENG-2" {
+	if link, _, ok := projectLink("/h/p/-wt-cache-tab/i.jsonl", "/wt/cache-tab", "/wt/fix-login"); !ok || link != "/h/p/-wt-fix-login" {
 		t.Errorf("the folder itself: %q, %v", link, ok)
 	}
 	if link, _, ok := projectLink("/h/p/-wt-a-b--claude/i.jsonl", "/wt/a_b", "/wt/c.d"); !ok || link != "/h/p/-wt-c-d--claude" {
 		t.Errorf("with . and _: %q, %v", link, ok)
 	}
 	// A conversation started outside the folder isn't touched, nor a sibling sharing the prefix.
-	for _, tr := range []string{"/h/p/-somewhere-else/i.jsonl", "/h/p/-wt-ENG-10/i.jsonl"} {
-		if _, _, ok := projectLink(tr, "/wt/ENG-1", "/wt/ENG-2"); ok {
+	for _, tr := range []string{"/h/p/-somewhere-else/i.jsonl", "/h/p/-wt-cache-tabbar/i.jsonl"} {
+		if _, _, ok := projectLink(tr, "/wt/cache-tab", "/wt/fix-login"); ok {
 			t.Errorf("linked %s", tr)
 		}
 	}
@@ -37,7 +37,7 @@ func TestLinkConversationsMovedUnchanged(t *testing.T) {
 	}
 
 	projects := t.TempDir()
-	old, moved := "/wt/ENG-1", "/wt/ENG-2"
+	old, moved := "/wt/cache-tab", "/wt/fix-login"
 	inBackend := filepath.Join(projects, ProjectFolderName(old+"/backend"), "a.jsonl")
 	inFolder := filepath.Join(projects, ProjectFolderName(old), "b.jsonl")
 	elsewhere := filepath.Join(projects, "-somewhere-else", "c.jsonl")

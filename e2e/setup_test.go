@@ -283,14 +283,14 @@ func TestShellQuoteSurvivesTheShell(t *testing.T) {
 // wisp setup <task> reruns every worktree's setup; <task>/<repo> one.
 func TestSetupOfATaskRerunsEachWorktree(t *testing.T) {
 	s := taskSandbox(t, "setup = [\"echo set up in $PWD; echo display id $WISP_TASK_DISPLAY_ID; echo task qid $WISP_TASK_QID\"]\n[[windows]]\nname = \"terminal\"\ncommand = \"\"\n")
-	s.Tmux("kill-session", "-t", "=ENG-1")
+	s.Tmux("kill-session", "-t", "=cache-tab")
 
-	out, err := s.Wisp(s.Home, "setup", "ENG-1")
+	out, err := s.Wisp(s.Home, "setup", "cache-tab")
 	if err != nil {
-		t.Fatalf("wisp setup ENG-1: %v\n%s", err, out)
+		t.Fatalf("wisp setup cache-tab: %v\n%s", err, out)
 	}
 	for _, repo := range []string{"backend", "frontend"} {
-		if !strings.Contains(out, "set up in "+s.Path("worktrees/ENG-1/"+repo)) {
+		if !strings.Contains(out, "set up in "+s.Path("worktrees/cache-tab/"+repo)) {
 			t.Errorf("%s's setup didn't run:\n%s", repo, out)
 		}
 	}
@@ -298,7 +298,7 @@ func TestSetupOfATaskRerunsEachWorktree(t *testing.T) {
 	st := s.store()
 	defer st.Close()
 	var id, displayID string
-	if err := st.DB.QueryRow(`SELECT id, display_id FROM task WHERE name = 'ENG-1'`).Scan(&id, &displayID); err != nil {
+	if err := st.DB.QueryRow(`SELECT id, display_id FROM task WHERE name = 'cache-tab'`).Scan(&id, &displayID); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := qid.ParseOf[qid.Task](id); err != nil {
@@ -311,12 +311,12 @@ func TestSetupOfATaskRerunsEachWorktree(t *testing.T) {
 		t.Errorf("setup didn't see WISP_TASK_QID=%s:\n%s", id, out)
 	}
 
-	out, err = s.Wisp(s.Home, "setup", "ENG-1/frontend")
+	out, err = s.Wisp(s.Home, "setup", "cache-tab/frontend")
 	if err != nil {
-		t.Fatalf("wisp setup ENG-1/frontend: %v\n%s", err, out)
+		t.Fatalf("wisp setup cache-tab/frontend: %v\n%s", err, out)
 	}
-	if strings.Contains(out, "worktrees/ENG-1/backend") || !strings.Contains(out, "worktrees/ENG-1/frontend") {
-		t.Errorf("wisp setup ENG-1/frontend ran other than frontend's:\n%s", out)
+	if strings.Contains(out, "worktrees/cache-tab/backend") || !strings.Contains(out, "worktrees/cache-tab/frontend") {
+		t.Errorf("wisp setup cache-tab/frontend ran other than frontend's:\n%s", out)
 	}
 }
 

@@ -44,28 +44,28 @@ func TestATasksSettingsAreWrittenOnAddAndResume(t *testing.T) {
 	s.Write("task-settings.json", `{"model": "opus"}`)
 	s.Repo("backend")
 	s.Repo("frontend")
-	if out, err := s.Wisp(s.Path("src/backend"), "add", "ENG-1", "--repos", "backend,frontend", "--no-attach"); err != nil {
+	if out, err := s.Wisp(s.Path("src/backend"), "add", "cache-tab", "--repos", "backend,frontend", "--no-attach"); err != nil {
 		t.Fatalf("wisp add: %v\n%s", err, out)
 	}
-	if got := s.taskSettings("ENG-1"); !strings.Contains(got, `"opus"`) {
+	if got := s.taskSettings("cache-tab"); !strings.Contains(got, `"opus"`) {
 		t.Errorf("settings.json doesn't have the [task] settings:\n%s", got)
 	}
 
 	// A change to the task-wide file reaches the task on resume, and a
 	// settings.json linked there by an older wisp is replaced.
 	s.Write("task-settings.json", `{"model": "sonnet"}`)
-	link := s.Path("worktrees/ENG-1/.claude/settings.json")
+	link := s.Path("worktrees/cache-tab/.claude/settings.json")
 	os.Remove(link)
 	if err := os.Symlink(s.Path("task-settings.json"), link); err != nil {
 		t.Fatal(err)
 	}
-	if out, err := s.Wisp(s.Home, "archive", "ENG-1"); err != nil {
+	if out, err := s.Wisp(s.Home, "archive", "cache-tab"); err != nil {
 		t.Fatalf("wisp archive: %v\n%s", err, out)
 	}
-	if out, err := s.Wisp(s.Home, "resume", "ENG-1", "--no-attach"); err != nil {
+	if out, err := s.Wisp(s.Home, "resume", "cache-tab", "--no-attach"); err != nil {
 		t.Fatalf("wisp resume: %v\n%s", err, out)
 	}
-	if got := s.taskSettings("ENG-1"); !strings.Contains(got, `"sonnet"`) {
+	if got := s.taskSettings("cache-tab"); !strings.Contains(got, `"sonnet"`) {
 		t.Errorf("settings.json doesn't have the changed [task] settings:\n%s", got)
 	}
 	if b, _ := os.ReadFile(s.Path("task-settings.json")); string(b) != `{"model": "sonnet"}` {
@@ -78,7 +78,7 @@ func (s *sandbox) hook(event string, call map[string]any) (exit int, stdout, std
 	s.T.Helper()
 	in, _ := json.Marshal(call)
 	cmd := exec.Command(s.Bin, "_hook", event)
-	cmd.Dir = s.Path("worktrees/ENG-1")
+	cmd.Dir = s.Path("worktrees/cache-tab")
 	cmd.Env = s.Env
 	cmd.Stdin = bytes.NewReader(in)
 	var out, errOut bytes.Buffer
@@ -94,15 +94,15 @@ func (s *sandbox) hook(event string, call map[string]any) (exit int, stdout, std
 
 func TestTheRouterRunsARepoHookOnlyForWorkInThatRepo(t *testing.T) {
 	s := taskSandbox(t, "")
-	backend := s.Path("worktrees/ENG-1/backend")
-	s.Write("worktrees/ENG-1/backend/.claude/settings.json", `{"hooks": {"PreToolUse": [{"matcher": "Edit|Write",
+	backend := s.Path("worktrees/cache-tab/backend")
+	s.Write("worktrees/cache-tab/backend/.claude/settings.json", `{"hooks": {"PreToolUse": [{"matcher": "Edit|Write",
 		"hooks": [{"type": "command", "command": "echo \"$CLAUDE_PROJECT_DIR\" > \"$CLAUDE_PROJECT_DIR/ran\"; echo no casting >&2; exit 2"}]}]}}`)
 	edit := func(path string) map[string]any {
-		return map[string]any{"hook_event_name": "PreToolUse", "tool_name": "Edit", "cwd": s.Path("worktrees/ENG-1"),
+		return map[string]any{"hook_event_name": "PreToolUse", "tool_name": "Edit", "cwd": s.Path("worktrees/cache-tab"),
 			"tool_input": map[string]any{"file_path": path, "old_string": "a", "new_string": "b"}}
 	}
 
-	if exit, _, stderr := s.hook("PreToolUse", edit(s.Path("worktrees/ENG-1/frontend/a.ts"))); exit != 0 {
+	if exit, _, stderr := s.hook("PreToolUse", edit(s.Path("worktrees/cache-tab/frontend/a.ts"))); exit != 0 {
 		t.Errorf("an edit in frontend: exit %d (%s), want 0", exit, stderr)
 	}
 	if testkit.Exists(filepath.Join(backend, "ran")) {
@@ -120,7 +120,7 @@ func TestTheRouterRunsARepoHookOnlyForWorkInThatRepo(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	blocked, err := eventlog.Find(st.DB, eventlog.HookBlocked, "ENG-1", "backend", "")
+	blocked, err := eventlog.Find(st.DB, eventlog.HookBlocked, "cache-tab", "backend", "")
 	st.Close()
 	if err != nil || len(blocked) != 1 || blocked[0].Detail["tool"] != "Edit" || blocked[0].Actor.Kind != actor.Agent {
 		t.Errorf("hook_blocked events = %+v (%v), want backend's block of the edit, by the agent", blocked, err)
@@ -153,12 +153,12 @@ func (s *sandbox) stopForGood() {
 // itself, in their repo: it never opens the store.
 func TestTheRouterRunsTheReposHooksFromWispdsAnswer(t *testing.T) {
 	s := taskSandbox(t, "")
-	backend := s.Path("worktrees/ENG-1/backend")
-	s.Write("worktrees/ENG-1/backend/.claude/settings.json", `{"hooks": {"PreToolUse": [{"matcher": "Edit|Write",
+	backend := s.Path("worktrees/cache-tab/backend")
+	s.Write("worktrees/cache-tab/backend/.claude/settings.json", `{"hooks": {"PreToolUse": [{"matcher": "Edit|Write",
 		"hooks": [{"type": "command", "command": "echo \"$CLAUDE_PROJECT_DIR\" > \"$CLAUDE_PROJECT_DIR/ran\"; echo no casting >&2; exit 2"}]}]}}`)
 	s.CLIEnv = []string{"WISP_FORBID_STORE=1"}
-	in := routerCall("PreToolUse", "Edit", s.Path("worktrees/ENG-1"), map[string]any{"file_path": filepath.Join(backend, "a.go")})
-	stdout, stderr, code := s.WispSplit("_hook", s.Path("worktrees/ENG-1"), nil, in, "_hook", "PreToolUse")
+	in := routerCall("PreToolUse", "Edit", s.Path("worktrees/cache-tab"), map[string]any{"file_path": filepath.Join(backend, "a.go")})
+	stdout, stderr, code := s.WispSplit("_hook", s.Path("worktrees/cache-tab"), nil, in, "_hook", "PreToolUse")
 	if code != 2 || stdout != "" || strings.TrimSpace(stderr) != "backend: no casting" {
 		t.Errorf("_hook PreToolUse = %d, stdout %q, stderr %q; want 2 and backend's message", code, stdout, stderr)
 	}
@@ -175,8 +175,8 @@ func TestTheRouterRunsTheReposHooksFromWispdsAnswer(t *testing.T) {
 // router's real budget (F16: no clock).
 func TestTheRouterAsksWhenWispdIsDown(t *testing.T) {
 	s := taskSandbox(t, "")
-	backend := s.Path("worktrees/ENG-1/backend")
-	s.Write("worktrees/ENG-1/backend/.claude/settings.json", `{"hooks": {"PreToolUse": [{"matcher": "Edit",
+	backend := s.Path("worktrees/cache-tab/backend")
+	s.Write("worktrees/cache-tab/backend/.claude/settings.json", `{"hooks": {"PreToolUse": [{"matcher": "Edit",
 		"hooks": [{"type": "command", "command": "touch \"$CLAUDE_PROJECT_DIR/ran\""}]}]}}`)
 	s.stopForGood()
 	in := routerCall("PreToolUse", "Edit", backend, map[string]any{"file_path": filepath.Join(backend, "a.go")})
@@ -197,8 +197,8 @@ func TestTheRouterAsksWhenWispdIsDown(t *testing.T) {
 // when it starts.
 func TestPostToolUseSpoolsWhenWispdIsDown(t *testing.T) {
 	s := taskSandbox(t, "")
-	backend := s.Path("worktrees/ENG-1/backend")
-	s.Write("worktrees/ENG-1/backend/.claude/settings.json", `{"hooks": {"PostToolUse": [{"matcher": "Bash",
+	backend := s.Path("worktrees/cache-tab/backend")
+	s.Write("worktrees/cache-tab/backend/.claude/settings.json", `{"hooks": {"PostToolUse": [{"matcher": "Bash",
 		"hooks": [{"type": "command", "command": "touch \"$CLAUDE_PROJECT_DIR/ran\""}]}]}}`)
 	s.stopForGood()
 	in := routerCall("PostToolUse", "Bash", backend, map[string]any{"command": "echo a-secret"})
@@ -243,8 +243,8 @@ func TestPostToolUseSpoolsWhenWispdIsDown(t *testing.T) {
 // _hook never opens the store.
 func TestABlockIsRecordedThroughWispd(t *testing.T) {
 	s := taskSandbox(t, "")
-	backend := s.Path("worktrees/ENG-1/backend")
-	s.Write("worktrees/ENG-1/backend/.claude/settings.json", `{"permissions": {"deny": ["Bash(rm *)"]}}`)
+	backend := s.Path("worktrees/cache-tab/backend")
+	s.Write("worktrees/cache-tab/backend/.claude/settings.json", `{"permissions": {"deny": ["Bash(rm *)"]}}`)
 	s.CLIEnv = []string{"WISP_FORBID_STORE=1"}
 	in := routerCall("PreToolUse", "Bash", backend, map[string]any{"command": "rm -rf x"})
 	stdout, stderr, code := s.WispSplit("_hook", backend, nil, in, "_hook", "PreToolUse")
@@ -255,14 +255,14 @@ func TestABlockIsRecordedThroughWispd(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	blocked, err := eventlog.Find(st.DB, eventlog.HookBlocked, "ENG-1", "backend", "")
+	blocked, err := eventlog.Find(st.DB, eventlog.HookBlocked, "cache-tab", "backend", "")
 	st.Close()
 	if err != nil || len(blocked) != 1 {
 		t.Fatalf("hook_blocked events = %+v (%v), want backend's block of the rm", blocked, err)
 	}
 	want := map[string]any{"event": "PreToolUse", "tool": "Bash", "hook": "permissions.deny: Bash(rm *)", "repo": "backend", "target": "rm -rf x"}
 	if e := blocked[0]; !reflect.DeepEqual(e.Detail, want) || e.Actor.Kind != actor.Agent || e.TaskID == "" {
-		t.Errorf("the event = %+v, want %v in ENG-1, by the agent", e, want)
+		t.Errorf("the event = %+v, want %v in cache-tab, by the agent", e, want)
 	}
 }
 

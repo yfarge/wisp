@@ -17,12 +17,12 @@ import (
 	"wisp/lib/wire"
 )
 
-// withRouterTask adds task ENG-1, in a folder of its own, with backend
+// withRouterTask adds task cache-tab, in a folder of its own, with backend
 // and frontend worktrees whose settings are as given ("" for none), and
 // gives the task's folder.
 func (f *edgeFixture) withRouterTask(t *testing.T, backend, frontend string) string {
 	t.Helper()
-	folder := filepath.Join(t.TempDir(), "ENG-1")
+	folder := filepath.Join(t.TempDir(), "cache-tab")
 	for repo, settings := range map[string]string{"backend": backend, "frontend": frontend} {
 		dir := filepath.Join(folder, repo)
 		if err := os.MkdirAll(filepath.Join(dir, ".claude"), 0o755); err != nil {
@@ -33,7 +33,7 @@ func (f *edgeFixture) withRouterTask(t *testing.T, backend, frontend string) str
 				t.Fatal(err)
 			}
 		}
-		tasktest.MustAdd(t, f.d.Store, &task.Worktree{Name: "ENG-1", Repo: "github.com/acme/" + repo, RepoName: repo, Path: dir,
+		tasktest.MustAdd(t, f.d.Store, &task.Worktree{Name: "cache-tab", Repo: "github.com/acme/" + repo, RepoName: repo, Path: dir,
 			CreatedAt: time.Date(2026, 12, 13, 10, 0, 0, 0, time.UTC)}, folder)
 	}
 	return folder
@@ -84,8 +84,8 @@ func TestTheRouterRouteAnswersWithEachTargetReposDecision(t *testing.T) {
 	}
 	got, _ := json.Marshal(a.Repos)
 	wantJSON, _ := json.Marshal(want)
-	if a.Task != "ENG-1" || string(got) != string(wantJSON) {
-		t.Errorf("answer = %s in %s, want ENG-1 with %s", got, a.Task, wantJSON)
+	if a.Task != "cache-tab" || string(got) != string(wantJSON) {
+		t.Errorf("answer = %s in %s, want cache-tab with %s", got, a.Task, wantJSON)
 	}
 	// What that is, in full: backend's hook and its deny; frontend's error.
 	if len(a.Repos) != 2 || a.Repos[0].Rule == nil || a.Repos[0].Rule.Decision != "deny" || !strings.Contains(string(a.Repos[0].Hooks), "guard.sh") ||

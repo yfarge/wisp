@@ -20,7 +20,7 @@ What should the `ws pick` popup show, and how should it act? Build a rough proto
 
 **`ws pick` is a better `prefix + s`: workspaces grouped by status on the left, and on the right the selected workspace's agents, each with its title, what it waits on and a short recap. You can move into the agents and switch straight to one's window. There's no screen preview. It replaces tmux's session tree on the same key.**
 
-**Why workspace rows:** Yousef works one session per ticket. They create a workspace, switch their tmux session to it, and while it works they move to another through `prefix + s`. So the list is organised by session, as `prefix + s` is, and the agents sit beside it. Only `bench`, `ENG-3265` and `ENG-3014` run more than one agent.
+**Why workspace rows:** Yousef works one session per ticket. They create a workspace, switch their tmux session to it, and while it works they move to another through `prefix + s`. So the list is organised by session, as `prefix + s` is, and the agents sit beside it. Only `bench`, `tidy-config` and `add-metrics` run more than one agent.
 
 **The list (left):**
 - **Sections:** *needs you*, *done*, *working*, *idle*, each with a count. In each section the workspace waiting longest comes first for *needs you*, otherwise the most recent change.

@@ -190,12 +190,12 @@ func TestMigrateMovesATaskFolder(t *testing.T) {
 	s := migrateSandbox(t, "")
 	s.Repo("backend")
 	s.Repo("frontend")
-	old := s.oldTask("ENG-2", "backend", "frontend")
-	s.Write("old/ENG-2/notes.md", "mine")
+	old := s.oldTask("fix-login", "backend", "frontend")
+	s.Write("old/fix-login/notes.md", "mine")
 
 	s.migrate("--yes")
 
-	folder := s.Path("worktrees/ENG-2")
+	folder := s.Path("worktrees/fix-login")
 	if testkit.Exists(old) || !testkit.Exists(filepath.Join(folder, "notes.md")) {
 		t.Fatalf("%s didn't move to %s", old, folder)
 	}
@@ -211,7 +211,7 @@ func TestMigrateMovesATaskFolder(t *testing.T) {
 	if !testkit.Exists(filepath.Join(folder, ".claude", "settings.json")) {
 		t.Error("the task's settings weren't written")
 	}
-	if got := s.events(eventlog.Migrated, "ENG-2", ""); len(got) != 1 {
+	if got := s.events(eventlog.Migrated, "fix-login", ""); len(got) != 1 {
 		t.Errorf("migrated events = %+v, want one", got)
 	}
 }
