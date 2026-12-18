@@ -67,7 +67,7 @@ The copy, in the same migration. The migration's time is written the way `Stamp`
 - **Panes:** `session_id` = `task_id`, `created_at` = the migration's time.
 - Nothing is dropped.
 
-On the owner's database (read on 2026-12-10): 10 tasks, all `is_task = 1`; 10 snapshots; 8 numbers (`ENG-3752` and `ENG-3764` have none); no task stopped; `last_window` NULL everywhere; 72 panes; no broken references.
+On the owner's database (read on 2026-12-10): 10 tasks, all `is_task = 1`; 10 snapshots; 8 numbers (`cut-noise` and `fix-paths` have none); no task stopped; `last_window` NULL everywhere; 72 panes; no broken references.
 
 ## Tables (migration 13)
 
@@ -83,7 +83,7 @@ CREATE TABLE pane (                            -- built as pane_new, then rename
 CREATE INDEX pane_session ON pane(session_id);
 ```
 
-- `task.name` = `tmux_name`. It is the task's name: a task's own (`ENG-3794`), or an old-layout record's `repo/name`, as today.
+- `task.name` = `tmux_name`. It is the task's name: a task's own (`split-billing`), or an old-layout record's `repo/name`, as today.
 - `task.created_at` = the oldest `created_at` of the task's worktrees, else the migration's time. The `migrate_*` columns stay until stage 6.
 - `is_task` goes. Whether a worktree is in a task is derived: its task's folder isn't the worktree itself (`task.folder <> worktree.path`). An old-layout record's folder is its worktree (`task.Create`); a task's worktrees sit inside its folder. On the owner's database no row contradicts `is_task` under this rule.
 - Rows keep their rowids: the picker lists panes in rowid order.

@@ -247,7 +247,7 @@ func TestStatusEventsAreKept90Days(t *testing.T)       // an event 89 days old s
 func TestAnAgentsAddNeverSwitchesTheClient(t *testing.T) // attached client stays on "keep" after agent's add of a new task without --no-attach
 func TestAgentsCantArchiveRemoveRenameResumeOrPick(t *testing.T) // each exits 1 with "agents can't"
 func TestAnAgentCanRemoveOnlyAWorktreeItAdded(t *testing.T) // added by the agent → removed; added by the user → refused
-func TestAnAgentCantAddIntoAnotherExistingTask(t *testing.T) // archived task ENG-5 → "ENG-5 already exists; ask the user"
+func TestAnAgentCantAddIntoAnotherExistingTask(t *testing.T) // archived task trim-logs → "trim-logs already exists; ask the user"
 func TestAnAgentsAddSaysWhatToDoNext(t *testing.T) // output contains the folder, "frontend:setup" and "wisp setup --wait"
 func TestWindowsOpenedByAnAgentDontCountAsTheAgent(t *testing.T) // a window of the new task: `env` has no CLAUDECODE
 ```

@@ -117,7 +117,7 @@ Not in this plan, and why:
 11. **`wisp done [<task>] --clear` withdraws a mark.** The design doesn't name it. Without it a mark made by mistake stays until the task is removed. You may mark and clear any task. Marking again replaces the reason and time.
 12. **The picker puts every task in its own section and names a sub task's live parent.** This replaced the first rule, which nested a sub task, indented, under its live parent and put the family in its most urgent member's section: an idle parent then sat under DONE because its sub task was done, and DONE counted it.
     - Every task goes in the section of its own status, in `Sort`'s order. A header counts only the tasks in its section. Nothing is indented.
-    - A sub task whose parent is live (session running, not archived) and shown names it after its own name on its title line, dimmed: `✓ fix-leak  ↳ ENG-1`.
+    - A sub task whose parent is live (session running, not archived) and shown names it after its own name on its title line, dimmed: `✓ fix-leak  ↳ cache-tab`.
     - A sub task whose parent isn't live, is archived, or isn't in the list names no parent.
     - When the name and the parent's name are too long for the list, the parent's name is cut first, then the name, so the age keeps its column.
 13. **`wisp done` reuses `x`.**
@@ -276,8 +276,8 @@ Not in this plan, and why:
     - `foreign_key_check` is empty.
 
   Run it on a fresh copy, and put the commands, counts and output in the report. On 2026-12-11 the copy had 4 tasks, 6 worktrees and 186 events. A dry run of the backfills on it gave:
-  - 0 parents: `ENG-3971`'s parent, `ENG-3769`, is removed;
-  - 3 worktrees with `added_by`: `wisp/backend` and `ENG-3971/tools` added by their own task's agent, and `ENG-3971/backend` added by `ENG-3769`'s agent.
+  - 0 parents: `prune-logs`'s parent, `bump-deps`, is removed;
+  - 3 worktrees with `added_by`: `wisp/backend` and `prune-logs/tools` added by their own task's agent, and `prune-logs/backend` added by `bump-deps`'s agent.
 - [ ] **Step 6:** Commit: `sqlite: migration 17 adds task parents, the done mark and worktree.added_by`.
 
 ### Task 62: domain-task reads and writes parents and the done mark

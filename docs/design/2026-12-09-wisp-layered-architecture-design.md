@@ -472,7 +472,7 @@ Ids are:
 - **qid**: every entity's identity, `qid::<type>:<uuidv7>` (`qid::task:…`, `qid::worktree:…`, `qid::agent:…`, `qid::pane:…`, `qid::run:…`, `qid::event:…`). Used everywhere inside wisp: database, events (payload fields and partition keys), the API, logs and tmux options. One `qid.Qid` type in `common` parses and checks the format; each domain has its own typed id (`task.ID`, `agent.ID`), so the compiler stops one being passed as another. A lower domain that stores a higher domain's id without interpreting it stores a plain `qid.Qid`.
 - **display id**: 8 lowercase base32 characters, stored beside the qid, for what people and agents read and type: `wisp info`, `wisp explain <display id>`, `wisp runs show <display id>`, notifications. It's also the safe name in outside systems such as Postgres database names. No separate slug. Task folders keep the task's name (`~/.wisp/tasks/<task>`), as today, so `rename` still moves the folder.
 - **Existing rows**: today's 8-character ids become their display ids, so nothing you've seen changes. Each row gets a UUIDv7 derived from its `created_at`, the way old UUIDv4 ids can be given deterministic UUIDv7s. Events' integer ids get UUIDv7s the same way, in order.
-- **Names** stay your main handle for tasks (`wisp archive ENG-1`); display ids are for things without a name.
+- **Names** stay your main handle for tasks (`wisp archive cache-tab`); display ids are for things without a name.
 
 ### Data model
 
