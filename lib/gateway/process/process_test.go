@@ -145,3 +145,13 @@ func TestStartTimesDontDependOnTheLocale(t *testing.T) {
 		t.Errorf("start time %q in en_US, %q in de_DE", us, de)
 	}
 }
+
+// BenchmarkProcs is one read of the process table: what caller.Decide
+// pays for a caller with no token and no AI_AGENT.
+func BenchmarkProcs(b *testing.B) {
+	for b.Loop() {
+		if _, err := Procs(context.Background()); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
