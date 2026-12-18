@@ -144,20 +144,21 @@
 // a handler first asks (actor.From), once a request: caller.Decide, from
 // the caller's token (Wisp-Agent), Wisp-AI-Agent, its pid's processes and
 // the panes of wispd's tmux server, adding an agent's task scope. A
-// Claude among the caller's processes with no pane of wispd's server on
-// the way (another tmux server, a terminal, an IDE) makes an agent with no
-// task. A pane hint counts only when its socket is wispd's server. A caller the process
-// table no longer lists has gone: an agent with no task. A command you
-// type with ! in Claude runs under that agent's Claude, so it is the
-// agent's, as any command Claude runs: wispd records no tool calls to tell
-// the two apart (the 7b plan's Decision 37). Health, version and restart
-// don't pass it. POST /v1/agents, which `wisp agent` asks, starts the
-// agent of a pane of a wisp task's session on wispd's server, tagging and
-// registering the pane when wisp hasn't yet, and gives a token for it,
-// keeping only its hash, stored as the agent starts; agents may not ask it
-// (agent/start). POST /v1/agents/own gives a token for the open agent of
-// the caller's own pane, which Decide finds from its processes, to a
-// caller that sent none, when that agent holds none (conflict otherwise).
+// Claude among the caller's parents with no pane of wispd's server on the
+// way (another tmux server, a terminal, an IDE) makes an agent with no
+// task. A pane hint counts only when its socket is wispd's server. A
+// caller the process table no longer lists has gone: an agent with no
+// task. A command you type with ! in Claude runs under that agent's
+// Claude, so it is the agent's, as any command Claude runs: wispd records
+// no tool calls to tell the two apart (the 7b plan's Decision 37).
+// Health, version and restart don't pass it. POST /v1/agents, which
+// `wisp agent` asks, starts the agent of a pane of a wisp task's session on
+// wispd's server, tagging and registering the pane when wisp hasn't yet,
+// and gives a token for it, keeping only its hash, stored as the agent
+// starts; agents may not ask it (agent/start). POST /v1/agents/own gives a
+// token for the open agent of the caller's own pane, which Decide finds
+// from its processes, to a caller that sent none, when that agent holds
+// none (conflict otherwise).
 //
 // POST /v1/hooks/{harness} applies a hook's envelope (internal/hooks,
 // through domain-status/report) and answers what the hook prints, with,

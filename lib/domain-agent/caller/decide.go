@@ -3,6 +3,7 @@ package caller
 import (
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -134,7 +135,7 @@ var errGone = errors.New("the caller has gone")
 // way. A pane ends the walk; with none on the way it stops at pid 1, a
 // pid ps didn't list, or after 64 parents, and a harness anywhere on it
 // counts. A caller ps doesn't list is errGone. In tests the walk also
-// stops at the go test binary (boundedByTests).
+// stops at the test that runs the caller (boundedByTests).
 func ownPane(e Evidence, panes []tmux.Pane) (*tmux.Pane, bool, error) {
 	procs, err := e.Procs()
 	if err != nil {
@@ -153,11 +154,10 @@ func ownPane(e Evidence, panes []tmux.Pane) (*tmux.Pane, bool, error) {
 		if !ok {
 			break
 		}
-		args := strings.Fields(p.Args)
-		if boundedByTests && testBinary(args) {
+		if boundedByTests != nil && boundedByTests(p) {
 			break
 		}
-		harnessed = harnessed || recognised(args)
+		harnessed = harnessed || recognised(strings.Fields(p.Args))
 		for j := range panes {
 			if panes[j].PID == pid {
 				return &panes[j], harnessed, nil
@@ -168,15 +168,30 @@ func ownPane(e Evidence, panes []tmux.Pane) (*tmux.Pane, bool, error) {
 	return nil, harnessed, nil
 }
 
-// boundedByTests is whether the walk stops at a go test binary, as at a
-// pane: in a test binary, and in a test build of wisp. A test runs its
+// boundedByTests reports whether the walk stops at a process, as at a
+// pane, because it is the test that runs the caller: in a go test binary,
+// that binary's own process; in a test build of wisp (-tags wisptest), a
+// go test binary, which go test names <package>.test. A test runs its
 // commands as you, even when a Claude runs the tests. The shipped build
-// is neither, so its walk never stops there.
-var boundedByTests = testBuild || testing.Testing()
+// is neither: it is nil there, and the walk never stops at a test.
+var boundedByTests = testBound()
 
-// testBinary reports whether a process is a go test binary, which go test
-// names <package>.test.
-func testBinary(args []string) bool {
+// testBound is boundedByTests for this binary.
+func testBound() func(proc.Proc) bool {
+	switch {
+	case testing.Testing():
+		self := os.Getpid()
+		return func(p proc.Proc) bool { return p.PID == self }
+	case testBuild:
+		return testBinary
+	}
+	return nil
+}
+
+// testBinary reports whether p is a go test binary, which go test names
+// <package>.test.
+func testBinary(p proc.Proc) bool {
+	args := strings.Fields(p.Args)
 	return len(args) > 0 && strings.HasSuffix(filepath.Base(args[0]), ".test")
 }
 

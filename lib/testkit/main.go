@@ -17,10 +17,10 @@ import (
 // token), and one that runs tmux in this process would ask the
 // developer's tmux server. WISP_TMUX_SOCKET names a socket in a folder of
 // its own, where no server runs, so no test reaches it; the Claude that
-// runs the tests isn't counted either, as the parent walk stops at the go
-// test binary (caller.Decide). XDG_STATE_HOME and WISP_STATE_DIR
-// could name the developer's state folder, with its wispd.sock and
-// wisp.db. Tests that want any of these set them themselves.
+// runs the tests isn't counted either, as the parent walk stops at the
+// test (caller.Decide). XDG_STATE_HOME and WISP_STATE_DIR could name the
+// developer's state folder, with its wispd.sock and wisp.db. Tests that
+// want any of these set them themselves.
 //
 // A package's TestMain is os.Exit(testkit.Main(m)).
 func Main(m *testing.M) int {

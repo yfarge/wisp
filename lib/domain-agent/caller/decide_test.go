@@ -3,6 +3,7 @@ package caller_test
 import (
 	"bytes"
 	"errors"
+	"os"
 	"reflect"
 	"strings"
 	"testing"
@@ -275,13 +276,43 @@ func TestAClaudeOutsideTheServersPanesIsAnAgentWithNoTask(t *testing.T) {
 	}
 }
 
-// In tests the go test binary ends the walk, as a pane would: the Claude
-// that runs go test is above it, and the test's commands are yours.
-func TestAGoTestBinaryEndsTheWalkInTests(t *testing.T) {
-	e := evidence(chain(500, "claude", "go test ./...", "/tmp/go-build1/b001/cli.test -test.paniconexit0", "wisp rm"))
+// In a test binary the test's own process ends the walk, as a pane
+// would: the Claude that runs go test is above it, and the test's
+// commands are yours.
+func TestTheTestProcessEndsTheWalkInTests(t *testing.T) {
+	self := os.Getpid()
+	procs := []proc.Proc{
+		{PID: 500, PPID: 1, Args: "claude"},
+		{PID: self, PPID: 500, Args: "/tmp/go-build1/b001/cli.test -test.paniconexit0"},
+		{PID: self + 1, PPID: self, Args: "wisp rm"},
+	}
+	e := evidence(procs)
 	e.Panes = func() ([]tmux.Pane, error) { return nil, tmux.ErrNoServer }
 	if got := decide(t, e, lookups([32]byte{})); !reflect.DeepEqual(got, actor.Actor{Kind: actor.User}) {
 		t.Errorf("Decide = %+v, want the user", got)
+	}
+}
+
+// A test build of wisp stops the walk at a go test binary by its name.
+// With the test rule off, as in the shipped build, that name is no bound:
+// the Claude above it still counts.
+func TestOnlyATestBuildStopsAtAGoTestBinary(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		rule func(*testing.T)
+		want actor.Actor
+	}{
+		{"a test build", caller.WithTestBuildBound, actor.Actor{Kind: actor.User}},
+		{"the shipped build", caller.WithoutTestBound, noTask},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			c.rule(t)
+			e := evidence(chain(500, "claude", "-zsh", "/tmp/go-build1/b001/x.test", "wisp rm"))
+			e.Panes = func() ([]tmux.Pane, error) { return nil, tmux.ErrNoServer }
+			if got := decide(t, e, lookups([32]byte{})); !reflect.DeepEqual(got, c.want) {
+				t.Errorf("Decide = %+v, want %+v", got, c.want)
+			}
+		})
 	}
 }
 

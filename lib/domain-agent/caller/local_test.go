@@ -58,14 +58,18 @@ func fakeProcesses(t *testing.T, panes []tmux.Pane, err error) {
 	t.Cleanup(func() { listPanes = oldPanes })
 }
 
-// fakeProcessTable stands in for ps, which lists procs or fails with err.
-// It forgets the caller decided before and after.
+// fakeProcessTable stands in for ps, which lists procs or fails with err,
+// with the test rule off (boundedByTests). It forgets the caller decided
+// before and after.
 func fakeProcessTable(t *testing.T, procs []proc.Proc, err error) {
 	t.Helper()
-	old := readProcesses
+	old, bound := readProcesses, boundedByTests
 	readProcesses = func() ([]proc.Proc, error) { return procs, err }
+	// The fake table lists this process as wisp: the test rule, which
+	// would end the walk at it, is off.
+	boundedByTests = nil
 	ForgetLocal()
-	t.Cleanup(func() { readProcesses = old; ForgetLocal() })
+	t.Cleanup(func() { readProcesses, boundedByTests = old, bound; ForgetLocal() })
 }
 
 // inTmuxPane makes this process one typed into tmux pane, on fakeSocket's
