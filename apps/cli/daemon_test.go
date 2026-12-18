@@ -51,8 +51,9 @@ func newDaemonFixture(t *testing.T, up func(context.Context, client.Paths) (wire
 	t.Setenv("AI_AGENT", "")
 	f.launchctl.Answer("print", "", 113)
 	// WISP_TMUX_SOCKET stays testkit.Main's, where no server runs: who
-	// calls is decided with no pane, never from the developer's server,
-	// where the parent check would find the Claude running the tests.
+	// calls is decided with no pane, never from the developer's server.
+	// The parent walk stops at the go test binary, so the Claude running
+	// the tests isn't counted.
 	agentcaller.ForgetLocal()
 	t.Cleanup(agentcaller.ForgetLocal)
 

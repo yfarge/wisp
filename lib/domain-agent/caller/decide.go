@@ -3,7 +3,9 @@ package caller
 import (
 	"errors"
 	"fmt"
+	"path/filepath"
 	"strings"
+	"testing"
 
 	"wisp/lib/common/actor"
 	"wisp/lib/common/proc"
@@ -41,22 +43,24 @@ type Lookups struct {
 //   - A token that matches its agent's stored hash names that agent, with
 //     its pane and task, while the agent is open.
 //   - Otherwise the caller is an agent when it sent a token (a token that
-//     matches nothing, or names an agent that has ended, names no task), when AI_AGENT was set, or when a
-//     process a harness adapter recognises runs between it and its pane's
-//     first process (#{pane_pid}), both included. With no pane there is no
-//     parent to count. An agent's pane is that pane, never TmuxPane, and
-//     its task is the pane's session's.
-//   - A caller the process table doesn't list, read because panes are
-//     listed, has gone: it is an agent with no task. That only restricts:
-//     a client is alive mid-request.
+//     matches nothing, or names an agent that has ended, names no task),
+//     when AI_AGENT was set, or when a process a harness adapter
+//     recognises runs between it and its pane's first process
+//     (#{pane_pid}), both included. With no pane on the way (a Claude in
+//     another tmux server, a plain terminal or an IDE) the walk goes on
+//     to pid 1, and a harness anywhere on it counts. An agent's pane is
+//     the pane on the way, never TmuxPane, and its task is the pane's
+//     session's; with none it has no task.
+//   - A caller the process table doesn't list has gone: it is an agent
+//     with no task. That only restricts: a client is alive mid-request.
 //   - Anyone else is you, with the task and pane of TmuxPane's tags when
 //     TmuxPane is a pane of the server Panes lists.
 //
 // When a read fails, Decide still returns the caller as it decided it
 // without that read, and an error saying what failed. A process table
-// that can't be read leaves the parent signal out, and tmux failing
-// leaves no pane, so no parent signal either: a caller whose only
-// evidence is a harness parent that can't be checked is the user. A token
+// that can't be read leaves the parent signal out: a caller whose only
+// evidence is a harness parent that can't be checked is the user. tmux
+// failing leaves no pane, and the walk still goes on to pid 1. A token
 // and AI_AGENT need neither read, so they still make an agent.
 func Decide(e Evidence, l Lookups) (actor.Actor, error) {
 	if e.Token.Sent {
@@ -127,12 +131,11 @@ var errGone = errors.New("the caller has gone")
 
 // ownPane walks up from the caller to the nearest pane's first process,
 // and reports the pane (nil for none) and whether a harness runs on the
-// way. The walk stops at pid 1, a pid ps didn't list, or after 64 parents.
-// With no pane listed, ps isn't read. A caller ps doesn't list is errGone.
+// way. A pane ends the walk; with none on the way it stops at pid 1, a
+// pid ps didn't list, or after 64 parents, and a harness anywhere on it
+// counts. A caller ps doesn't list is errGone. In tests the walk also
+// stops at the go test binary (boundedByTests).
 func ownPane(e Evidence, panes []tmux.Pane) (*tmux.Pane, bool, error) {
-	if len(panes) == 0 {
-		return nil, false, nil
-	}
 	procs, err := e.Procs()
 	if err != nil {
 		return nil, false, fmt.Errorf("reading this process's parents: %w", err)
@@ -150,7 +153,11 @@ func ownPane(e Evidence, panes []tmux.Pane) (*tmux.Pane, bool, error) {
 		if !ok {
 			break
 		}
-		harnessed = harnessed || recognised(strings.Fields(p.Args))
+		args := strings.Fields(p.Args)
+		if boundedByTests && testBinary(args) {
+			break
+		}
+		harnessed = harnessed || recognised(args)
 		for j := range panes {
 			if panes[j].PID == pid {
 				return &panes[j], harnessed, nil
@@ -158,7 +165,19 @@ func ownPane(e Evidence, panes []tmux.Pane) (*tmux.Pane, bool, error) {
 		}
 		pid = p.PPID
 	}
-	return nil, false, nil
+	return nil, harnessed, nil
+}
+
+// boundedByTests is whether the walk stops at a go test binary, as at a
+// pane: in a test binary, and in a test build of wisp. A test runs its
+// commands as you, even when a Claude runs the tests. The shipped build
+// is neither, so its walk never stops there.
+var boundedByTests = testBuild || testing.Testing()
+
+// testBinary reports whether a process is a go test binary, which go test
+// names <package>.test.
+func testBinary(args []string) bool {
+	return len(args) > 0 && strings.HasSuffix(filepath.Base(args[0]), ".test")
 }
 
 // recognised reports whether some harness adapter recognises a process.

@@ -9,16 +9,18 @@ Who is calling: you, or an agent and which one. A token's claim lives here too; 
 A caller is an agent when any of three things is true:
 
 1. **A token.** `Wisp-Agent` (`WISP_AGENT` in a process's environment) was sent. A token that matches its agent's stored hash, while that agent is open, names the agent, its pane and its task. A token that matches nothing, or names an agent that has ended, is still an agent, with no task.
-2. **A harness parent, bounded by the pane.** A process a harness adapter recognises (Claude Code) runs between the caller and the first process of its tmux pane (`#{pane_pid}`). The walk stops at that pane, so a harness above the pane, such as the one running your tests, doesn't count. With no pane, there is no parent evidence.
+2. **A harness parent.** A process a harness adapter recognises (Claude Code) runs between the caller and the first process of its tmux pane (`#{pane_pid}`). The walk stops at that pane, so a harness above the pane, such as the Claude that started the tmux server, doesn't count. With no pane of the listed server on the way (a Claude in another tmux server, in a plain terminal or in an IDE), the walk goes on to pid 1, and a harness anywhere on it counts: the caller is an agent with no task. In a go test binary, and in a test build of wisp (`-tags wisptest`), the walk also stops at the go test binary (`<package>.test`), so the Claude that runs the tests doesn't make the tests' commands an agent's; the shipped build never stops there.
 3. **`AI_AGENT`** was set.
 
 `CLAUDECODE` alone is not evidence: it is you.
 
-A caller the process table doesn't list has gone before it was decided: its connection outlived it. With panes listed, so the table is read, it is an agent with no task. That only restricts: a client is alive mid-request.
+A caller the process table doesn't list has gone before it was decided: its connection outlived it. It is an agent with no task, whether or not tmux lists panes. That only restricts: a client is alive mid-request.
 
 Anyone else is you, in the pane the `TmuxPane` hint names when that pane is on the hint's tmux server (`TmuxSocket`). An agent's pane is the one found from its processes, never the hint. The CLI and wispd's edge give no hint without `$TMUX`: a `$TMUX_PANE` outside tmux is a stale copy.
 
-Every signal can only restrict. When a read fails, `Decide` returns the caller as decided without it, and an error that says what failed: a process table that can't be read leaves the parent signal out, and a token and `AI_AGENT` need neither read.
+Every signal can only restrict. When a read fails, `Decide` returns the caller as decided without it, and an error that says what failed: a process table that can't be read leaves the parent signal out, tmux failing leaves no pane (the walk still goes on to pid 1), and a token and `AI_AGENT` need neither read.
+
+A caller with no token and no `AI_AGENT` costs one ps read, in wispd and in `Local`, wherever it runs.
 
 ## Deciding for this process
 

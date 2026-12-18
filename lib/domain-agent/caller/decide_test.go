@@ -240,41 +240,83 @@ func TestTheTmuxPaneHintCantWidenAnAgent(t *testing.T) {
 	}
 }
 
-// A harness counts only between the caller and its pane's first process:
-// the Claude that runs `go test`, or that started the tmux server, is
-// above it. With no pane on the way, no parent counts.
+// A pane on the way ends the walk: a Claude above it, such as the one that
+// started the tmux server, doesn't count.
 func TestAHarnessAboveThePaneDoesntCount(t *testing.T) {
+	e := evidence(append(chain(10, "claude", "tmux new-session"),
+		proc.Proc{PID: 100, PPID: 11, Args: "-zsh"}, proc.Proc{PID: 101, PPID: 100, Args: "wisp add"}))
+	e.TmuxPane, e.TmuxSocket = "%1", socket
+	if got := decide(t, e, lookups([32]byte{})); !reflect.DeepEqual(got, userInA) {
+		t.Errorf("Decide = %+v, want %+v", got, userInA)
+	}
+}
+
+// A Claude with no pane of wispd's server on the way (it runs in another
+// tmux server, a plain terminal or an IDE) still runs the caller: the walk
+// goes on to pid 1, and the caller is an agent with no task.
+func TestAClaudeOutsideTheServersPanesIsAnAgentWithNoTask(t *testing.T) {
+	procs := chain(500, "/System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal", "-zsh",
+		"/usr/local/bin/claude --model opus", "/bin/zsh -c wisp rm", "wisp rm")
 	for _, c := range []struct {
 		name  string
-		procs []proc.Proc
-		want  actor.Actor
+		panes func() ([]tmux.Pane, error)
 	}{
-		{"a tmux server started under Claude", append(chain(10, "claude", "tmux new-session"),
-			proc.Proc{PID: 100, PPID: 11, Args: "-zsh"}, proc.Proc{PID: 101, PPID: 100, Args: "wisp add"}), userInA},
-		{"a Claude with no pane below it", chain(500, "claude", "go test ./...", "wisp add"), actor.Actor{Kind: actor.User}},
+		{"no tmux server", func() ([]tmux.Pane, error) { return nil, tmux.ErrNoServer }},
+		{"no panes listed", func() ([]tmux.Pane, error) { return nil, nil }},
+		{"panes listed, none on the way", func() ([]tmux.Pane, error) { return panes, nil }},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			e := evidence(c.procs)
-			e.TmuxPane, e.TmuxSocket = "%1", socket
-			if c.want.Pane == "" {
-				e.TmuxPane = ""
-			}
-			if got := decide(t, e, lookups([32]byte{})); !reflect.DeepEqual(got, c.want) {
-				t.Errorf("Decide = %+v, want %+v", got, c.want)
+			e := evidence(procs)
+			e.Panes = c.panes
+			if got := decide(t, e, lookups([32]byte{})); !reflect.DeepEqual(got, noTask) {
+				t.Errorf("Decide = %+v, want %+v", got, noTask)
 			}
 		})
 	}
 }
 
-// With no pane listed there is no pane to bound the walk: ps isn't read.
-func TestNoTmuxServerIsTheUserWithoutReadingPs(t *testing.T) {
-	e := caller.Evidence{
-		Self:  42,
-		Procs: notRead[[]proc.Proc](t, "the process table"),
-		Panes: func() ([]tmux.Pane, error) { return nil, tmux.ErrNoServer },
-	}
+// In tests the go test binary ends the walk, as a pane would: the Claude
+// that runs go test is above it, and the test's commands are yours.
+func TestAGoTestBinaryEndsTheWalkInTests(t *testing.T) {
+	e := evidence(chain(500, "claude", "go test ./...", "/tmp/go-build1/b001/cli.test -test.paniconexit0", "wisp rm"))
+	e.Panes = func() ([]tmux.Pane, error) { return nil, tmux.ErrNoServer }
 	if got := decide(t, e, lookups([32]byte{})); !reflect.DeepEqual(got, actor.Actor{Kind: actor.User}) {
 		t.Errorf("Decide = %+v, want the user", got)
+	}
+}
+
+// tmux failing leaves no pane, and the walk still counts a Claude.
+func TestTmuxFailingStillCountsAClaudeParent(t *testing.T) {
+	e := evidence(chain(500, "-zsh", "claude", "wisp rm"))
+	e.Panes = func() ([]tmux.Pane, error) { return nil, errors.New("tmux list-panes: exit status 1") }
+	got, err := caller.Decide(e, lookups([32]byte{}))
+	if !reflect.DeepEqual(got, noTask) || err == nil || !strings.Contains(err.Error(), "reading the acting pane: tmux list-panes") {
+		t.Errorf("Decide = %+v, %v; want %+v and tmux's error", got, err, noTask)
+	}
+}
+
+// A plain terminal with no tmux, and no harness on the way, is you.
+func TestAPlainTerminalOutsideTmuxIsTheUser(t *testing.T) {
+	e := evidence(chain(500, "/System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal", "-zsh", "wisp rm"))
+	e.Panes = func() ([]tmux.Pane, error) { return nil, tmux.ErrNoServer }
+	if got := decide(t, e, lookups([32]byte{})); !reflect.DeepEqual(got, actor.Actor{Kind: actor.User}) {
+		t.Errorf("Decide = %+v, want the user", got)
+	}
+}
+
+// With no pane, ps failing still leaves the parent signal out: a caller
+// whose only evidence is a harness parent that can't be checked is you,
+// and Decide says why.
+func TestNoPaneAndAnUnreadableProcessTableIsTheUser(t *testing.T) {
+	e := evidence(chain(500, "-zsh", "claude", "wisp rm"))
+	e.Panes = func() ([]tmux.Pane, error) { return nil, tmux.ErrNoServer }
+	e.Procs = func() ([]proc.Proc, error) { return nil, errors.New("ps: exit status 1") }
+	got, err := caller.Decide(e, lookups([32]byte{}))
+	if !reflect.DeepEqual(got, actor.Actor{Kind: actor.User}) {
+		t.Errorf("Decide = %+v, want the user", got)
+	}
+	if err == nil || !strings.Contains(err.Error(), "reading this process's parents: ps: exit status 1") {
+		t.Errorf("Decide's error = %v, want it to say ps failed", err)
 	}
 }
 
@@ -388,10 +430,21 @@ func TestAPaneThatDoesntSayItsServerCantVouchForAHint(t *testing.T) {
 // outlived it), so nothing can say it isn't an agent: it is an agent with
 // no task, whatever pane it names. A live client is always listed: it is
 // mid-request.
+// That holds with no tmux server too: ps is read whatever tmux lists.
 func TestACallerThatHasGoneIsAnAgentWithNoTask(t *testing.T) {
-	e := evidence(chain(100, "-zsh"))
-	e.Self, e.TmuxPane, e.TmuxSocket = 999, "%1", socket
-	if got := decide(t, e, lookups([32]byte{})); !reflect.DeepEqual(got, noTask) {
-		t.Errorf("Decide = %+v, want %+v", got, noTask)
+	for _, c := range []struct {
+		name  string
+		panes func() ([]tmux.Pane, error)
+	}{
+		{"panes listed", func() ([]tmux.Pane, error) { return panes, nil }},
+		{"no tmux server", func() ([]tmux.Pane, error) { return nil, tmux.ErrNoServer }},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			e := evidence(chain(100, "-zsh"))
+			e.Self, e.TmuxPane, e.TmuxSocket, e.Panes = 999, "%1", socket, c.panes
+			if got := decide(t, e, lookups([32]byte{})); !reflect.DeepEqual(got, noTask) {
+				t.Errorf("Decide = %+v, want %+v", got, noTask)
+			}
+		})
 	}
 }

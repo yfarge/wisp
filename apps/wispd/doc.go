@@ -143,8 +143,10 @@
 // Each of those routes passes the edge, which decides who is calling when
 // a handler first asks (actor.From), once a request: caller.Decide, from
 // the caller's token (Wisp-Agent), Wisp-AI-Agent, its pid's processes and
-// the panes of wispd's tmux server, adding an agent's task scope. A pane
-// hint counts only when its socket is wispd's server. A caller the process
+// the panes of wispd's tmux server, adding an agent's task scope. A
+// Claude among the caller's processes with no pane of wispd's server on
+// the way (another tmux server, a terminal, an IDE) makes an agent with no
+// task. A pane hint counts only when its socket is wispd's server. A caller the process
 // table no longer lists has gone: an agent with no task. A command you
 // type with ! in Claude runs under that agent's Claude, so it is the
 // agent's, as any command Claude runs: wispd records no tool calls to tell
