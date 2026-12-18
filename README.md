@@ -480,3 +480,7 @@ The latest-agent subquery is copied into each query that needs it, and `lib/doma
 Tests that run wisp for real use `lib/testkit`: `testkit.Wisp` builds the test build once, `testkit.NewSandbox` gives a fake HOME with its own state folder, a private tmux server (`tmux -L`) and a wispd of its own, and `testkit.Daemon` starts a wispd for a test that runs commands in its own process. A package with such tests has `func TestMain(m *testing.M) { os.Exit(testkit.Main(m)) }`, which keeps them off your shell's agent variables, your tmux server, launchd and Claude. A package whose tests add sandbox methods wraps the sandbox in its own type, `type sandbox struct{ *testkit.Sandbox }`. Only test files may import `testkit`: `go run ./tools/deplint lint` fails any other import ("testkit is for tests").
 
 Tests that drive only the built wisp, tmux and git live in `e2e/`, which holds test files only and may read or seed the database through the domains; nothing imports it. A test that calls a package's own functions lives beside that package. An app's tests follow the app's rules, so they import no domain but the two of the local check: they seed tasks with the built wisp or `s.SQL`, or stub wispd with `clienttest.Stub`.
+
+## License
+
+MIT. See [LICENSE](LICENSE).

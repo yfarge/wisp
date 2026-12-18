@@ -239,7 +239,7 @@ Usage:
   wisp doctor
 
 Flags:
-  -v         Verbose output (debug logging)
+  -v         Print each step as add, remove, archive, rename, resume or migrate runs it
 
 Commands:
   add        Create a task: a worktree of the repo you're in (or of each --repos) in one
