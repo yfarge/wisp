@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"wisp/lib/client"
@@ -21,5 +22,26 @@ func TestSetupWaitRunsTheNewBuildOnceReplaced(t *testing.T) {
 	execSelf = func() error { return ran }
 	if err := waitForSetup("feat/backend", false); !errors.Is(err, ran) {
 		t.Errorf("waitForSetup once replaced = %v, want the new build run", err)
+	}
+}
+
+// A setup window's prompt takes only the keys it offers: r on a prompt
+// that offers only q is ignored, and ctrl-c, ctrl-d or the end of input
+// are q.
+func TestAPromptTakesOnlyTheKeysItOffers(t *testing.T) {
+	for _, c := range []struct {
+		p     prompt
+		input string
+		want  byte
+	}{
+		{closeOnly, "rq", 'q'},
+		{closeOnly, "rR", 'q'},
+		{retryOrClose, "xR", 'r'},
+		{retryOrClose, "\x03", 'q'},
+		{retryOrClose, "\x04", 'q'},
+	} {
+		if got := readKey(strings.NewReader(c.input), c.p); got != c.want {
+			t.Errorf("readKey(%q) on %q = %q, want %q", c.input, c.p.shows, got, c.want)
+		}
 	}
 }

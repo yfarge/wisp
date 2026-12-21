@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"sync"
 	"time"
 
 	"wisp/apps/wispd/internal/caller"
@@ -21,6 +22,7 @@ import (
 	"wisp/lib/domain-status/report"
 	"wisp/lib/domain-status/status"
 	"wisp/lib/domain-task/task"
+	"wisp/lib/domain-worktree/worktree"
 	"wisp/lib/gateway/scripts"
 	"wisp/lib/gateway/tmux"
 	"wisp/lib/wire"
@@ -106,7 +108,9 @@ func (d Deps) setupState(w http.ResponseWriter, r *http.Request) {
 
 // setupStep reruns wt's setup in its setup window, or gives the step that
 // runs it in your terminal when its session doesn't run. A setup window
-// still open on a failed run reruns it there (retryInWindow).
+// still open on a failed run reruns it there (retryInWindow). It holds
+// wt's setup lock in wispd (lockSetup), so a second wisp setup at once
+// finds the first one's run running.
 func (d Deps) setupStep(cfg compose.Config, wt *task.Worktree) wire.SetupStep {
 	if len(cfg.Repo.SetupFor(wt.Repo)) == 0 {
 		return wire.SetupStep{Lines: []wire.Line{lineOn(fmt.Sprintf("wisp: no setup configured for %s (add setup = [...] to config.toml)", wt.Address()), true)}}
@@ -115,6 +119,7 @@ func (d Deps) setupStep(cfg compose.Config, wt *task.Worktree) wire.SetupStep {
 	if !tmux.SessionExists(session) {
 		return wire.SetupStep{Here: &wire.SetupHere{Address: wt.Address(), Lock: runs.LockFile(d.Store, wt.ID)}}
 	}
+	defer lockSetup(wt.ID)()
 	windowOpen := func() bool { return tmux.WindowExists(session, window) }
 	if windowOpen() {
 		return d.retryInWindow(wt, session, window)
@@ -132,19 +137,38 @@ func (d Deps) setupStep(cfg compose.Config, wt *task.Worktree) wire.SetupStep {
 	return wire.SetupStep{Lines: []wire.Line{lineOn(fmt.Sprintf("wisp: setup started in %s:%s", session, window), true)}}
 }
 
+// setupLocks holds a mutex for each worktree whose setup wisp setup has
+// started in this wispd, by its id.
+var setupLocks sync.Map
+
+// lockSetup locks the setup of worktree id in wispd until the function it
+// gives is called.
+func lockSetup(id worktree.ID) (unlock func()) {
+	m, _ := setupLocks.LoadOrStore(id, &sync.Mutex{})
+	mu := m.(*sync.Mutex)
+	mu.Lock()
+	return mu.Unlock
+}
+
 // retryInWindow reruns wt's failed setup in its setup window, which is
-// still open on the failure, as r there does: it presses r in the window,
-// whose process posts the retry, and waits up to retryBegins for the next
-// run to begin. A setup still running in the window, or one that
-// succeeded, is refused.
+// still open on the failure, as r there does: it types r into the pane
+// that runs the window's process (setupPane), whose process posts the
+// retry, and waits up to retryBegins for the next run to begin. A setup
+// still running in the window, or one that succeeded, is refused.
 func (d Deps) retryInWindow(wt *task.Worktree, session, window string) wire.SetupStep {
 	state, failed := runs.StateOf(d.Store, wt.ID, func() bool { return true })
-	if state != runs.Failed {
-		return failedStep(fmt.Errorf("the setup window is already open in %s:%s (press r there to retry)", session, window))
+	if state == runs.Running {
+		return failedStep(fmt.Errorf("setup is running in %s:%s", session, window))
 	}
-	pane, err := tmux.WindowPane(session, window)
+	if state != runs.Failed {
+		return failedStep(fmt.Errorf("the setup window is already open in %s:%s; close it (q) to run setup again", session, window))
+	}
+	pane, err := setupPane(session, window)
+	if err == nil && pane.InMode {
+		err = tmux.LeaveMode(pane.ID)
+	}
 	if err == nil {
-		err = tmux.TypeText(pane, "r")
+		err = tmux.TypeText(pane.ID, "r")
 	}
 	if err != nil {
 		return failedStep(err)
@@ -158,11 +182,26 @@ func (d Deps) retryInWindow(wt *task.Worktree, session, window string) wire.Setu
 			return wire.SetupStep{Lines: []wire.Line{lineOn(fmt.Sprintf("wisp: setup started again in %s:%s", session, window), true)}}
 		}
 	}
-	return failedStep(fmt.Errorf("the setup window in %s:%s didn't start the next run; press r there", session, window))
+	return failedStep(fmt.Errorf("the setup window in %s:%s didn't start the next run; press r there if it offers r, or close it and run wisp setup again", session, window))
 }
 
-// retryBegins is how long wisp setup waits for a setup window it pressed
-// r in to begin the next run.
+// setupPane is the pane of the setup window that runs its process (wisp
+// _setup), whichever pane of the window it is.
+func setupPane(session, window string) (tmux.WindowPane, error) {
+	panes, err := tmux.WindowPanes(session, window)
+	if err != nil {
+		return tmux.WindowPane{}, err
+	}
+	for _, p := range panes {
+		if runs.IsWindowCommand(p.StartCommand) {
+			return p, nil
+		}
+	}
+	return tmux.WindowPane{}, fmt.Errorf("no pane of %s:%s runs its setup", session, window)
+}
+
+// retryBegins is how long wisp setup waits for a setup window it typed r
+// in to begin the next run.
 const retryBegins = 2 * time.Second
 
 // failedStep is a worktree whose setup couldn't start, saying why.
