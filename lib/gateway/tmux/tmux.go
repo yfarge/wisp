@@ -641,6 +641,21 @@ func ListAllPanesContext(ctx context.Context, format string) (string, error) {
 	return outputContext(ctx, "list-panes", "-a", "-F", format)
 }
 
+// WindowPane is the pane of the session's window with that name: its
+// first, when it has more.
+func WindowPane(session, name string) (string, error) {
+	out, err := ListSessionPanes(session, "#{window_name}\t#{pane_id}")
+	if err != nil {
+		return "", err
+	}
+	for _, line := range strings.Split(out, "\n") {
+		if n, id, _ := strings.Cut(line, "\t"); n == name {
+			return id, nil
+		}
+	}
+	return "", fmt.Errorf("no window %s in %s", name, session)
+}
+
 // ListSessionPanes prints format for each pane of a session, in all its windows.
 func ListSessionPanes(session, format string) (string, error) {
 	return output("list-panes", "-s", "-t", SessionTarget(session), "-F", format)

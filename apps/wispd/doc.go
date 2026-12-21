@@ -390,7 +390,9 @@
 // for each worktree with a setup, wispd begins a run and opens its setup
 // window when the session runs, and otherwise answers a step the client
 // runs in your terminal, holding the worktree's setup lock, after asking
-// for its run (Here). The window's wisp _setup posts
+// for its run (Here). A setup window still open on a failed run gets r
+// pressed in it instead, and its process posts retry. The window's wisp
+// _setup posts
 // /v1/setup/{id}/started, which records the window's pane, which must be
 // in the run's task's session, and the script, read from the config now,
 // and sets the window working (a run that ended is a conflict); finished,
@@ -404,7 +406,8 @@
 // setup-finished, which the hooks applier records the same way as it
 // drains the spool; posted live to /v1/hooks/wisp, which checks no
 // caller, it is refused. GET /v1/setup?ref= is wisp setup --wait's read: where
-// one worktree's setup stands (wire.SetupState), reading only it.
+// one worktree's setup stands, with its latest run's log
+// (wire.SetupState), reading only it.
 //
 // Every task endpoint starts the same way (internal/api's startTask), its
 // command's Prepare the only difference. It gives the config's warnings

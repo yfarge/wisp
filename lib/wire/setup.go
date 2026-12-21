@@ -14,11 +14,13 @@ const PathSetupTask = "/v1/tasks/setup"
 const PathSetupState = "/v1/setup"
 
 // SetupState is where a worktree's setup stands: its latest run's state
-// (the picker's: not run, succeeded, failed, running or died), and Ended
-// once that run has ended. A task with no worktrees is not run.
+// (the picker's: not run, succeeded, failed, running or died), the
+// worktree's address and that run's log. A task with no worktrees is not
+// run, with neither.
 type SetupState struct {
-	State string `json:"state"`
-	Ended bool   `json:"ended,omitempty"`
+	State   string `json:"state"`
+	Address string `json:"address,omitempty"`
+	Log     string `json:"log,omitempty"`
 }
 
 // SetupTask is POST PathSetupTask's body: the task, or one worktree of
