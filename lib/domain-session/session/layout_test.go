@@ -55,7 +55,7 @@ func TestLayoutMatchesTodaysWindows(t *testing.T) {
 			want: []Window{
 				{"claude", "/wt/cache-tab", "claude --permission-mode=auto", true},
 				{"backend:editor", "/wt/cache-tab/backend", "nvim .", false},
-				{"backend:server", "/wt/cache-tab/backend", "'/bin/ws' setup --wait 'cache-tab/backend' && pnpm dev", false},
+				{"backend:server", "/wt/cache-tab/backend", "'/bin/ws' setup --wait --until-success 'cache-tab/backend' && pnpm dev", false},
 				{"frontend:editor", "/wt/cache-tab/frontend", "nvim .", false},
 				{"frontend:server", "/wt/cache-tab/frontend", "pnpm dev", false},
 			},
@@ -73,9 +73,9 @@ func TestLayoutMatchesTodaysWindows(t *testing.T) {
 			windows:  []sessionconfig.Window{{Name: "server", Command: "pnpm dev", WaitForSetup: true}, {Name: "shell", WaitForSetup: true}},
 			hasSetup: []string{"backend", "frontend"},
 			want: []Window{
-				{"backend:server", "/wt/cache-tab/backend", "'/bin/ws' setup --wait 'cache-tab/backend' && pnpm dev", false},
+				{"backend:server", "/wt/cache-tab/backend", "'/bin/ws' setup --wait --until-success 'cache-tab/backend' && pnpm dev", false},
 				{"backend:shell", "/wt/cache-tab/backend", "", false},
-				{"frontend:server", "/wt/cache-tab/frontend", "'/bin/ws' setup --wait 'cache-tab/frontend' && pnpm dev", false},
+				{"frontend:server", "/wt/cache-tab/frontend", "'/bin/ws' setup --wait --until-success 'cache-tab/frontend' && pnpm dev", false},
 				{"frontend:shell", "/wt/cache-tab/frontend", "", false},
 			},
 		},

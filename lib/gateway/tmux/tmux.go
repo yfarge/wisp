@@ -641,6 +641,37 @@ func ListAllPanesContext(ctx context.Context, format string) (string, error) {
 	return outputContext(ctx, "list-panes", "-a", "-F", format)
 }
 
+// WindowPane is one pane of a window, as WindowPanes reads it.
+type WindowPane struct {
+	ID           string // %N
+	InMode       bool   // in a mode, such as copy mode, that takes the keys typed
+	StartCommand string // the command the pane started with, as tmux keeps it
+}
+
+// WindowPanes are the panes of the session's window with that name, in
+// order; none when it has no such window.
+func WindowPanes(session, name string) ([]WindowPane, error) {
+	out, err := ListSessionPanes(session, "#{window_name}\t#{pane_id}\t#{pane_in_mode}\t#{pane_start_command}")
+	if err != nil {
+		return nil, err
+	}
+	var panes []WindowPane
+	for _, line := range strings.Split(out, "\n") {
+		f := strings.SplitN(line, "\t", 4)
+		if len(f) == 4 && f[0] == name {
+			panes = append(panes, WindowPane{ID: f[1], InMode: f[2] == "1", StartCommand: f[3]})
+		}
+	}
+	return panes, nil
+}
+
+// LeaveMode takes a pane out of the mode it's in (copy, clock or tree
+// mode), so the keys typed next reach its process. copy-mode -q leaves
+// any mode; send-keys -X cancel leaves only copy mode.
+func LeaveMode(pane string) error {
+	return run("copy-mode", "-q", "-t", pane)
+}
+
 // ListSessionPanes prints format for each pane of a session, in all its windows.
 func ListSessionPanes(session, format string) (string, error) {
 	return output("list-panes", "-s", "-t", SessionTarget(session), "-F", format)

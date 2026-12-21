@@ -219,7 +219,7 @@ func TestSetupHereOnceTheSessionRunsIsAConflict(t *testing.T) {
 }
 
 // wisp setup --wait reads only the worktree's setup (GET /v1/setup?ref=):
-// where its latest run stands, and whether it ended. A task with no
+// where its latest run stands, the worktree's address and the run's log. A task with no
 // worktrees has nothing to wait for; a task of two names none.
 func TestSetupStateReadsOneWorktreesSetup(t *testing.T) {
 	d := fixture(t, func(st *sqlite.Store) {
@@ -231,15 +231,16 @@ func TestSetupStateReadsOneWorktreesSetup(t *testing.T) {
 		err := d.get(t, d.home, wire.PathSetupState+"?ref="+url.QueryEscape(ref), &got)
 		return got, err
 	}
-	if got, err := state("other"); err != nil || got != (wire.SetupState{State: "not run"}) {
+	if got, err := state("other"); err != nil || got != (wire.SetupState{State: "not run", Address: "other/backend"}) {
 		t.Errorf("other's setup = %+v, %v; want not run", got, err)
 	}
 	id := d.beginRun(t, "other", "backend")
 	if err := d.action(id, wire.SetupFinishedAction, nil, wire.SetupFinished{Exit: 3}, &wire.Said{}); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := state("other/backend"); err != nil || got != (wire.SetupState{State: "failed", Ended: true}) {
-		t.Errorf("other/backend's setup = %+v, %v; want failed, ended", got, err)
+	want := wire.SetupState{State: "failed", Address: "other/backend", Log: d.runOf(t, id).LogPath}
+	if got, err := state("other/backend"); err != nil || got != want {
+		t.Errorf("other/backend's setup = %+v, %v; want %+v", got, err, want)
 	}
 	if got, err := state("empty"); err != nil || got != (wire.SetupState{State: "not run"}) {
 		t.Errorf("empty's setup = %+v, %v; want not run", got, err)

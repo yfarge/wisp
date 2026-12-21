@@ -78,7 +78,7 @@ While wispd is down, each Bash command and each file tool call (reading, writing
 **Add a repo** when this task's outcome can't ship without a change there: the frontend that calls the endpoint you're changing, the shared package your fix needs.
 
 1. `wisp add --repos <repo>` adds its worktree to your task and prints its folder and its setup window.
-2. `wisp setup --wait <repo>` blocks until setup succeeds. Rely on the worktree only after that.
+2. `wisp setup --wait <repo>` blocks until setup succeeds. It fails, naming the log, when setup fails, or when setup ended without finishing and hasn't restarted within 10 s. Rely on the worktree only after it succeeds.
 3. Update the outcome line if the goal grew, and say in your reply what you added and why.
 
 Added by mistake: `wisp remove <task>/<repo>`. In your own task it works only for a worktree your task's agents added, and never for its last worktree; either way, only when the worktree has no unsaved work.
@@ -96,7 +96,7 @@ If you can't tell which it is, ask the user.
 
 - **`wisp info`** shows your task: its outcome line, number and port range, each worktree's path, branch and setup state with its log's path, and the agents running.
 - **Ports and databases**: per-repo setup scripts write each worktree's ports and database names to its untracked `mise.local.toml`. Read them there; never guess them or use the main checkout's.
-- **Setup**: its output is in the tmux window `<repo>:setup` and in the log `wisp info` names. When setup fails, read the log, fix the cause, then run `wisp setup <repo>` and `wisp setup --wait <repo>`.
+- **Setup**: its output is in the tmux window `<repo>:setup` and in the log `wisp info` names. When setup fails, `wisp setup --wait <repo>` fails too and names the log. Read it, fix the cause, then run `wisp setup <repo>`, which reruns the failed setup in its window, and `wisp setup --wait <repo>` again.
 
 ## Your status
 

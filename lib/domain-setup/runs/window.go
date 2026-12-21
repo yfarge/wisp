@@ -18,6 +18,12 @@ func OpenWindow(session, window, dir, exe string, id ID, address string) error {
 	return tmux.RunInWindow(session, window, dir, cmd, passThroughEnv())
 }
 
+// IsWindowCommand reports whether a pane's start command, as tmux keeps
+// it, is the one OpenWindow runs: the setup window's process.
+func IsWindowCommand(cmd string) bool {
+	return strings.Contains(cmd, " _setup ")
+}
+
 // passThroughEnv carries the variables that point wisp at its state into a
 // new tmux window, which otherwise gets the tmux server's environment.
 func passThroughEnv() map[string]string {

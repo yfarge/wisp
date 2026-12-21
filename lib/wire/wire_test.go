@@ -151,7 +151,7 @@ func TestRunCommandsKeepTheirJSONNames(t *testing.T) {
 		{SetupRun{ID: "qid::setup_run:r", DisplayID: "r", SetupScript: SetupScript{Script: []string{}, Log: "/l"}},
 			`{"id":"qid::setup_run:r","display_id":"r","script":[],"log":"/l"}`},
 		{SetupFinishedEvent{Run: "qid::setup_run:r", SetupFinished: SetupFinished{Exit: 1}}, `{"run":"qid::setup_run:r","exit":1}`},
-		{SetupState{State: "failed", Ended: true}, `{"state":"failed","ended":true}`},
+		{SetupState{State: "failed", Address: "feat/backend", Log: "/l/1.log"}, `{"state":"failed","address":"feat/backend","log":"/l/1.log"}`},
 		{SetupState{State: "not run"}, `{"state":"not run"}`},
 		{PrunePlan{Candidates: []PruneCandidate{}}, `{"candidates":[]}`},
 		{PruneCandidate{Worktree: "feat/backend", Task: "feat", Path: "/w", State: "worktree gone"},

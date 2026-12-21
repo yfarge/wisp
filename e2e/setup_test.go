@@ -127,10 +127,10 @@ func TestSetupRerunOfTwoFailuresSaysBothThenFailsQuietly(t *testing.T) {
 	}
 }
 
-// wisp setup --wait, which a wait window runs before its command, waits
-// on across a wispd restart: it says once that wispd isn't answering,
-// tries again until one does, and ends once the setup succeeds, so the
-// window's command still runs.
+// wisp setup --wait, which a wait window runs before its command (with
+// --until-success), waits on across a wispd restart: it says once that
+// wispd isn't answering, tries again until one does, and ends once the
+// setup succeeds, so the window's command still runs.
 func TestSetupWaitGoesOnAcrossAWispdRestart(t *testing.T) {
 	s := newSandbox(t, "setup = [\"touch \\\"$HOME/started\\\"; while [ ! -e \\\"$HOME/go\\\" ]; do sleep 0.05; done\"]\n"+
 		"[[windows]]\nname = \"terminal\"\ncommand = \"\"\n")
@@ -424,5 +424,225 @@ func TestPrivateTmuxServerReadsTheTestConfig(t *testing.T) {
 	out, err := exec.Command("tmux", "-L", sock, "show-options", "-gv", "@wisp_test_conf").Output()
 	if got := strings.TrimSpace(string(out)); err != nil || got != "1" {
 		t.Errorf("@wisp_test_conf = %q, %v; want 1 (the server did not read the test tmux.conf)", got, err)
+	}
+}
+
+// wisp setup --wait waits while setup runs, and fails once it fails,
+// naming the failed setup and its log, so an agent waiting on it isn't
+// held. A wait on a setup that failed already fails at once.
+func TestSetupWaitFailsOnceSetupFails(t *testing.T) {
+	s := newSandbox(t, "setup = [\"touch \\\"$HOME/started\\\"; while [ ! -e \\\"$HOME/go\\\" ]; do sleep 0.05; done; exit 3\"]\n"+
+		"[[windows]]\nname = \"terminal\"\ncommand = \"\"\n")
+	s.Repo("backend")
+	if out, err := s.Wisp(s.Path("src/backend"), "add", "feat", "--no-attach"); err != nil {
+		t.Fatalf("wisp add: %v\n%s", err, out)
+	}
+	s.WaitFor("the setup to start", func() bool { return testkit.Exists(s.Path("started")) })
+
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, s.Bin, "setup", "--wait", "feat/backend")
+	cmd.Dir = s.Home
+	cmd.Env = slices.Concat(s.Env, testkit.ForbidStoreFor([]string{"setup"}))
+	var stdout, stderr strings.Builder
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	select {
+	case err := <-done:
+		t.Fatalf("wisp setup --wait ended while setup ran: %v\n%s%s", err, stdout.String(), stderr.String())
+	case <-time.After(1500 * time.Millisecond):
+	}
+	s.Write("go", "")
+	var err error
+	select {
+	case err = <-done:
+	case <-time.After(15 * time.Second):
+		t.Fatalf("wisp setup --wait still waiting 15 s after the setup failed\n%s", stdout.String())
+	}
+	log := s.idOf(`SELECT log_path FROM setup_run WHERE id = ?`, s.latestRun("feat", "backend"))
+	want := "wisp: setup of feat/backend failed; see " + log + "\n"
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) || exit.ExitCode() != 1 || stderr.String() != want {
+		t.Fatalf("wisp setup --wait = %v, stderr %q; want exit 1 and %q", err, stderr.String(), want)
+	}
+
+	start := time.Now()
+	_, again, code := s.WispSplit("wisp setup --wait", s.Home, nil, "", "setup", "--wait", "feat/backend")
+	if code != 1 || again != want || time.Since(start) > 5*time.Second {
+		t.Errorf("wisp setup --wait on the failed setup: exit %d, stderr %q after %s; want 1 and %q at once", code, again, time.Since(start), want)
+	}
+}
+
+// wisp setup on a failed setup whose window is still open reruns it in
+// that window, as r there does: the window's process starts the next run,
+// though the window was split and its pane is in copy mode. On a setup
+// still running in its window, it refuses.
+func TestSetupRerunsAFailedSetupInItsOpenWindow(t *testing.T) {
+	s := newSandbox(t, "[[windows]]\nname = \"terminal\"\ncommand = \"\"\n")
+	s.NoClaude()
+	s.Repo("backend")
+	s.setupConfig(`"test -e \"$HOME/fixed\" || exit 3; touch \"$HOME/started\"; while [ ! -e \"$HOME/go\" ]; do sleep 0.05; done"`)
+	if out, err := s.Wisp(s.Path("src/backend"), "add", "feat", "--no-attach"); err != nil {
+		t.Fatalf("wisp add: %v\n%s", err, out)
+	}
+	pane := s.Pane("feat", "backend:setup")
+	shows := func() string {
+		out, _ := s.Try(s.Home, "tmux", "-L", s.Sock, "capture-pane", "-p", "-t", pane)
+		return out
+	}
+	s.WaitFor("the failed setup's keys", func() bool { return strings.Contains(shows(), "r retry · q close") })
+	failed := s.latestRun("feat", "backend")
+	s.Write("fixed", "")
+	s.Tmux("split-window", "-b", "-d", "-t", pane, "cat")
+	s.Tmux("copy-mode", "-t", pane)
+
+	out, err := s.Wisp(s.Home, "setup", "feat/backend")
+	if err != nil || !strings.Contains(out, "wisp: setup started again in feat:backend:setup") {
+		t.Fatalf("wisp setup feat/backend = %v\n%s\nwant it rerun in the open window", err, out)
+	}
+	s.WaitFor("the window to start the next run", func() bool { return testkit.Exists(s.Path("started")) })
+	if next := s.latestRun("feat", "backend"); next == failed {
+		t.Errorf("the latest run is still the failed %s", failed)
+	}
+	if info := s.info("feat/backend"); !strings.Contains(info, "running since") {
+		t.Errorf("wisp info feat/backend after the rerun:\n%s\nwant setup running", info)
+	}
+
+	out, err = s.Wisp(s.Home, "setup", "feat/backend")
+	if err == nil || !strings.Contains(out, "wisp: setup is running in feat:backend:setup") {
+		t.Errorf("wisp setup on the running setup = %v\n%s\nwant it refused", err, out)
+	}
+	s.Write("go", "")
+	s.WaitFor("the setup to succeed", func() bool { return strings.Contains(s.info("feat/backend"), "ok in") })
+}
+
+// A wait_for_setup window waits through a failed setup: its command
+// starts once a rerun of setup succeeds.
+func TestAWaitForSetupWindowStartsOnceARerunSucceeds(t *testing.T) {
+	s := newSandbox(t, "[[windows]]\nname = \"terminal\"\ncommand = \"\"\n"+
+		"[[windows]]\nname = \"server\"\ncommand = \"touch \\\"$HOME/served\\\"\"\nwait_for_setup = true\n")
+	s.NoClaude()
+	s.Repo("backend")
+	s.setupConfig(`"test -e \"$HOME/fixed\" || exit 3"`)
+	if out, err := s.Wisp(s.Path("src/backend"), "add", "feat", "--no-attach"); err != nil {
+		t.Fatalf("wisp add: %v\n%s", err, out)
+	}
+	setup, server := s.Pane("feat", "backend:setup"), s.Pane("feat", "backend:server")
+	shows := func(pane string) string {
+		out, _ := s.Try(s.Home, "tmux", "-L", s.Sock, "capture-pane", "-p", "-t", pane)
+		return out
+	}
+	s.WaitFor("the failed setup's keys", func() bool { return strings.Contains(shows(setup), "r retry · q close") })
+	s.WaitFor("the server window to wait for a rerun", func() bool {
+		return strings.Contains(shows(server), "wisp: setup failed; waiting for it to be rerun")
+	})
+	if testkit.Exists(s.Path("served")) {
+		t.Fatal("the server window's command started after setup failed")
+	}
+	s.Write("fixed", "")
+	s.Tmux("send-keys", "-t", setup, "r")
+	s.WaitFor("the server window's command to start", func() bool { return testkit.Exists(s.Path("served")) })
+}
+
+// Two wisp setup at once on a failed setup whose window is open rerun it
+// once: one presses r in the window, and the other, which waits for it,
+// finds setup running and is refused.
+func TestTwoSetupsAtOnceRerunAFailedSetupOnce(t *testing.T) {
+	s := newSandbox(t, "[[windows]]\nname = \"terminal\"\ncommand = \"\"\n")
+	s.NoClaude()
+	s.Repo("backend")
+	s.setupConfig(`"test -e \"$HOME/fixed\" || exit 3; while [ ! -e \"$HOME/go\" ]; do sleep 0.05; done; exit 4"`)
+	if out, err := s.Wisp(s.Path("src/backend"), "add", "feat", "--no-attach"); err != nil {
+		t.Fatalf("wisp add: %v\n%s", err, out)
+	}
+	pane := s.Pane("feat", "backend:setup")
+	s.WaitFor("the failed setup's keys", func() bool {
+		out, _ := s.Try(s.Home, "tmux", "-L", s.Sock, "capture-pane", "-p", "-t", pane)
+		return strings.Contains(out, "r retry · q close")
+	})
+	before := s.setupRunsOf("feat")
+	s.Write("fixed", "")
+
+	type result struct {
+		out string
+		err error
+	}
+	results := make(chan result, 2)
+	for range 2 {
+		go func() {
+			out, err := s.Try(s.Home, s.Bin, "setup", "feat/backend")
+			results <- result{out, err}
+		}()
+	}
+	var started, refused int
+	for range 2 {
+		r := <-results
+		switch {
+		case r.err == nil && strings.Contains(r.out, "wisp: setup started again in feat:backend:setup"):
+			started++
+		case r.err != nil && strings.Contains(r.out, "wisp: setup is running in feat:backend:setup"):
+			refused++
+		default:
+			t.Errorf("wisp setup feat/backend = %v\n%s\nwant it rerun, or refused as running", r.err, r.out)
+		}
+	}
+	if started != 1 || refused != 1 {
+		t.Errorf("%d reruns and %d refusals, want one of each", started, refused)
+	}
+	// A second r queued in the window would begin another run once this
+	// one fails: let it fail, and wait a moment to see.
+	s.Write("go", "")
+	time.Sleep(1500 * time.Millisecond)
+	if got := s.setupRunsOf("feat"); got != before+1 {
+		t.Errorf("feat has %d setup runs, want %d: one more than before", got, before+1)
+	}
+}
+
+// wisp setup --wait on a setup that ended without finishing fails once it
+// has stayed that way past a moment (WISP_TEST_SETUP_DIED_AFTER here),
+// naming its log; --until-success waits on for a rerun.
+func TestSetupWaitFailsOnASetupThatDied(t *testing.T) {
+	s := newSandbox(t, "setup = [\"touch \\\"$HOME/started\\\"; while [ ! -e \\\"$HOME/go\\\" ]; do sleep 0.05; done\"]\n"+
+		"[[windows]]\nname = \"terminal\"\ncommand = \"\"\n")
+	s.NoClaude()
+	s.Repo("backend")
+	if out, err := s.Wisp(s.Path("src/backend"), "add", "feat", "--no-attach"); err != nil {
+		t.Fatalf("wisp add: %v\n%s", err, out)
+	}
+	s.WaitFor("the setup to start", func() bool { return testkit.Exists(s.Path("started")) })
+	s.Tmux("kill-window", "-t", s.Pane("feat", "backend:setup"))
+	s.WaitFor("the setup to have died", func() bool { return strings.Contains(s.info("feat/backend"), "ended without finishing") })
+	log := s.idOf(`SELECT log_path FROM setup_run WHERE id = ?`, s.latestRun("feat", "backend"))
+
+	env := []string{"WISP_TEST_SETUP_DIED_AFTER=2s"}
+	start := time.Now()
+	_, stderr, code := s.WispSplit("wisp setup --wait", s.Home, env, "", "setup", "--wait", "feat/backend")
+	want := "wisp: setup of feat/backend ended without finishing; see " + log + "\n"
+	if took := time.Since(start); code != 1 || stderr != want || took < 2*time.Second || took > 10*time.Second {
+		t.Errorf("wisp setup --wait on the setup that died: exit %d, stderr %q after %s; want 1 and %q after 2 s", code, stderr, took, want)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, s.Bin, "setup", "--wait", "--until-success", "feat/backend")
+	cmd.Dir = s.Home
+	cmd.Env = slices.Concat(s.Env, testkit.ForbidStoreFor([]string{"setup"}), env)
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	select {
+	case err := <-done:
+		t.Errorf("wisp setup --wait --until-success ended on the setup that died: %v", err)
+	case <-time.After(4 * time.Second):
+		cancel()
+		if err := <-done; err == nil {
+			t.Error("wisp setup --wait --until-success exited 0 on the setup that died")
+		}
 	}
 }

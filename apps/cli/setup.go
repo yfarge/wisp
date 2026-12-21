@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"strings"
@@ -29,13 +30,16 @@ const (
 // one repo's worktree, or of every worktree in the task, and the form wisp
 // types into the session's wait_for_setup window:
 //
-//	wisp setup --wait <task>/<repo>   holds the window until setup succeeds
+//	wisp setup --wait <task>/<repo>                   waits until setup succeeds or fails
+//	wisp setup --wait --until-success <task>/<repo>   holds the window until setup succeeds
 //
 // It asks wispd, which writes every setup run; it never opens the store.
 func RunSetup(args []string) error {
 	switch {
 	case len(args) == 2 && args[0] == "--wait":
-		return waitForSetup(args[1])
+		return waitForSetup(args[1], false)
+	case len(args) == 3 && args[0] == "--wait" && args[1] == "--until-success":
+		return waitForSetup(args[2], true)
 	case len(args) <= 1 && (len(args) == 0 || !strings.HasPrefix(args[0], "-")):
 		name := ""
 		if len(args) == 1 {
@@ -136,7 +140,7 @@ func setupInWindow(ref, address string) error {
 	c, err := daemon(ctx)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "wisp: %v\n", err)
-		waitKey("q close")
+		waitKey(closeOnly)
 		return errs.Quiet(errs.Internal)
 	}
 	var run wire.SetupRun
@@ -149,7 +153,7 @@ func setupInWindow(ref, address string) error {
 		}
 		// In its window: say why, and keep it open until q.
 		fmt.Fprintf(os.Stderr, "wisp: %v\n", err)
-		waitKey("q close")
+		waitKey(closeOnly)
 		return errs.Quiet(errs.CodeOf(err))
 	}
 	fmt.Printf("\033[1mws: setting up %s\033[0m\n", address)
@@ -157,7 +161,7 @@ func setupInWindow(ref, address string) error {
 		code, err := runSetupScript(ctx, run.SetupScript)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "wisp: %v\n", err)
-			waitKey("q close")
+			waitKey(closeOnly)
 			return errs.Quiet(errs.Internal)
 		}
 		finishSetup(ctx, c, run.ID, code)
@@ -165,7 +169,7 @@ func setupInWindow(ref, address string) error {
 			return nil
 		}
 		fmt.Printf("\nlog: %s\n", run.Log)
-		if waitKey("r retry · q close") != 'r' {
+		if waitKey(retryOrClose) != 'r' {
 			if err := c.Do(ctx, client.ReadBudget, http.MethodPost, wire.SetupAction(run.ID, wire.SetupClosedAction), struct{}{}, &wire.Said{}); err != nil {
 				logErr("clearing the setup window's status", client.FromWire(err))
 			}
@@ -175,7 +179,7 @@ func setupInWindow(ref, address string) error {
 		if err := c.Do(ctx, client.ReadBudget, http.MethodPost, wire.SetupAction(run.ID, wire.SetupRetryAction), struct{}{}, &next); err != nil {
 			sayLines(err, nil)
 			fmt.Fprintf(os.Stderr, "wisp: %v\n", client.FromWire(err))
-			waitKey("q close")
+			waitKey(closeOnly)
 			return errs.Quiet(errs.Internal)
 		}
 		run = next
@@ -234,19 +238,24 @@ func finishSetup(ctx context.Context, c *client.Client, id string, code int) {
 	logErr("spooling the setup run's end", err)
 }
 
-// waitForSetup is `wisp setup --wait <task>/<repo>`: it reads the
-// worktree's setup from wispd (GET /v1/setup?ref=) every second until it
-// succeeds, saying what it waits for. With no runs it returns at once. A
-// failed run keeps it waiting for the retry. A wait window runs it before
-// its command (wisp setup --wait <repo> && <command>), so it outlasts
+// waitForSetup is `wisp setup --wait [--until-success] <task>/<repo>`: it
+// reads the worktree's setup from wispd (GET /v1/setup?ref=) every second
+// until it succeeds, saying what it waits for. With no runs it returns at
+// once. A failed run fails it, naming the run's log, and so does one that
+// ended without finishing (died) and stayed so for setupDiedAfter: a new
+// run is that for a moment before its window opens. With untilSuccess it
+// waits on for a rerun instead. A wait window runs it with untilSuccess
+// before its command (wisp setup --wait --until-success <repo> &&
+// <command>), so its command starts once a rerun succeeds. It outlasts
 // wispd restarting: while wispd misses, it says so once and tries again
 // every second; only a refusal, as for a worktree that's gone, ends it.
 // A wisp whose executable was replaced since it started runs the new one
 // in its place (execSelf), to wait on as this did.
-func waitForSetup(ref string) error {
+func waitForSetup(ref string, untilSuccess bool) error {
 	ctx := context.Background()
 	var c *client.Client
 	said, down := "", false
+	var diedSince time.Time
 	missed := func(err error) {
 		if !down {
 			fmt.Fprintf(os.Stderr, "wisp: %v\nwisp: trying again until wispd answers\n", err)
@@ -279,12 +288,24 @@ func waitForSetup(ref string) error {
 			continue
 		}
 		down = false
-		if s.State == wire.SetupNotRun || s.State == wire.SetupSucceeded {
-			return nil
+		if s.State != wire.SetupDied {
+			diedSince = time.Time{}
+		} else if diedSince.IsZero() {
+			diedSince = time.Now()
 		}
 		msg := "wisp: waiting for setup to finish…"
-		if s.Ended {
+		switch s.State {
+		case wire.SetupNotRun, wire.SetupSucceeded:
+			return nil
+		case wire.SetupFailed:
+			if !untilSuccess {
+				return setupEnded(s, "failed")
+			}
 			msg = "wisp: setup failed; waiting for it to be rerun (see the setup window)…"
+		case wire.SetupDied:
+			if !untilSuccess && time.Since(diedSince) >= setupDiedAfter() {
+				return setupEnded(s, "ended without finishing")
+			}
 		}
 		if msg != said {
 			fmt.Println(msg)
@@ -296,6 +317,15 @@ func waitForSetup(ref string) error {
 
 // waitEvery is how often wisp setup --wait reads the setup again.
 const waitEvery = time.Second
+
+// setupEnded is wisp setup --wait's error for a setup that ended as how
+// says, naming its log when it has one.
+func setupEnded(s wire.SetupState, how string) error {
+	if s.Log == "" {
+		return errs.New(errs.Internal, "setup of %s %s", s.Address, how)
+	}
+	return errs.New(errs.Internal, "setup of %s %s; see %s", s.Address, how, s.Log)
+}
 
 // execSelf runs this command again in this process, with the executable
 // now at this wisp's path: the new build, once an upgrade replaced it.
@@ -311,27 +341,73 @@ func isSetupRunRef(s string) bool {
 	return err == nil || qid.IsDisplayID(s)
 }
 
-// waitKey shows the keys and reads one keypress, without needing Enter.
-func waitKey(keys string) byte {
-	fmt.Printf("\033[7m %s \033[0m ", keys)
+// prompt is what a setup window asks for: the keys it shows, and the
+// keys it takes.
+type prompt struct {
+	shows string
+	takes string
+}
+
+// A setup window's prompts: r or q after a failed run, which wisp setup
+// presses r in to rerun it, and only q otherwise.
+var (
+	retryOrClose = prompt{shows: "r retry · q close", takes: "rq"}
+	closeOnly    = prompt{shows: "q close", takes: "q"}
+)
+
+// waitKey shows p's keys and reads one keypress that p takes, without
+// needing Enter (readKey). Then it drops what else was typed meanwhile,
+// so a key pressed twice isn't read again by the next prompt.
+func waitKey(p prompt) byte {
+	fmt.Printf("\033[7m %s \033[0m ", p.shows)
 	stty := process.Stty
+	raw := false
 	if saved, err := stty("-g"); err == nil {
 		if _, err := stty("-icanon", "-echo", "min", "1"); err == nil {
+			raw = true
 			defer func() { _, _ = stty(saved) }() // best-effort terminal restore; nowhere to report it
 		}
 	}
+	key := readKey(os.Stdin, p)
+	fmt.Println()
+	if raw {
+		dropTyped(stty)
+	}
+	return key
+}
+
+// readKey reads keypresses from in until one p takes, and gives it in
+// lower case. ctrl-c, ctrl-d and the end of in are q, which every prompt
+// takes.
+func readKey(in io.Reader, p prompt) byte {
 	b := make([]byte, 1)
 	for {
-		if _, err := os.Stdin.Read(b); err != nil {
+		if _, err := in.Read(b); err != nil {
 			return 'q'
 		}
-		switch b[0] {
-		case 'r', 'R':
-			fmt.Println()
-			return 'r'
-		case 'q', 'Q', 3, 4: // also ctrl-c, ctrl-d
-			fmt.Println()
+		key := b[0]
+		switch {
+		case key == 3 || key == 4: // ctrl-c, ctrl-d
 			return 'q'
+		case key >= 'A' && key <= 'Z':
+			key += 'a' - 'A'
+		}
+		if strings.IndexByte(p.takes, key) >= 0 {
+			return key
+		}
+	}
+}
+
+// dropTyped reads and drops what's waiting on the terminal, without
+// waiting for more (min 0, time 0).
+func dropTyped(stty func(args ...string) (string, error)) {
+	if _, err := stty("min", "0", "time", "0"); err != nil {
+		return
+	}
+	b := make([]byte, 64)
+	for {
+		if n, err := os.Stdin.Read(b); n == 0 || err != nil {
+			return
 		}
 	}
 }
