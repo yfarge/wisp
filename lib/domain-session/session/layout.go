@@ -74,12 +74,20 @@ func RepoLayout(t Task, r Repo, cfg sessionconfig.Section, isAgent func(cmd stri
 }
 
 // WaitForSetup is a window's command, held until the repo's setup
-// succeeds when the window waits for setup and the repo has setup.
+// succeeds when the window waits for setup and the repo has setup. A
+// failed setup holds it until a rerun succeeds.
 func WaitForSetup(win sessionconfig.Window, r Repo, exe string) string {
 	if r.HasSetup && win.WaitForSetup && win.Command != "" {
-		return shellquote.Quote(exe) + " setup --wait " + shellquote.Quote(r.Address) + " && " + win.Command
+		return WaitCommand(exe, r.Address) + " && " + win.Command
 	}
 	return win.Command
+}
+
+// WaitCommand is the command a wait_for_setup window runs before its own:
+// it returns once address's setup succeeds, waiting through failures for
+// a rerun.
+func WaitCommand(exe, address string) string {
+	return shellquote.Quote(exe) + " setup --wait --until-success " + shellquote.Quote(address)
 }
 
 // Open opens the windows ws in the session name, in order, starting the

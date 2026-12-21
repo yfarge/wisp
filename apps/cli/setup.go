@@ -29,13 +29,16 @@ const (
 // one repo's worktree, or of every worktree in the task, and the form wisp
 // types into the session's wait_for_setup window:
 //
-//	wisp setup --wait <task>/<repo>   holds the window until setup succeeds or fails
+//	wisp setup --wait <task>/<repo>                   waits until setup succeeds or fails
+//	wisp setup --wait --until-success <task>/<repo>   holds the window until setup succeeds
 //
 // It asks wispd, which writes every setup run; it never opens the store.
 func RunSetup(args []string) error {
 	switch {
 	case len(args) == 2 && args[0] == "--wait":
-		return waitForSetup(args[1])
+		return waitForSetup(args[1], false)
+	case len(args) == 3 && args[0] == "--wait" && args[1] == "--until-success":
+		return waitForSetup(args[2], true)
 	case len(args) <= 1 && (len(args) == 0 || !strings.HasPrefix(args[0], "-")):
 		name := ""
 		if len(args) == 1 {
@@ -234,19 +237,21 @@ func finishSetup(ctx context.Context, c *client.Client, id string, code int) {
 	logErr("spooling the setup run's end", err)
 }
 
-// waitForSetup is `wisp setup --wait <task>/<repo>`: it reads the
-// worktree's setup from wispd (GET /v1/setup?ref=) every second until it
-// succeeds, saying once that it waits. With no runs it returns at once. A
-// failed run fails it, naming the run's log. A wait window runs it before
-// its command (wisp setup --wait <repo> && <command>), so it outlasts
+// waitForSetup is `wisp setup --wait [--until-success] <task>/<repo>`: it
+// reads the worktree's setup from wispd (GET /v1/setup?ref=) every second
+// until it succeeds, saying what it waits for. With no runs it returns at
+// once. A failed run fails it, naming the run's log; with untilSuccess it
+// waits on for a rerun. A wait window runs it with untilSuccess before its
+// command (wisp setup --wait --until-success <repo> && <command>), so its
+// command starts once a rerun succeeds. It outlasts
 // wispd restarting: while wispd misses, it says so once and tries again
 // every second; only a refusal, as for a worktree that's gone, ends it.
 // A wisp whose executable was replaced since it started runs the new one
 // in its place (execSelf), to wait on as this did.
-func waitForSetup(ref string) error {
+func waitForSetup(ref string, untilSuccess bool) error {
 	ctx := context.Background()
 	var c *client.Client
-	said, down := false, false
+	said, down := "", false
 	missed := func(err error) {
 		if !down {
 			fmt.Fprintf(os.Stderr, "wisp: %v\nwisp: trying again until wispd answers\n", err)
@@ -282,12 +287,17 @@ func waitForSetup(ref string) error {
 		switch s.State {
 		case wire.SetupNotRun, wire.SetupSucceeded:
 			return nil
-		case wire.SetupFailed:
-			return errs.New(errs.Internal, "setup of %s failed; see %s", s.Address, s.Log)
 		}
-		if !said {
-			fmt.Println("wisp: waiting for setup to finish…")
-			said = true
+		msg := "wisp: waiting for setup to finish…"
+		if s.State == wire.SetupFailed {
+			if !untilSuccess {
+				return errs.New(errs.Internal, "setup of %s failed; see %s", s.Address, s.Log)
+			}
+			msg = "wisp: setup failed; waiting for it to be rerun (see the setup window)…"
+		}
+		if msg != said {
+			fmt.Println(msg)
+			said = msg
 		}
 		time.Sleep(waitEvery)
 	}

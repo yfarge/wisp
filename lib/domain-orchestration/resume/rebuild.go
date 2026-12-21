@@ -10,7 +10,6 @@ import (
 
 	"wisp/lib/common/errs"
 	"wisp/lib/common/qid"
-	"wisp/lib/common/shellquote"
 	"wisp/lib/common/stdio"
 	"wisp/lib/domain-agent/agent"
 	agentconfig "wisp/lib/domain-agent/config"
@@ -470,7 +469,7 @@ func (d Deps) rebuild(ctx context.Context, members []*task.Worktree, number int,
 			case snapshot.Run:
 				cmd := plan.Command
 				if owner != nil && hasSetup(owner) && waits[base] {
-					cmd = shellquote.Quote(d.Exe) + " setup --wait " + shellquote.Quote(owner.Address()) + " && " + cmd
+					cmd = session.WaitCommand(d.Exe, owner.Address()) + " && " + cmd
 				}
 				commands = append(commands, paneCommand{pane: tp, text: cmd, run: true})
 			case snapshot.Type:

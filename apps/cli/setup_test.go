@@ -19,7 +19,7 @@ func TestSetupWaitRunsTheNewBuildOnceReplaced(t *testing.T) {
 	}
 	ran := errors.New("ran the new build")
 	execSelf = func() error { return ran }
-	if err := waitForSetup("feat/backend"); !errors.Is(err, ran) {
+	if err := waitForSetup("feat/backend", false); !errors.Is(err, ran) {
 		t.Errorf("waitForSetup once replaced = %v, want the new build run", err)
 	}
 }

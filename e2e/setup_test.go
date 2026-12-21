@@ -127,10 +127,10 @@ func TestSetupRerunOfTwoFailuresSaysBothThenFailsQuietly(t *testing.T) {
 	}
 }
 
-// wisp setup --wait, which a wait window runs before its command, waits
-// on across a wispd restart: it says once that wispd isn't answering,
-// tries again until one does, and ends once the setup succeeds, so the
-// window's command still runs.
+// wisp setup --wait, which a wait window runs before its command (with
+// --until-success), waits on across a wispd restart: it says once that
+// wispd isn't answering, tries again until one does, and ends once the
+// setup succeeds, so the window's command still runs.
 func TestSetupWaitGoesOnAcrossAWispdRestart(t *testing.T) {
 	s := newSandbox(t, "setup = [\"touch \\\"$HOME/started\\\"; while [ ! -e \\\"$HOME/go\\\" ]; do sleep 0.05; done\"]\n"+
 		"[[windows]]\nname = \"terminal\"\ncommand = \"\"\n")
@@ -518,4 +518,32 @@ func TestSetupRerunsAFailedSetupInItsOpenWindow(t *testing.T) {
 	}
 	s.Write("go", "")
 	s.WaitFor("the setup to succeed", func() bool { return strings.Contains(s.info("feat/backend"), "ok in") })
+}
+
+// A wait_for_setup window waits through a failed setup: its command
+// starts once a rerun of setup succeeds.
+func TestAWaitForSetupWindowStartsOnceARerunSucceeds(t *testing.T) {
+	s := newSandbox(t, "[[windows]]\nname = \"terminal\"\ncommand = \"\"\n"+
+		"[[windows]]\nname = \"server\"\ncommand = \"touch \\\"$HOME/served\\\"\"\nwait_for_setup = true\n")
+	s.NoClaude()
+	s.Repo("backend")
+	s.setupConfig(`"test -e \"$HOME/fixed\" || exit 3"`)
+	if out, err := s.Wisp(s.Path("src/backend"), "add", "feat", "--no-attach"); err != nil {
+		t.Fatalf("wisp add: %v\n%s", err, out)
+	}
+	setup, server := s.Pane("feat", "backend:setup"), s.Pane("feat", "backend:server")
+	shows := func(pane string) string {
+		out, _ := s.Try(s.Home, "tmux", "-L", s.Sock, "capture-pane", "-p", "-t", pane)
+		return out
+	}
+	s.WaitFor("the failed setup's keys", func() bool { return strings.Contains(shows(setup), "r retry · q close") })
+	s.WaitFor("the server window to wait for a rerun", func() bool {
+		return strings.Contains(shows(server), "wisp: setup failed; waiting for it to be rerun")
+	})
+	if testkit.Exists(s.Path("served")) {
+		t.Fatal("the server window's command started after setup failed")
+	}
+	s.Write("fixed", "")
+	s.Tmux("send-keys", "-t", setup, "r")
+	s.WaitFor("the server window's command to start", func() bool { return testkit.Exists(s.Path("served")) })
 }
