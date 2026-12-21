@@ -665,10 +665,11 @@ func WindowPanes(session, name string) ([]WindowPane, error) {
 	return panes, nil
 }
 
-// LeaveMode takes a pane out of the mode it's in, such as copy mode, so
-// the keys typed next reach its process.
+// LeaveMode takes a pane out of the mode it's in (copy, clock or tree
+// mode), so the keys typed next reach its process. copy-mode -q leaves
+// any mode; send-keys -X cancel leaves only copy mode.
 func LeaveMode(pane string) error {
-	return run("send-keys", "-t", pane, "-X", "cancel")
+	return run("copy-mode", "-q", "-t", pane)
 }
 
 // ListSessionPanes prints format for each pane of a session, in all its windows.

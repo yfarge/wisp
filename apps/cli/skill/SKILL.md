@@ -78,7 +78,7 @@ While wispd is down, each Bash command and each file tool call (reading, writing
 **Add a repo** when this task's outcome can't ship without a change there: the frontend that calls the endpoint you're changing, the shared package your fix needs.
 
 1. `wisp add --repos <repo>` adds its worktree to your task and prints its folder and its setup window.
-2. `wisp setup --wait <repo>` blocks until setup succeeds, and fails, naming the log, when setup fails. Rely on the worktree only after it succeeds.
+2. `wisp setup --wait <repo>` blocks until setup succeeds. It fails, naming the log, when setup fails, or when setup ended without finishing and hasn't restarted within 10 s. Rely on the worktree only after it succeeds.
 3. Update the outcome line if the goal grew, and say in your reply what you added and why.
 
 Added by mistake: `wisp remove <task>/<repo>`. In your own task it works only for a worktree your task's agents added, and never for its last worktree; either way, only when the worktree has no unsaved work.
