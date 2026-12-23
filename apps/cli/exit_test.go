@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 
+	"wisp/lib/common/actor"
 	"wisp/lib/common/errs"
 )
 
@@ -76,5 +78,34 @@ func TestFinishWritesAndReturns(t *testing.T) {
 	var b3 bytes.Buffer
 	if got := Finish(errs.New(errs.Conflict, "x exists"), &b3); got != 1 || b3.String() != "wisp: x exists\n" {
 		t.Errorf("Finish(conflict) = %d, wrote %q; want 1 and the message", got, b3.String())
+	}
+}
+
+// A refusal in a terminal that carries an agent's variables says which,
+// and how to clear them; nothing else gets the hint, and nor does output
+// that isn't a terminal.
+func TestAgentHintNamesTheVariablesSet(t *testing.T) {
+	refused := errs.New(errs.RefusedForAgent, "agents can't x")
+	for _, name := range []string{actor.EnvAIAgent, actor.EnvToken} {
+		t.Setenv(name, "") // as good as unset
+	}
+	if got := agentHint(refused); got != "" {
+		t.Errorf("with neither set: %q, want nothing", got)
+	}
+	t.Setenv(actor.EnvAIAgent, "claude-code")
+	if got, want := agentHint(refused), "wisp: this terminal looks like an agent's, since AI_AGENT is set in it; if you aren't one, run: unset AI_AGENT\n"; got != want {
+		t.Errorf("with AI_AGENT: %q, want %q", got, want)
+	}
+	if got := agentHint(errs.New(errs.NotFound, "x")); got != "" {
+		t.Errorf("for another error: %q, want nothing", got)
+	}
+	var out bytes.Buffer
+	Finish(refused, &out)
+	if strings.Contains(out.String(), "unset") {
+		t.Errorf("the hint went to something that isn't a terminal: %q", out.String())
+	}
+	t.Setenv(actor.EnvToken, "x")
+	if got := agentHint(refused); !strings.HasSuffix(got, "unset AI_AGENT WISP_AGENT\n") || !strings.Contains(got, "AI_AGENT and WISP_AGENT are set") {
+		t.Errorf("with both: %q", got)
 	}
 }
