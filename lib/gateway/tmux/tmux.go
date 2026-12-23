@@ -750,12 +750,20 @@ func SwitchClient(client string, targets ...string) error {
 	return run(args...)
 }
 
+// DetachClient detaches the current client: from a pane, the one viewing
+// its session, most recently used first.
+func DetachClient() error { return run("detach-client") }
+
+// SendKey presses a key, by tmux's name for it, in a pane.
+func SendKey(target, key string) error { return run("send-keys", "-t", target, key) }
+
 // NewSessionOptions describes a new session's first window.
 type NewSessionOptions struct {
 	Name, Window, Dir string
 	Format            string            // what to print about the new window
 	Env               map[string]string // the session's environment
 	Width, Height     int               // 0 for tmux's default size
+	Command           string            // the shell command its window runs, "" for a shell
 	ID                string            // the session's @ws_session, "" for none
 	// Environ is the environment the session starts with, and the tmux
 	// server when none runs: the run's that opens it (commandIn). nil is
@@ -769,6 +777,9 @@ func NewSession(o NewSessionOptions) (string, error) {
 	args = append(args, EnvArgs(o.Env)...)
 	if o.Width > 0 && o.Height > 0 {
 		args = append(args, "-x", strconv.Itoa(o.Width), "-y", strconv.Itoa(o.Height))
+	}
+	if o.Command != "" {
+		args = append(args, o.Command)
 	}
 	out, err := commandIn(o.Environ, append(args, TagArgs(o.Name, o.ID)...)...).Output()
 	return strings.TrimRight(string(out), "\n"), err

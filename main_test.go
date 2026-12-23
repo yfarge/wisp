@@ -125,8 +125,38 @@ func stubMove(t *testing.T, err error) *[]bool {
 	return &calls
 }
 
+// stubTerminal makes run see a terminal, or none, and count the pickers it
+// opens, which fail with err.
+func stubTerminal(t *testing.T, terminal bool, err error) *int {
+	t.Helper()
+	opened := 0
+	savedAt, savedOpen := atTerminal, openPicker
+	atTerminal = func() bool { return terminal }
+	openPicker = func() error { opened++; return err }
+	t.Cleanup(func() { atTerminal, openPicker = savedAt, savedOpen })
+	return &opened
+}
+
+func TestRunWithNoArgumentsAtATerminalOpensThePicker(t *testing.T) {
+	stubMove(t, nil)
+	for _, c := range []struct {
+		err  error
+		code int
+	}{{nil, 0}, {errors.New("m"), 1}} {
+		opened := stubTerminal(t, true, c.err)
+		var out, errb bytes.Buffer
+		if code := run(nil, &out, &errb); code != c.code {
+			t.Errorf("run() with the picker returning %v = %d, want %d", c.err, code, c.code)
+		}
+		if *opened != 1 || out.Len() != 0 {
+			t.Errorf("opened %d pickers, printed %q; want 1 and nothing", *opened, out.String())
+		}
+	}
+}
+
 func TestRunWithNoArgumentsPrintsUsage(t *testing.T) {
 	stubMove(t, nil)
+	stubTerminal(t, false, nil)
 	var out, errb bytes.Buffer
 	if code := run(nil, &out, &errb); code != 0 {
 		t.Errorf("run() = %d, want 0", code)

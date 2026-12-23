@@ -117,7 +117,8 @@ wisp list [--all] [--json]     a row per task, with its repos; --all includes ar
 wisp info [<task>[/<repo>]]    a task, or one repo's worktree, in full: paths, branches, windows, agents, setup
 wisp explain <name | %N>       a pane's recent status changes, for a status that looks wrong
 wisp jump                      switch to the agent waiting on you longest (prefix + N)
-wisp pick                      the picker (prefix + s runs it, always open, in session _wisp)
+wisp                           open the picker, from inside tmux or out (Esc goes back where you were)
+wisp pick                      the picker, once, in this pane (prefix + s shows the one always open, in session _wisp)
 wisp workflow list [--all]     workflow runs that haven't ended (--all the ended ones too)
 wisp workflow show <id>        one run: its state and each activity's
 wisp workflow resume <id>      finish a parked or interrupted run

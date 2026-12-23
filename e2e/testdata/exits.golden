@@ -143,6 +143,7 @@ exit 0
 wisp — Task Orchestrator
 
 Usage:
+  wisp
   wisp add <name> [base-ref] [--repos a,b] [--about "<outcome>"] [--brief <file>] [--no-attach]
   wisp remove <task>[/<repo>] [--force] [--delete-branch]
   wisp archive [<task>]
@@ -175,6 +176,7 @@ Flags:
   -v         Print each step as add, remove, archive, rename, resume or migrate runs it
 
 Commands:
+  (none)     Open the picker, from inside tmux or out; not at a terminal, print this help
   add        Create a task: a worktree of the repo you're in (or of each --repos) in one
              tmux session; from another repo, add joins the task of that name. --about sets
              its outcome; --brief starts its first agent on the file's text
@@ -249,6 +251,7 @@ exit 0
 wisp — Task Orchestrator
 
 Usage:
+  wisp
   wisp add <name> [base-ref] [--repos a,b] [--about "<outcome>"] [--brief <file>] [--no-attach]
   wisp remove <task>[/<repo>] [--force] [--delete-branch]
   wisp archive [<task>]
@@ -281,6 +284,7 @@ Flags:
   -v         Print each step as add, remove, archive, rename, resume or migrate runs it
 
 Commands:
+  (none)     Open the picker, from inside tmux or out; not at a terminal, print this help
   add        Create a task: a worktree of the repo you're in (or of each --repos) in one
              tmux session; from another repo, add joins the task of that name. --about sets
              its outcome; --brief starts its first agent on the file's text
@@ -355,6 +359,7 @@ exit 1
 wisp — Task Orchestrator
 
 Usage:
+  wisp
   wisp add <name> [base-ref] [--repos a,b] [--about "<outcome>"] [--brief <file>] [--no-attach]
   wisp remove <task>[/<repo>] [--force] [--delete-branch]
   wisp archive [<task>]
@@ -387,6 +392,7 @@ Flags:
   -v         Print each step as add, remove, archive, rename, resume or migrate runs it
 
 Commands:
+  (none)     Open the picker, from inside tmux or out; not at a terminal, print this help
   add        Create a task: a worktree of the repo you're in (or of each --repos) in one
              tmux session; from another repo, add joins the task of that name. --about sets
              its outcome; --brief starts its first agent on the file's text
