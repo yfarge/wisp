@@ -444,6 +444,13 @@ func (s *Sandbox) agentStart(pane, dir string, env []string, nohup bool, args ..
 	s.T.Helper()
 	s.StartWispd()
 	words := slices.Concat([]string{"env", AgentEnv}, ForbidStoreFor(args))
+	// The pane's login shell can put the system's folders first on PATH
+	// (macOS's path_helper does), and with them the real launchctl.
+	for _, kv := range s.Env {
+		if strings.HasPrefix(kv, "PATH=") {
+			words = append(words, shellquote.Quote(kv))
+		}
+	}
 	for _, w := range slices.Concat(env, []string{s.Bin}, args) {
 		words = append(words, shellquote.Quote(w))
 	}
