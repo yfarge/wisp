@@ -1,6 +1,8 @@
 package report
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -49,6 +51,33 @@ func open(t *testing.T, st *sqlite.Store) agent.ID {
 		return ""
 	}
 	return id
+}
+
+// Resumed from a folder other than the one the conversation started in,
+// Claude names a transcript that doesn't exist: the one it has is recorded,
+// and read for the title.
+func TestAResumeRecordsTheTranscriptThatExists(t *testing.T) {
+	st := newStore(t)
+	projects := t.TempDir()
+	real := filepath.Join(projects, "-tasks-feat", "A.jsonl")
+	if err := os.MkdirAll(filepath.Dir(real), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(real, []byte(`{"type":"ai-title","aiTitle":"Fix webhooks"}`+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	named := filepath.Join(projects, "-tasks-feat-backend", "A.jsonl")
+
+	res := applyHook(t, st, Hook{Event: "SessionStart", Input: claude.Input{Source: "resume", SessionID: "A", TranscriptPath: named}, At: time.Now()})
+	After(st, res, func(string, string) error { return nil }, nil)
+
+	info, err := agent.Get(st, featPane)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.TranscriptPath != real || info.Title != "Fix webhooks" {
+		t.Errorf("recorded %q titled %q, want %q titled Fix webhooks", info.TranscriptPath, info.Title, real)
+	}
 }
 
 // The check lists Claude at readAt and finds none in %1: Claude quit, and

@@ -25,6 +25,7 @@ import (
 	"wisp/lib/domain-status/status"
 	taskconfig "wisp/lib/domain-task/config"
 	"wisp/lib/domain-task/task"
+	claudegw "wisp/lib/gateway/claude"
 	"wisp/lib/gateway/scripts"
 	"wisp/lib/gateway/sqlite"
 	"wisp/lib/gateway/tmux"
@@ -228,7 +229,7 @@ func (d Deps) Records(sessionIDs []string) map[string]*agent.Record {
 			rec := &agent.Record{PaneID: r.PaneID, SessionID: a.SessionID, Command: r.Command, Cwd: r.Cwd,
 				Tried: r.RestoreState != ""}
 			if a.TranscriptPath != "" {
-				if _, err := os.Stat(a.TranscriptPath); err != nil {
+				if _, err := os.Stat(claudegw.TranscriptPath(a.TranscriptPath, a.SessionID)); err != nil {
 					rec.TranscriptGone = true
 				}
 			}
