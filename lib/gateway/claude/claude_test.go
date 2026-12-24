@@ -139,6 +139,30 @@ func TestFindTranscriptLooksInTheCwdsFolderThenEverywhere(t *testing.T) {
 	}
 }
 
+// Resuming from a folder other than the one the conversation started in,
+// Claude's SessionStart names a transcript under the current folder.
+func TestTranscriptPathFindsTheFileWhenItsPathIsWrong(t *testing.T) {
+	dir := t.TempDir()
+	real := filepath.Join(dir, "-tasks-a", "s1.jsonl")
+	if err := os.MkdirAll(filepath.Dir(real), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(real, []byte("{}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	unwritten := filepath.Join(dir, "-tasks-a", "s2.jsonl")
+	for _, c := range []struct{ name, path, session, want string }{
+		{"right", real, "s1", real},
+		{"wrong folder", filepath.Join(dir, "-tasks-a-backend", "s1.jsonl"), "s1", real},
+		{"not written yet", unwritten, "s2", unwritten},
+		{"no path", "", "s1", ""},
+	} {
+		if got := TranscriptPath(c.path, c.session); got != c.want {
+			t.Errorf("%s: %q, want %q", c.name, got, c.want)
+		}
+	}
+}
+
 // Compaction summaries, task notifications and injected messages are user
 // records too, but not prompts: they don't replace the exchange.
 func TestReadTranscriptSkipsUserRecordsThatArentPrompts(t *testing.T) {

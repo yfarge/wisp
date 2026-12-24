@@ -262,3 +262,21 @@ func FindTranscript(projectsDir, sessionID, cwd string) string {
 	}
 	return ""
 }
+
+// TranscriptPath is the file of the conversation whose hook named path.
+// Claude resumed from a folder other than the one the conversation started
+// in names a file under the current folder, which doesn't exist: the file
+// is then in another project folder. path itself when none has it, as
+// before a new conversation's first message.
+func TranscriptPath(path, sessionID string) string {
+	if path == "" {
+		return ""
+	}
+	if _, err := os.Stat(path); err == nil {
+		return path
+	}
+	if found := FindTranscript(filepath.Dir(filepath.Dir(path)), sessionID, ""); found != "" {
+		return found
+	}
+	return path
+}

@@ -97,6 +97,32 @@ func runningAgentIsLive(t *testing.T, st *sqlite.Store, restoring string, w *tas
 	return recs[restoring].Duplicate, working
 }
 
+// A transcript path saved under the wrong project folder doesn't lose the
+// conversation: it's gone only when no project folder has it.
+func TestRecordsFindATranscriptSavedUnderTheWrongFolder(t *testing.T) {
+	st, restoring, _ := twoConversations(t)
+	fakeTmuxPanes(t, nil, nil)
+	projects := t.TempDir()
+	if err := domainconv.New(st, pane.ID(restoring), agent.Info{SessionID: "c", TranscriptPath: filepath.Join(projects, "-w-backend", "c.jsonl")}); err != nil {
+		t.Fatal(err)
+	}
+	gone := func() bool {
+		return resumeDeps(st, resume.Config{}).Records([]string{fakeTask(1)})[restoring].TranscriptGone
+	}
+	if !gone() {
+		t.Error("no folder has the transcript, and it isn't gone")
+	}
+	if err := os.MkdirAll(filepath.Join(projects, "-w"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(projects, "-w", "c.jsonl"), []byte("{}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if gone() {
+		t.Error("another folder has the transcript, and it's gone")
+	}
+}
+
 // A pane whose tag names no row, and that tmux won't retag, is that pane's
 // problem: the other panes, and their agents, are still live.
 func TestOneUnresolvablePaneLeavesTheOthersLive(t *testing.T) {

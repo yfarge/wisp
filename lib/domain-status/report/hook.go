@@ -183,7 +183,7 @@ func ApplyHook(tx *sql.Tx, p tmux.Pane, h Hook, logf Logf) (Result, error) {
 	}
 
 	if (h.Event == "SessionStart" && !stale) || act.Kind == status.KindStop {
-		info := agent.Info{SessionID: in.SessionID, TranscriptPath: in.TranscriptPath}
+		info := agent.Info{SessionID: in.SessionID, TranscriptPath: claude.TranscriptPath(in.TranscriptPath, in.SessionID)}
 		switch {
 		case in.TranscriptPath != "" && h.Event == "SessionStart":
 			// A resumed conversation has its title already: read after.
