@@ -11,6 +11,8 @@ import (
 	"runtime/debug"
 	"syscall"
 
+	"github.com/charmbracelet/x/term"
+
 	"wisp/apps/cli"
 	"wisp/apps/hooks"
 	"wisp/apps/picker"
@@ -62,6 +64,20 @@ func movesWsState(args []string) bool {
 // moveFromWs is cli.MoveFromWs; tests replace it.
 var moveFromWs = cli.MoveFromWs
 
+// openPicker is picker.RunOpen; tests replace it.
+var openPicker = picker.RunOpen
+
+// atTerminal reports whether you typed wisp at a terminal: its input and
+// output are both one. Tests replace it.
+var atTerminal = func() bool {
+	for _, f := range []*os.File{os.Stdin, os.Stdout} {
+		if !term.IsTerminal(f.Fd()) {
+			return false
+		}
+	}
+	return true
+}
+
 func main() { os.Exit(run(os.Args[1:], os.Stdout, os.Stderr)) }
 
 // run is wisp: it returns the process's exit code, which main exits with.
@@ -84,7 +100,10 @@ func run(args []string, stdout, stderr io.Writer) int {
 	}
 
 	if len(filtered) < 1 {
-		printUsage(stdout)
+		if atTerminal() {
+			return cli.Finish(openPicker(), stderr)
+		}
+		printUsage(stdout) // a script's or an agent's, which can't show the picker
 		return 0
 	}
 
@@ -210,6 +229,7 @@ func printUsage(w io.Writer) { fmt.Fprint(w, usage) }
 const usage = `wisp — Task Orchestrator
 
 Usage:
+  wisp
   wisp add <name> [base-ref] [--repos a,b] [--about "<outcome>"] [--brief <file>] [--no-attach]
   wisp remove <task>[/<repo>] [--force] [--delete-branch]
   wisp archive [<task>]
@@ -242,6 +262,7 @@ Flags:
   -v         Print each step as add, remove, archive, rename, resume or migrate runs it
 
 Commands:
+  (none)     Open the picker, from inside tmux or out; not at a terminal, print this help
   add        Create a task: a worktree of the repo you're in (or of each --repos) in one
              tmux session; from another repo, add joins the task of that name. --about sets
              its outcome; --brief starts its first agent on the file's text

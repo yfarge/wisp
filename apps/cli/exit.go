@@ -3,7 +3,12 @@ package cli
 import (
 	"fmt"
 	"io"
+	"os"
+	"strings"
 
+	"github.com/charmbracelet/x/term"
+
+	"wisp/lib/common/actor"
 	"wisp/lib/common/errs"
 )
 
@@ -47,10 +52,40 @@ func Message(err error) string {
 	return "wisp: " + err.Error() + "\n"
 }
 
-// Finish writes Message(err) to stderr and returns ExitCode(err).
+// Finish writes Message(err) to stderr, with agentHint's line at a
+// terminal, and returns ExitCode(err).
 func Finish(err error, stderr io.Writer) int {
 	if msg := Message(err); msg != "" {
 		fmt.Fprint(stderr, msg)
+		if f, ok := stderr.(*os.File); ok && term.IsTerminal(f.Fd()) {
+			fmt.Fprint(stderr, agentHint(err))
+		}
 	}
 	return ExitCode(err)
+}
+
+// agentHint explains a refusal to someone whose terminal carries an
+// agent's variables, as one opened by an app that an agent started does:
+// "" for any other error, or with none of them set. Finish shows it only
+// at a terminal, where you type; an agent's commands write to a pipe, and
+// the hint would tell it how to pass for you.
+func agentHint(err error) string {
+	if errs.CodeOf(err) != errs.RefusedForAgent {
+		return ""
+	}
+	var set []string
+	for _, name := range []string{actor.EnvAIAgent, actor.EnvToken} {
+		if os.Getenv(name) != "" {
+			set = append(set, name)
+		}
+	}
+	if len(set) == 0 {
+		return ""
+	}
+	verb := "is"
+	if len(set) > 1 {
+		verb = "are"
+	}
+	return fmt.Sprintf("wisp: this terminal looks like an agent's, since %s %s set in it; if you aren't one, run: unset %s\n",
+		strings.Join(set, " and "), verb, strings.Join(set, " "))
 }

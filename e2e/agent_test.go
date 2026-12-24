@@ -454,6 +454,9 @@ func TestAnAgentsAddCutShortIsFinishedByTheNextWispd(t *testing.T) {
 		t.Fatal("C's session runs: the add wasn't cut short before its windows")
 	}
 	id := s.query("SELECT display_id FROM workflow_run WHERE task = 'C'")
+	// The add finds wispd gone and asks launchd for it: with the next one
+	// slower to start than that, it waits.
+	s.WaitFor("the add to kick launchd", func() bool { return s.Launchctl.Kicked() > 0 })
 	s.RestartWispd() // what launchd does
 	if out, err := wait(); err != nil {
 		t.Fatalf("the agent's add of C, once the next wispd finished it: %v\n%s", err, out)

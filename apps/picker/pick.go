@@ -48,7 +48,7 @@ func RunPick(args []string) error {
 		return err
 	}
 	if os.Getenv("TMUX") == "" && os.Getenv("WISP_TMUX_SOCKET") == "" {
-		return errs.New(errs.Usage, "wisp pick runs inside tmux (prefix + s once wisp tmux-init is in tmux.conf)")
+		return errs.New(errs.Usage, "wisp pick runs inside tmux; plain wisp opens the picker from any terminal")
 	}
 	r, err := client.DefaultReach()
 	if err != nil {
@@ -397,12 +397,16 @@ func (a *pickActions) Switch(it *wire.Task, pane string) error {
 
 // Leave goes back to the session the picker was opened from, or when you
 // removed or archived it there, to the one before; failing both, to the
-// session used most recently.
+// session used most recently. Opened by wisp from outside tmux, it
+// detaches, back to that shell.
 func (a *pickActions) Leave() error {
 	if !a.serve {
 		return nil
 	}
 	o := pickOpener()
+	if o.client == fromShell {
+		return tmux.DetachClient()
+	}
 	for _, back := range sessionsToTry(o) {
 		if back != "" && back != pickSession && tmux.SessionExists(back) {
 			return switchFrom(o, back, back)

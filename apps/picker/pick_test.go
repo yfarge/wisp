@@ -1055,5 +1055,5 @@ func TestPickOutsideTmuxIsUsage(t *testing.T) {
 	t.Setenv("TMUX", "")
 	t.Setenv("WISP_TMUX_SOCKET", "")
 	t.Setenv("PATH", t.TempDir())
-	codeErr(t, RunPick(nil), errs.Usage, "wisp pick runs inside tmux (prefix + s once wisp tmux-init is in tmux.conf)")
+	codeErr(t, RunPick(nil), errs.Usage, "wisp pick runs inside tmux; plain wisp opens the picker from any terminal")
 }
